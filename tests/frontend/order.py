@@ -16,11 +16,12 @@
 # pylint: disable=redefined-outer-name
 
 import os
+from unittest.mock import Mock
 
 import pytest
 from buildstream._testing import create_repo
 from buildstream._testing import cli  # pylint: disable=unused-import
-from buildstream import _yaml
+from buildstream import _pipeline, _yaml
 
 # Project directory
 DATA_DIR = os.path.join(
@@ -129,3 +130,23 @@ def test_order(cli, datafiles, operation, target, template, expected_stage_order
     print("Expected order: {}".format(expected))
     print("Observed result order: {}".format(results))
     assert results == expected
+
+
+def test_shared_dependencies_planned_in_linear_passes():
+    # A chain of joint build/runtime edges reaches each leaf at many depths.
+    leaves = [Mock() for _ in range(20)]
+    for leaf in leaves:
+        leaf._dependencies.return_value = ()
+    base = Mock()
+    base._dependencies.return_value = leaves
+    expected = [*leaves, base]
+    for _ in range(12):
+        root = Mock()
+        root._dependencies.return_value = (expected[-1],)
+        expected.append(root)
+
+    plan = _pipeline._Planner().plan([base, root])
+    assert plan == expected
+    for index, element in enumerate(plan):
+        element._set_depth.assert_called_once_with(index)
+        assert element._dependencies.call_count <= 4

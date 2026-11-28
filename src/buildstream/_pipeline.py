@@ -18,8 +18,6 @@
 
 import itertools
 
-from collections import OrderedDict
-from operator import itemgetter
 from typing import List, Iterator
 from pyroaring import BitMap  # pylint: disable=no-name-in-module
 
@@ -184,13 +182,13 @@ def except_elements(targets: List[Element], elements: List[Element], except_targ
     if not except_targets:
         return elements
 
-    targeted: List[Element] = list(dependencies(targets, _Scope.ALL))
-    visited: List[Element] = []
+    targeted = set(dependencies(targets, _Scope.ALL))
+    visited = set()
 
     def find_intersection(element: Element) -> Iterator[Element]:
         if element in visited:
             return
-        visited.append(element)
+        visited.add(element)
 
         # Intersection elements are those that are also in
         # 'targeted', as long as we don't recurse into them.
@@ -200,23 +198,21 @@ def except_elements(targets: List[Element], elements: List[Element], except_targ
             for dep in element._dependencies(_Scope.ALL, recurse=False):
                 yield from find_intersection(dep)
 
-    # Build a list of 'intersection' elements, i.e. the set of
+    # Find the 'intersection' elements, i.e. the set of
     # elements that lie on the border closest to excepted elements
     # between excepted and target elements.
-    intersection = list(itertools.chain.from_iterable(find_intersection(element) for element in except_targets))
+    intersection = set(itertools.chain.from_iterable(find_intersection(element) for element in except_targets))
 
     # Now use this set of elements to traverse the targeted
     # elements, except 'intersection' elements and their unique
     # dependencies.
-    queue = []
-    visited = []
-
-    queue.extend(targets)
+    queue = list(targets)
+    visited.clear()
     while queue:
         element = queue.pop()
         if element in visited or element in intersection:
             continue
-        visited.append(element)
+        visited.add(element)
 
         queue.extend(element._dependencies(_Scope.ALL, recurse=False))
 
@@ -313,40 +309,34 @@ def assert_sources_cached(context: Context, elements: List[Element]):
 #
 class _Planner:
     def __init__(self):
-        self.depth_map = OrderedDict()
-        self.visiting_elements = set()
+        self.depth_map = {}
+        self.visited = set()
 
-    # Here we want to traverse the same element more than once when
-    # it is reachable from multiple places, with the interest of finding
-    # the deepest occurance of every element
-    def plan_element(self, element, depth):
-        if element in self.visiting_elements:
-            # circular dependency, already being processed
+    def _visit(self, element):
+        if element in self.visited:
             return
+        self.visited.add(element)
+        for scope in (_Scope.RUN, _Scope.BUILD):
+            for dep in element._dependencies(scope, recurse=False):
+                self._visit(dep)
 
-        prev_depth = self.depth_map.get(element)
-        if prev_depth is not None and prev_depth >= depth:
-            # element and dependencies already processed at equal or greater depth
-            return
-
-        self.visiting_elements.add(element)
-        for dep in element._dependencies(_Scope.RUN, recurse=False):
-            self.plan_element(dep, depth)
-
-        for dep in element._dependencies(_Scope.BUILD, recurse=False):
-            self.plan_element(dep, depth + 1)
-
-        self.depth_map[element] = depth
-        self.visiting_elements.remove(element)
+        # Preserve DFS finish order for elements that end up at the same depth.
+        self.depth_map[element] = 0
 
     def plan(self, roots):
         for root in roots:
-            self.plan_element(root, 0)
+            self._visit(root)
 
-        depth_sorted = sorted(self.depth_map.items(), key=itemgetter(1), reverse=True)
+        # The loader has checked for cycles. In reverse finish order every
+        # parent contributes its final depth before we process its dependencies.
+        for element in reversed(self.depth_map):
+            depth = self.depth_map[element]
+            for scope, dep_depth in ((_Scope.RUN, depth), (_Scope.BUILD, depth + 1)):
+                for dep in element._dependencies(scope, recurse=False):
+                    if self.depth_map[dep] < dep_depth:
+                        self.depth_map[dep] = dep_depth
 
-        # Set the depth of each element
-        for index, item in enumerate(depth_sorted):
-            item[0]._set_depth(index)
-
-        return [item[0] for item in depth_sorted]
+        plan = sorted(self.depth_map, key=self.depth_map.__getitem__, reverse=True)
+        for index, element in enumerate(plan):
+            element._set_depth(index)
+        return plan

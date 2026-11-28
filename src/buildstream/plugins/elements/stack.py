@@ -122,10 +122,9 @@ class StackElement(Element):
 
         # Assert that all dependencies are both build and runtime dependencies.
         #
-        all_deps = list(self._dependencies(_Scope.ALL, recurse=False))
-        run_deps = list(self._dependencies(_Scope.RUN, recurse=False))
-        build_deps = list(self._dependencies(_Scope.BUILD, recurse=False))
-        if any(dep not in run_deps for dep in all_deps) or any(dep not in build_deps for dep in all_deps):
+        run_deps = set(self._dependencies(_Scope.RUN, recurse=False))
+        build_deps = set(self._dependencies(_Scope.BUILD, recurse=False))
+        if run_deps != build_deps:
             # There is no need to specify the `self` provenance here in preflight() errors, as the base class
             # will take care of prefixing these for plugin author convenience.
             raise ElementError(
