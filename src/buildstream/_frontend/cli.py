@@ -663,7 +663,12 @@ def show(app, elements, deps, except_, order, format_):
             elements, selection=deps, except_targets=except_, need_state=need_state
         )
 
-        # Don't spend time interrogating the cache if we don't need to show element state
+        # A resolved strict key comes from the inputs. Non-strict keys can
+        # depend on which artifact is cached. State and CAS digests always do.
+        if (key_match or full_key_match) and not (state_match or artifact_cas_digest_match):
+            need_state = not app.context.get_strict() or any(
+                element._get_cache_key() is None for element in dependencies
+            )
         if need_state:
             app.stream.query_cache(dependencies, need_state=True)
 

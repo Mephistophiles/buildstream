@@ -22,6 +22,7 @@ import pytest
 from buildstream._testing import cli  # pylint: disable=unused-import
 from buildstream._testing import create_repo
 from buildstream import _yaml
+from buildstream._stream import Stream
 from buildstream.exceptions import ErrorDomain, LoadErrorReason
 from buildstream.types import CoreWarnings
 
@@ -53,6 +54,24 @@ def test_show(cli, datafiles, target, fmt, expected):
 
     if result.output.strip() != expected:
         raise AssertionError("Expected output:\n{}\nInstead received output:\n{}".format(expected, result.output))
+
+
+@pytest.mark.datafiles(os.path.join(DATA_DIR, "project"))
+def test_show_resolved_strict_key_without_cache(cli, datafiles, monkeypatch):
+    project = str(datafiles)
+    args = ["--strict", "show", "--deps", "none", "--format"]
+    result = cli.run(project=project, args=[*args, "%{full-key} %{state}", "import-bin.bst"])
+    result.assert_success()
+    expected_key, _ = result.output.strip().split()
+    assert len(expected_key) == 64 and "?" not in expected_key
+
+    def unexpected_query(*args, **kwargs):
+        pytest.fail("A resolved strict key should not query the artifact cache")
+
+    monkeypatch.setattr(Stream, "query_cache", unexpected_query)
+    result = cli.run(project=project, args=[*args, "%{full-key}", "import-bin.bst"])
+    result.assert_success()
+    assert result.output.strip() == expected_key
 
 
 @pytest.mark.datafiles(os.path.join(DATA_DIR, "project"))
