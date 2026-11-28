@@ -116,9 +116,9 @@ class ArtifactElement(Element):
     #         Override internal Element methods            #
     ########################################################
 
-    def _load_artifact(self, *, pull, strict=None):  # pylint: disable=useless-super-delegation
+    def _load_artifact(self, *, pull, strict=None, artifact=None):  # pylint: disable=useless-super-delegation
         # Always operate in strict mode as artifact key has been specified explicitly.
-        return super()._load_artifact(pull=pull, strict=True)
+        return super()._load_artifact(pull=pull, strict=True, artifact=artifact)
 
     # Once we've finished loading an artifact, we assume the
     # state of the loaded artifact. This is also used if the

@@ -17,6 +17,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
+from buildstream._artifact import Artifact, ArtifactProto
 from buildstream._cas import casdprocessmanager
 from buildstream._exceptions import CASCacheError
 from buildstream._messenger import Messenger
@@ -216,3 +217,41 @@ def test_checkout_replace_with_symlink(tmp_path, existing):
 
     assert os.readlink(dest.joinpath("link")) == "new-target"
     assert outside.read_bytes() == b"original"
+
+
+def test_batch_artifact_cache_status(monkeypatch):
+    context = MagicMock()
+    cas = context.get_cascache()
+    missing_log = remote_execution_pb2.Digest(hash="missing", size_bytes=7)
+    cas.missing_blobs.return_value = [missing_log]
+    cas.contains_directory.side_effect = lambda digest: digest.hash != "absent-tree"
+
+    def make_artifact(tree, log):
+        artifact = Artifact(None, context)
+        proto = ArtifactProto()
+        proto.files.hash = tree
+        proto.public_data.hash = "public"
+        proto.logs.add().digest.CopyFrom(log)
+        monkeypatch.setattr(artifact, "_load_proto", lambda: proto)
+        return artifact
+
+    cached_log = remote_execution_pb2.Digest(hash="log", size_bytes=3)
+    complete = make_artifact("shared-tree", cached_log)
+    missing_metadata = make_artifact("shared-tree", missing_log)
+    missing_tree = make_artifact("absent-tree", cached_log)
+    missing_ref = Artifact(None, context)
+    monkeypatch.setattr(missing_ref, "_load_proto", lambda: None)
+    batch = [complete, missing_metadata, missing_tree, missing_ref]
+
+    Artifact.query_cache_many(cas, batch)
+    assert [artifact.cached() for artifact in batch] == [True, False, False, False]
+    assert cas.contains_directory.call_count == 2
+    cas.missing_blobs.assert_called_once()
+    requested = list(cas.missing_blobs.call_args.args[0])
+    assert requested.count(cached_log) == 1
+    assert missing_log in requested
+
+    # The result from one batch must not mask eviction or arrival of blobs.
+    cas.missing_blobs.return_value = [cached_log]
+    Artifact.query_cache_many(cas, batch)
+    assert [artifact.cached() for artifact in batch] == [False, True, False, False]

@@ -28,6 +28,7 @@ from contextlib import contextmanager, suppress
 from collections import deque
 from typing import List, Tuple, Optional, Iterable, Callable
 
+from ._artifact import Artifact
 from ._artifactelement import verify_artifact_ref, ArtifactElement
 from ._artifactproject import ArtifactProject
 from ._exceptions import StreamError, ImplError, BstError, ArtifactElementError, ArtifactError
@@ -214,14 +215,18 @@ class Stream:
                 self._run()
             else:
                 task.set_maximum_progress(len(plan))
-                for element in plan:
+                if only_sources:
+                    queries = ((element, None) for element in plan)
+                else:
+                    queries = self._query_local_artifacts(plan)
+                for element, artifact in queries:
                     if element._can_query_cache():
                         # Cache status already available.
                         # This is the case for artifact elements, which load the
                         # artifact early on.
                         pass
                     elif not only_sources and element._get_cache_key(strength=_KeyStrength.WEAK):
-                        element._load_artifact(pull=False)
+                        element._load_artifact(pull=False, artifact=artifact)
                         if (
                             sources_of_cached_elements
                             or not element._can_query_cache()
@@ -234,6 +239,21 @@ class Stream:
                         element._query_source_cache()
 
                     task.add_current_progress()
+
+    def _query_local_artifacts(self, plan):
+        # Bound the number of live artifact protos. A typical artifact has four
+        # metadata/log digests; missing_blobs() splits larger requests itself.
+        elements = iter(plan)
+        while batch := list(itertools.islice(elements, 128)):
+            artifacts = {
+                element: element._new_strict_artifact()
+                for element in batch
+                if not element._can_query_cache() and element._get_cache_key(strength=_KeyStrength.WEAK)
+            }
+            if artifacts:
+                Artifact.query_cache_many(self._context.get_cascache(), artifacts.values())
+            for element in batch:
+                yield element, artifacts.get(element)
 
     # shell()
     #

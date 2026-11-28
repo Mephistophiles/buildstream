@@ -1858,6 +1858,15 @@ class Element(Plugin):
             self.__can_query_cache_callback(self)
             self.__can_query_cache_callback = None
 
+    def _new_strict_artifact(self):
+        return Artifact(
+            self,
+            self._get_context(),
+            strict_key=self.__strict_cache_key,
+            strong_key=self.__strict_cache_key,
+            weak_key=self.__weak_cache_key,
+        )
+
     # _load_artifact():
     #
     # Load artifact from cache or pull it from remote artifact repository.
@@ -1865,10 +1874,11 @@ class Element(Plugin):
     # Args:
     #    pull (bool): Whether to attempt to pull the artifact
     #    strict (bool|None): Force strict/non-strict operation
+    #    artifact (Artifact|None): Strict artifact already queried in a local batch
     #
     # Returns: True if the artifact has been downloaded, False otherwise
     #
-    def _load_artifact(self, *, pull, strict=None):
+    def _load_artifact(self, *, pull, strict=None, artifact=None):
         context = self._get_context()
 
         if strict is None:
@@ -1877,14 +1887,9 @@ class Element(Plugin):
         pull_buildtrees = context.pull_buildtrees and not self._get_workspace()
 
         # First check whether we already have the strict artifact in the local cache
-        artifact = Artifact(
-            self,
-            context,
-            strict_key=self.__strict_cache_key,
-            strong_key=self.__strict_cache_key,
-            weak_key=self.__weak_cache_key,
-        )
-        artifact.query_cache()
+        if artifact is None:
+            artifact = self._new_strict_artifact()
+            artifact.query_cache()
 
         self.__pull_pending = False
         if not pull and not artifact.cached(buildtree=pull_buildtrees):

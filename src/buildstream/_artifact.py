@@ -610,26 +610,40 @@ class Artifact:
     #     (bool): Whether artifact is in local cache
     #
     def query_cache(self):
-        artifact = self._load_proto()
-        if not artifact:
-            self._cached = False
-            return False
+        self.query_cache_many(self._cas, [self])
+        return self._cached
 
-        # Check whether 'files' subdirectory is available, with or without file contents
-        if str(artifact.files) and not self._cas.contains_directory(artifact.files):
-            self._cached = False
-            return False
+    @staticmethod
+    def query_cache_many(cas, artifacts):
+        # Keep results local to this batch: CAS entries can be evicted between queries.
+        trees = {}
+        pending = []
+        digests = {}
+        for artifact in artifacts:
+            artifact._cached = False
+            proto = artifact._load_proto()
+            if not proto:
+                continue
 
-        # Check whether public data and logs are available
-        logfile_digests = [logfile.digest for logfile in artifact.logs]
-        digests = [artifact.low_diversity_meta, artifact.high_diversity_meta, artifact.public_data] + logfile_digests
-        if not self._cas.contains_files(digests):
-            self._cached = False
-            return False
+            if str(proto.files):
+                tree = (proto.files.hash, proto.files.size_bytes)
+                if tree not in trees:
+                    trees[tree] = cas.contains_directory(proto.files)
+                if not trees[tree]:
+                    continue
 
-        self._proto = artifact
-        self._cached = True
-        return True
+            metadata = [proto.low_diversity_meta, proto.high_diversity_meta, proto.public_data]
+            metadata.extend(log.digest for log in proto.logs)
+            keys = [(d.hash, d.size_bytes) for d in metadata]
+            digests.update(zip(keys, metadata))
+            pending.append((artifact, proto, keys))
+
+        if pending:
+            missing = {(d.hash, d.size_bytes) for d in cas.missing_blobs(digests.values())}
+            for artifact, proto, keys in pending:
+                if missing.isdisjoint(keys):
+                    artifact._proto = proto
+                    artifact._cached = True
 
     # cached()
     #

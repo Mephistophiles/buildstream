@@ -600,7 +600,7 @@ class CASCache:
             for missing_digest in response.missing_blob_digests:
                 d = remote_execution_pb2.Digest()
                 d.CopyFrom(missing_digest)
-                missing_blobs[d.hash] = d
+                missing_blobs[(d.hash, d.size_bytes)] = d
 
         return missing_blobs.values()
 
