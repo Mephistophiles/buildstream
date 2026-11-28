@@ -518,7 +518,13 @@ class Project:
         with self._context.messenger.simple_task("Resolving elements", silent_nested=True) as task:
             if task:
                 task.set_maximum_progress(self.loader.loaded)
-            elements = [Element._new_from_load_element(load_element, task) for load_element in load_elements]
+            # Dependency keys are stable within this resolve pass. Never reuse
+            # them across tracking, artifact loading, or a later project load.
+            dependency_prefixes = {}
+            elements = [
+                Element._new_from_load_element(load_element, task, dependency_prefixes)
+                for load_element in load_elements
+            ]
 
         Element._clear_meta_elements_cache()
 

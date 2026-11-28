@@ -79,7 +79,6 @@ from pyroaring import BitMap  # pylint: disable=no-name-in-module
 
 from . import _yaml
 from ._variables import Variables
-from ._versions import BST_CORE_ARTIFACT_VERSION
 from ._exceptions import BstError, LoadError, ImplError, SourceCacheError, CachedFailure
 from .exceptions import ErrorDomain, LoadErrorReason
 from .utils import FileListResult, BST_ARBITRARY_TIMESTAMP
@@ -1047,12 +1046,13 @@ class Element(Plugin):
     # Args:
     #    load_element (LoadElement): The LoadElement
     #    task (Task): A task object to report progress to
+    #    dependency_prefixes (dict): Optional cache shared during this resolve pass
     #
     # Returns:
     #    (Element): A newly created Element instance
     #
     @classmethod
-    def _new_from_load_element(cls, load_element, task=None):
+    def _new_from_load_element(cls, load_element, task=None, dependency_prefixes=None):
 
         if not load_element.first_pass:
             load_element.project.ensure_fully_loaded()
@@ -1077,7 +1077,7 @@ class Element(Plugin):
 
         # Instantiate dependencies
         for dep in load_element.dependencies:
-            dependency = Element._new_from_load_element(dep.element, task)
+            dependency = Element._new_from_load_element(dep.element, task, dependency_prefixes)
 
             if dep.dep_type & DependencyType.BUILD:
                 element.__build_dependencies.append(dependency)
@@ -1134,7 +1134,7 @@ class Element(Plugin):
 
         element.__preflight()
 
-        element._initialize_state()
+        element._initialize_state(dependency_prefixes)
 
         if task:
             task.add_current_progress()
@@ -1359,7 +1359,7 @@ class Element(Plugin):
     # only update what they expect to change - this will ensure that
     # the minimum amount of work is done.
     #
-    def _initialize_state(self):
+    def _initialize_state(self, dependency_prefixes=None):
         if self.__resolved_initial_state:
             return
         self.__resolved_initial_state = True
@@ -1371,7 +1371,7 @@ class Element(Plugin):
         # elements recursively initialize anything else (because it
         # will become considered outdated after cache keys are
         # updated).
-        self.__update_cache_keys()
+        self.__update_cache_keys(dependency_prefixes)
 
     # _get_display_key():
     #
@@ -2328,8 +2328,10 @@ class Element(Plugin):
     # None is returned if information for the cache key is missing.
     #
     def _calculate_cache_key(self, dependencies, weak_cache_key=None):
-        # No cache keys for dependencies which have no cache keys
-        if any(not all(dep) for dep in dependencies):
+        return self.__finish_cache_key(_cachekey.dependency_prefix(dependencies), weak_cache_key)
+
+    def __finish_cache_key(self, prefix, weak_cache_key=None):
+        if prefix is None:
             return None
 
         # Generate dict that is used as base for all cache keys
@@ -2337,7 +2339,6 @@ class Element(Plugin):
             project = self._get_project()
 
             self.__cache_key_dict = {
-                "core-artifact-version": BST_CORE_ARTIFACT_VERSION,
                 "element-base-key": self.__get_base_key(),
                 "element-plugin-key": self.get_unique_key(),
                 "element-plugin-name": self.get_kind(),
@@ -2355,12 +2356,10 @@ class Element(Plugin):
                 self.__cache_key_dict["sandbox"] = self.__sandbox_config.to_dict()
                 self.__cache_key_dict["environment"] = cache_env
 
-        cache_key_dict = self.__cache_key_dict.copy()
-        cache_key_dict["dependencies"] = dependencies
+        attributes = self.__cache_key_dict
         if weak_cache_key is not None:
-            cache_key_dict["weak-cache-key"] = weak_cache_key
-
-        return _cachekey.generate_key(cache_key_dict)
+            attributes = attributes | {"weak-cache-key": weak_cache_key}
+        return _cachekey.complete_element_key(prefix, attributes)
 
     # _cached_sources()
     #
@@ -3313,6 +3312,42 @@ class Element(Plugin):
 
         self.__build_result = self.__artifact.load_build_result()
 
+    def __dependency_key_prefixes(self, cache):
+        # Only retain small groups of direct dependencies. Large runtime closures
+        # cost two hash states to retain, regardless of the number of elements.
+        roots = self.__build_dependencies
+        if not roots:
+            empty = _cachekey.dependency_prefix([])
+            return empty, empty
+
+        group = None
+        strict_deps = frozenset(self.__strict_dependencies)
+        if cache is not None and len(roots) <= 8 and len(strict_deps) <= 8:
+            if any(dep.__runtime_dependencies and len(dep.__reverse_build_deps) > 1 for dep in roots):
+                group = (tuple(roots), strict_deps, self.BST_STRICT_REBUILD)
+                if group in cache:
+                    return cache[group]
+
+        weak_rows = []
+        strict_rows = []
+        # Tracking may retry the strict key after the weak key is known.
+        need_weak = self.__weak_cache_key is None
+        for dep in self._dependencies(_Scope.BUILD):
+            if need_weak:
+                row = [dep.project_name, dep.name]
+                if self.BST_STRICT_REBUILD or dep in strict_deps:
+                    row.append(dep._get_cache_key(strength=_KeyStrength.WEAK))
+                weak_rows.append(row)
+            strict_rows.append([dep.project_name, dep.name, dep.__strict_cache_key])
+
+        weak = _cachekey.dependency_prefix(weak_rows) if need_weak else None
+        strict = _cachekey.dependency_prefix(strict_rows)
+        if group is not None and weak is not None and strict is not None:
+            if len(cache) >= 32:
+                del cache[next(iter(cache))]
+            cache[group] = (weak, strict)
+        return weak, strict
+
     # __update_cache_keys()
     #
     # Updates weak and strict cache keys
@@ -3337,7 +3372,7 @@ class Element(Plugin):
     # The strict cache key is a cache key that changes if any dependencies
     # in Scope.BUILD has changed in any way.
     #
-    def __update_cache_keys(self):
+    def __update_cache_keys(self, dependency_prefixes=None):
         assert utils._is_in_main_thread(), "This has an impact on all elements and must be run in the main thread"
 
         if self.__strict_cache_key is not None:
@@ -3349,38 +3384,10 @@ class Element(Plugin):
             # Tracking may still be pending
             return
 
-        # Calculate weak cache key first, as it is required for generating the other keys.
-        #
-        # This code can be run multiple times until the strict key can be calculated,
-        # so let's ensure we only ever calculate the weak key once, even though we need
-        # to resolve it before we can resolve the strict key.
-        build_dependencies = list(self._dependencies(_Scope.BUILD))
-
+        weak, strict = self.__dependency_key_prefixes(dependency_prefixes)
         if self.__weak_cache_key is None:
-            # Weak cache key includes names of direct build dependencies
-            # so as to only trigger rebuilds when the shape of the
-            # dependencies change.
-            #
-            # Some conditions cause dependencies to be strict, such
-            # that this element will be rebuilt anyway if the dependency
-            # changes even in non strict mode, for these cases we just
-            # encode the dependency's weak cache key instead of it's name.
-            #
-            dependencies = [
-                (
-                    [e.project_name, e.name, e._get_cache_key(strength=_KeyStrength.WEAK)]
-                    if self.BST_STRICT_REBUILD or e in self.__strict_dependencies
-                    else [e.project_name, e.name]
-                )
-                for e in build_dependencies
-            ]
-            self.__weak_cache_key = self._calculate_cache_key(dependencies)
-
-        context = self._get_context()
-
-        # Calculate the strict cache key
-        dependencies = [[e.project_name, e.name, e.__strict_cache_key] for e in build_dependencies]
-        self.__strict_cache_key = self._calculate_cache_key(dependencies, self.__weak_cache_key)
+            self.__weak_cache_key = self.__finish_cache_key(weak)
+        self.__strict_cache_key = self.__finish_cache_key(strict, self.__weak_cache_key)
 
         if self.__strict_cache_key is None:
             # Cache keys cannot be calculated yet as a build dependency doesn't
@@ -3391,7 +3398,7 @@ class Element(Plugin):
         # be possible to calculate the weak cache key as well.
         assert self.__weak_cache_key is not None
 
-        if context.get_strict():
+        if self._get_context().get_strict():
             # In strict mode, the strong cache key always matches the strict cache key
             self.__cache_key = self.__strict_cache_key
 

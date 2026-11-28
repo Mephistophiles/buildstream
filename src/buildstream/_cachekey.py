@@ -19,6 +19,8 @@ import hashlib
 
 import ujson
 
+from ._versions import BST_CORE_ARTIFACT_VERSION
+
 # Internal record of the size of a cache key
 _CACHEKEY_SIZE = len(hashlib.sha256().hexdigest())
 
@@ -58,5 +60,36 @@ def is_key(key):
 #    (str): An sha256 hex digest of the given value
 #
 def generate_key(value):
-    ustring = ujson.dumps(value, sort_keys=True, escape_forward_slashes=False).encode("utf-8")
-    return hashlib.sha256(ustring).hexdigest()
+    return hashlib.sha256(_serialize(value)).hexdigest()
+
+
+def _serialize(value):
+    return ujson.dumps(value, sort_keys=True, escape_forward_slashes=False).encode("utf-8")
+
+
+# Element keys use sorted JSON. These two fields sort before all the element
+# attributes, so consumers can share the SHA-256 state up to the comma.
+def _dependency_prefix(dependencies):
+    data = _serialize({"core-artifact-version": BST_CORE_ARTIFACT_VERSION, "dependencies": dependencies})
+    digest = hashlib.sha256(memoryview(data)[:-1])  # omit the closing brace
+    digest.update(b",")
+    return digest
+
+
+_EMPTY_DEPENDENCY_PREFIX = _dependency_prefix([])
+
+
+def dependency_prefix(dependencies):
+    if not dependencies:
+        return _EMPTY_DEPENDENCY_PREFIX
+    if any(not all(dep) for dep in dependencies):
+        return None
+    return _dependency_prefix(dependencies)
+
+
+def complete_element_key(prefix, attributes):
+    # Keep the two parts in the same order as generate_key() on the whole dict.
+    assert attributes and min(attributes) > "dependencies"
+    digest = prefix.copy()
+    digest.update(memoryview(_serialize(attributes))[1:])  # omit the opening brace
+    return digest.hexdigest()

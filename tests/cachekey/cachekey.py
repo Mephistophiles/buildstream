@@ -61,7 +61,8 @@ from buildstream._testing._cachekeys import check_cache_key_stability, _parse_ou
 from buildstream._testing.runcli import cli  # pylint: disable=unused-import
 from buildstream._testing._utils.site import IS_LINUX, MACHINE_ARCH
 from buildstream.plugin import CoreWarnings
-from buildstream import _yaml
+from buildstream import _cachekey, _yaml
+from buildstream._versions import BST_CORE_ARTIFACT_VERSION
 
 # Project directory
 DATA_DIR = os.path.join(
@@ -155,3 +156,51 @@ def test_keys_stable_over_targets(cli, datafiles):
 
     assert {key: ordering2_cache_keys[key] for key in elements} == ordering1_cache_keys
     assert {key: all_cache_keys[key] for key in elements} == ordering1_cache_keys
+
+
+def test_dependency_prefix_matches_canonical_json():
+    rows = [["sub/project", 'lib"/é.bst', "abc"], ["pkg", "sdk.bst", "def"]]
+    for dependencies in ([], rows, list(reversed(rows))):
+        prefix = _cachekey.dependency_prefix(dependencies)
+        for weak in (None, "1234", "5678"):
+            attributes = {"public": {"z": 1, "a": ["≤", None]}, "element-plugin-key": {"path": "a/b"}}
+            if weak is not None:
+                attributes["weak-cache-key"] = weak
+            expected = _cachekey.generate_key(
+                {"core-artifact-version": BST_CORE_ARTIFACT_VERSION, "dependencies": dependencies, **attributes}
+            )
+            assert _cachekey.complete_element_key(prefix, attributes) == expected
+    assert _cachekey.dependency_prefix([["pkg", "missing.bst", None]]) is None
+
+
+def test_shared_dependency_keys(cli, tmp_path, monkeypatch):
+    _yaml.roundtrip_dump({"name": "test", "min-version": "2.0"}, str(tmp_path / "project.conf"))
+    consumers = [f"consumer-{i}.bst" for i in range(8)]
+    _yaml.roundtrip_dump({"kind": "stack"}, str(tmp_path / "lib.bst"))
+    _yaml.roundtrip_dump({"kind": "stack", "depends": ["lib.bst"]}, str(tmp_path / "sdk.bst"))
+    for i, name in enumerate(consumers):
+        dep = {"filename": "sdk.bst", "strict": True} if i % 2 else "sdk.bst"
+        _yaml.roundtrip_dump({"kind": "stack", "depends": [dep]}, str(tmp_path / name))
+    _yaml.roundtrip_dump({"kind": "stack", "depends": consumers}, str(tmp_path / "target.bst"))
+
+    # Loading one consumer at a time cannot reuse another consumer's key inputs.
+    def show(target):
+        result = cli.run(project=str(tmp_path), args=["--strict", "show", "--format", "%{name}::%{full-key}", target])
+        result.assert_success()
+        return _parse_output_keys(result.output)
+
+    expected = {name: show(name)[name] for name in consumers}
+    prefix = _cachekey.dependency_prefix
+    sdk_prefixes = []
+
+    def count_sdk_prefixes(rows):
+        if [row[1] for row in rows] == ["lib.bst", "sdk.bst"]:
+            sdk_prefixes.append(1)
+        return prefix(rows)
+
+    monkeypatch.setattr(_cachekey, "dependency_prefix", count_sdk_prefixes)
+    keys = show("target.bst")
+    assert {name: keys[name] for name in consumers} == expected
+    # Two prefixes for the first consumer and at most two pairs for the two
+    # distinct strict-edge policies. Later consumers reuse those hash states.
+    assert 0 < len(sdk_prefixes) <= 6
