@@ -1,0 +1,118 @@
+diff --git a/src/buildstream_plugins/sources/pip.py b/src/buildstream_plugins/sources/pip.py
+index 95fc6bc..f5c19f9 100644
+--- a/src/buildstream_plugins/sources/pip.py
++++ b/src/buildstream_plugins/sources/pip.py
+@@ -142,6 +142,9 @@ class PipSource(Source):
+     # for this plugin
+     BST_REQUIRES_PREVIOUS_SOURCES_TRACK = True
+ 
++    # Share only the last successful capability check between source instances.
++    _last_pip_probe = None
++
+     def configure(self, node):
+         node.validate_keys(["url", "packages", "ref", "requirements-files"] + Source.COMMON_CONFIG_KEYS)
+         self.ref = node.get_str("ref", None)
+@@ -154,20 +157,24 @@ class PipSource(Source):
+             raise SourceError("{}: Either 'packages' or 'requirements-files' must be specified".format(self))
+ 
+     def preflight(self):
+-        # Try to find a pip version that spports download command
++        # Keep the candidate order, even if a lower-priority Python worked before.
+         self.host_pip = None
++        environment = os.environ.copy()
++        directory = os.getcwd()
+         for python in reversed(_PYTHON_VERSIONS):
+             try:
+                 host_python = utils.get_host_tool(python)
+-                rc = self.call([host_python, "-m", "pip", "download", "--help"])
+-                if rc == 0:
+-                    self.host_pip = [host_python, "-m", "pip"]
+-                    break
++                probe = (host_python, directory, environment)
++                if probe != PipSource._last_pip_probe:
++                    if self.call([host_python, "-m", "pip", "download", "--help"]) != 0:
++                        continue
++                    PipSource._last_pip_probe = probe
++                self.host_pip = [host_python, "-m", "pip"]
++                return
+             except utils.ProgramNotFoundError:
+-                pass
++                continue
+ 
+-        if self.host_pip is None:
+-            raise SourceError("{}: Unable to find a suitable pip command".format(self))
++        raise SourceError("{}: Unable to find a suitable pip command".format(self))
+ 
+     def get_unique_key(self):
+         return [self.original_url, self.ref]
+diff --git a/tests/sources/pip.py b/tests/sources/pip.py
+index 9a98bba..d653818 100644
+--- a/tests/sources/pip.py
++++ b/tests/sources/pip.py
+@@ -16,11 +16,14 @@
+ # pylint: disable=redefined-outer-name
+ 
+ import os
++from unittest.mock import Mock, call
++
+ import pytest
+ 
+-from buildstream import _yaml
++from buildstream import SourceError, _yaml
+ from buildstream.exceptions import ErrorDomain
+ from buildstream._testing import cli  # pylint: disable=unused-import
++from buildstream_plugins.sources import pip
+ from buildstream_plugins.sources.pip import _match_package_name
+ 
+ DATA_DIR = os.path.join(
+@@ -47,6 +50,50 @@ def generate_project(project_dir):
+     )
+ 
+ 
++def test_preflight_reuses_success(monkeypatch, tmp_path):
++    monkeypatch.setattr(pip.PipSource, "_last_pip_probe", None)
++    lookup = Mock(return_value="/first/python3")
++    monkeypatch.setattr(pip.utils, "get_host_tool", lookup)
++    probe = Mock(return_value=0)
++
++    def check_source():
++        source = Mock(call=probe)
++        pip.PipSource.preflight(source)
++        assert source.host_pip == [lookup.return_value, "-m", "pip"]
++
++    for _ in range(20):
++        check_source()
++    first = call(["/first/python3", "-m", "pip", "download", "--help"])
++    assert probe.call_args_list == [first]
++
++    lookup.return_value = "/second/python3"
++    check_source()
++    monkeypatch.setenv("PIP_CONFIG_FILE", str(tmp_path / "pip.conf"))
++    check_source()
++    monkeypatch.chdir(tmp_path)
++    check_source()
++    second = call(["/second/python3", "-m", "pip", "download", "--help"])
++    assert probe.call_args_list == [first, second, second, second]
++
++
++def test_preflight_retries_failed_candidates(monkeypatch):
++    monkeypatch.setattr(pip.PipSource, "_last_pip_probe", None)
++    monkeypatch.setattr(pip, "_PYTHON_VERSIONS", ["fallback", "preferred"])
++    monkeypatch.setattr(pip.utils, "get_host_tool", lambda name: "/bin/" + name)
++    source = Mock()
++    source.call.side_effect = [1, 1, 1, 0, 0]
++    with pytest.raises(SourceError, match="Unable to find a suitable pip command"):
++        pip.PipSource.preflight(source)
++
++    pip.PipSource.preflight(source)
++    assert source.host_pip == ["/bin/fallback", "-m", "pip"]
++    pip.PipSource.preflight(source)
++    assert source.host_pip == ["/bin/preferred", "-m", "pip"]
++    preferred = call(["/bin/preferred", "-m", "pip", "download", "--help"])
++    fallback = call(["/bin/fallback", "-m", "pip", "download", "--help"])
++    assert source.call.call_args_list == [preferred, fallback, preferred, fallback, preferred]
++
++
+ # Test that without ref, consistency is set appropriately.
+ @pytest.mark.datafiles(os.path.join(DATA_DIR, "no-ref"))
+ def test_no_ref(cli, datafiles):
