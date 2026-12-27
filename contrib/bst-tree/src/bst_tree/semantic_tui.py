@@ -22,6 +22,7 @@ from textual.containers import Container, Horizontal, Vertical
 from textual.screen import Screen
 from textual.widgets import DataTable, Footer, Header, Input, RichLog, Select, Static, Tab, Tabs
 
+from .result_table import ResultTable, compact_name
 from .semantic import LABELS, NOTE, ROLES, declared_edge_label, role_label, role_summary, role_transition
 
 
@@ -66,11 +67,13 @@ class SemanticScreen(Screen):
         self.row_names = []
         self.records = {}
         self.ready = False
+        self._source_key = None
+        self._filter_key = None
 
     def compose(self):
         yield Header()
         with Horizontal(id="sem-controls"):
-            options = [("Target · " + t, t) for t in self.model.targets] or [("No common requested targets", "")]
+            options = [(compact_name("Target · " + t, self.app.size.width - 32), t) for t in self.model.targets] or [("No common requested targets", "")]
             yield Select(options, value=self.target, allow_blank=False,
                          disabled=not self.model.targets, id="sem-target")
             yield Select([("Build + runtime", "all"), ("Runtime only", "run"), ("Build only", "build")],
@@ -81,14 +84,14 @@ class SemanticScreen(Screen):
                        Tab("All", id="sem-all"))
             yield Input(placeholder="Filter dependencies…", id="sem-search")
         with Container(id="sem-body"):
-            yield DataTable(id="sem-elements", cursor_type="row")
+            yield ResultTable(id="sem-elements", cursor_type="row")
             with Vertical(id="sem-right"):
                 yield Static("Select a dependency", id="sem-selection", markup=False)
                 yield Select([("Overview", "overview"), ("Witness paths", "paths"),
                               ("Changed routes", "routes"), ("Declared edge changes", "declared"),
                               ("Snapshot context", "context")],
                              value="overview", allow_blank=False, id="sem-section")
-                yield RichLog(id="sem-detail", wrap=True, markup=False, highlight=False, auto_scroll=False)
+                yield RichLog(id="sem-detail", min_width=1, wrap=True, markup=False, highlight=False, auto_scroll=False)
         yield Footer()
 
     def on_mount(self):
@@ -111,45 +114,57 @@ class SemanticScreen(Screen):
         if not self.ready:
             return
         previous = self.selected_name
-        table = self.query_one(DataTable)
-        table.clear()
-        self.records = {}
+        table = self.query_one(ResultTable)
+        key = self.target, self.scope
         counts = {}
-        summary = "No common requested targets"
-        if self.target:
+        if key != self._source_key:
+            self._source_key = key
+            self.records = {}
+            summary = "No common requested targets"
+            if self.target:
+                for record in self.model.role_records(self.target, self.scope, show_all=self.show_all):
+                    suffix = f"@{record['role']}" if self.scope == "all" else ""
+                    self.records[record["name"] + suffix] = record
+                roles = ROLES if self.scope == "all" else (self.scope,)
+                summary = "\n".join(role_summary(role, self.model.counts(self.target, role)) for role in roles)
+            self.query_one("#sem-summary", Static).update(summary)
+            self._labels = [(name, name.casefold(), r["change"]) for name, r in self.records.items()]
+        if self.target and reset_category:
             counts = self.model.counts(self.target, self.scope)
-            for record in self.model.role_records(self.target, self.scope, show_all=self.show_all):
-                suffix = f"@{record['role']}" if self.scope == "all" else ""
-                self.records[record["name"] + suffix] = record
-            roles = ROLES if self.scope == "all" else (self.scope,)
-            summary = "\n".join(role_summary(role, self.model.counts(self.target, role)) for role in roles)
-        self.query_one("#sem-summary", Static).update(summary)
         if reset_category:
             effects = sum(counts.get(c, 0) for c in ("added", "removed", "role_changed"))
             self.category = "retained" if not effects and counts.get("retained") else "effects"
             self.query_one(Tabs).active = "sem-" + self.category
         query = self.query_one(Input).value.casefold()
-        self.row_names = [name for name, r in self.records.items() if query in name.casefold() and (
-            self.category == "all" or self.category == "retained" and r["change"] == "retained"
-            or self.category == "effects" and r["change"] in ("added", "removed", "role_changed")
-        )]
-        for name in self.row_names:
-            record = self.records[name]
-            mark = {"added": "+", "removed": "-", "role_changed": "~", "retained": "=", "unchanged": " "}[record["change"]]
-            transition = role_transition(record["old"], record["new"], arrow=" → ")
-            table.add_row(name, f"{mark} {transition}", key=name)
-        if self.row_names:
-            index = self.row_names.index(previous) if previous in self.row_names else 0
-            table.move_cursor(row=index)
-            self.choose(self.row_names[index])
-        else:
-            self.choose(None)
+        filters = key, self.category, query
+        if filters == self._filter_key:
+            return
+        self._filter_key = filters
+        self.row_names = [
+            name for name, folded, change in self._labels
+            if query in folded and (
+                self.category == "all" or self.category == "retained" and change == "retained"
+                or self.category == "effects" and change in ("added", "removed", "role_changed")
+            )
+        ]
+        index = self.row_names.index(previous) if previous in self.row_names else 0
+        table.set_results(len(self.row_names), self._cells, index)
+        self.choose(self.row_names[index] if self.row_names else None)
+
+    def _cells(self, index):
+        name = self.row_names[index]
+        record = self.records[name]
+        mark = {"added": "+", "removed": "-", "role_changed": "~", "retained": "=", "unchanged": " "}[record["change"]]
+        transition = role_transition(record["old"], record["new"], arrow=" → ")
+        width = self.app.size.width
+        return compact_name(name, (width if width < 110 else int(width * 0.42)) - 23), f"{mark} {transition}"
 
     @on(DataTable.RowHighlighted)
     def selected(self, event):
         event.stop()
-        if event.row_key.value in self.row_names:
-            self.choose(event.row_key.value)
+        index = self.query_one(ResultTable).result_index
+        if index < len(self.row_names) and self.row_names[index] != self.selected_name:
+            self.choose(self.row_names[index])
 
     def choose(self, name):
         self.selected_name = name

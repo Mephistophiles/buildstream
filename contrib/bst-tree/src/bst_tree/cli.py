@@ -14,17 +14,11 @@
 """Tree browsing and compatibility dispatch for older bst-tree invocations."""
 
 import argparse
-from functools import partial
 import sys
-
-from bst_tools_core.cli import require_tui
-from bst_tools_core.process import CliRunner
+from functools import partial
 
 from . import headless
-from .adapter import capture
 from .cli_common import command, option_argument
-from .inspection import ProjectInspector
-from .model import read_snapshot
 
 LEGACY_COMMANDS = ("snapshot", "diff", "inspect", "origin", "size")
 
@@ -40,49 +34,6 @@ def parser():
     commands.add_parser("browse", help="Browse a project or snapshot interactively")
     commands.add_parser("tree", help=headless.DESCRIPTIONS["tree"])
     return result
-
-
-def configure_browse(parser):
-    parser.description = "Browse a live BuildStream project or a saved snapshot in a terminal."
-    parser.add_argument("targets", nargs="*", metavar="TARGET", help="Explicit element names for a live project")
-    parser.add_argument("-C", "--directory", help="Project directory (default: current directory)")
-    option_argument(parser, "-o", "--option")
-    parser.add_argument("--snapshot", metavar="FILE", help="Browse a saved graph without bst or live inspection")
-
-
-def run_browse(args):
-    if args.snapshot and (args.targets or args.directory or args.option):
-        raise ValueError("--snapshot cannot be combined with project arguments")
-    if not args.snapshot and not args.targets:
-        raise ValueError("browse requires targets or --snapshot")
-    if not sys.stdin.isatty() or not sys.stdout.isatty():
-        raise ValueError("browse requires a terminal (TTY); use bst-snapshot or bst-graph-diff for noninteractive use")
-    require_tui("bst-tree")
-    from .tui import Explorer
-
-    runner = CliRunner(quiet=True)
-
-    def inspector_factory():
-        inspection_runner = CliRunner(quiet=True)
-        return ProjectInspector(args.directory, args.option, run=inspection_runner, cancel=inspection_runner.cancel)
-
-    try:
-        if args.snapshot:
-            app = Explorer(graph=read_snapshot(args.snapshot))
-        else:
-            app = Explorer(
-                loader=lambda: capture(args.targets, args.directory, args.option, run=runner),
-                cancel_loader=runner.cancel,
-                inspector_factory=inspector_factory,
-            )
-        code = app.run() or 0
-        if getattr(app, "load_error", None):
-            print(f"bst-tree: {app.load_error}", file=sys.stderr)
-        return code
-    finally:
-        runner.cancel()
-        for diagnostic in runner.diagnostics:
-            print(diagnostic, file=sys.stderr)
 
 
 def main(argv=None):
@@ -103,7 +54,9 @@ def main(argv=None):
 
     prog = f"bst-tree {name}"
     if name == "browse":
-        return command(prog, configure_browse, run_browse, args.arguments, options=args.option)
+        from .browse import configure_browse, run_browse
+
+        return command(prog, configure_browse, run_browse, args.arguments, intermixed=True, options=args.option)
     if name in headless.DESCRIPTIONS:
         configure = partial(headless.configure_parser, query=name, legacy=True)
         return command(prog, configure, headless.run_graph_query, args.arguments, intermixed=True, options=args.option)

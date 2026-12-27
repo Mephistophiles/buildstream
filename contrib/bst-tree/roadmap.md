@@ -14,13 +14,13 @@ path. The standalone commands can share Python code and snapshot formats.
 | Workflow | Standalone commands | Status |
 | --- | --- | --- |
 | Capture a graph and input provenance | `bst-snapshot`, `bst-origin` | Available. Verify existing captures and CI scripts before retiring the legacy invocations. |
-| Compare closure membership and declared edge changes | `bst-closure-diff` | Standalone TUI, text and JSON available. Validate the TUI on large project snapshots. |
+| Compare closure membership and declared edge changes | `bst-closure-diff` | Standalone TUI, text and JSON available. Tested at 80×24 on generated graphs up to 50k elements. |
 | Compare graph structure and explain key changes | `bst-graph-diff`, `bst-key-explain` | [Group changes by cause](README.md#group-changes-by-candidate-cause) in text, JSON and the diff inspector. |
 | Explain dependency membership | [`bst-why`](README.md#why-a-dependency-is-present) | Per-target roles, shortest paths, introducing edges and optional YAML locations. |
 | Analyze consumers and simulate removals | [`bst-impact`](README.md#impact-analysis-and-removal-simulation) | Live and offline queries, in-memory edits, snapshot comparisons, text and JSON available. |
 | Inspect graph paths and select rebuild candidates | `bst-rdeps`, `bst-path`, `bst-paths`, `bst-chains`, `bst-rebuild-select` | Available. Rebuild selection reports candidates and does not execute a build. |
 | Inspect inputs, sources, artifacts and sizes | `bst-inputs`, `bst-source-files`, `bst-artifact-files`, `bst-du` | Available. Validate live project behavior and existing integrations. |
-| Browse and print a dependency tree | Replacement to be designed | Still served by `bst-tree browse` and `bst-tree tree`. |
+| Browse and print a dependency tree | [`bst-browse`](README.md#navigation), [`bst-print`](README.md#headless-queries-and-inspection) | Interactive browser, text and JSON available. Legacy subcommands remain supported. |
 
 ## P0 — Graph correctness and compatibility
 
@@ -52,9 +52,11 @@ path. The standalone commands can share Python code and snapshot formats.
 
 ## P2 — Interactive review, CI checks and scale
 
-- [ ] Test the existing closure views on large project snapshots. Measure search
-  and target switching in narrow terminals with long element names.
-- [ ] Provide standalone tree printing and browsing. Preserve reverse navigation,
+- [x] Measure search and target switching in both closure views with long names
+  at 80×24. [Generated snapshots](benchmarks/README.md) cover up to 50k elements.
+- [ ] Repeat the measurements on representative project snapshots with real
+  changes, plugin inputs and provenance.
+- [x] Provide standalone tree printing and browsing. Preserve reverse navigation,
   path search and links to inputs, sources and artifacts.
 - [ ] Build a shared keyboard-driven review UI for dependencies, resolved inputs,
   cache keys and artifacts. Preserve section diffs, target context, optional
@@ -62,8 +64,9 @@ path. The standalone commands can share Python code and snapshot formats.
 - [ ] Add `bst-lint` with configurable CI rules for forbidden dependencies,
   unexpected runtime tools and cycles. Flag potentially redundant declarations
   for review because direct dependencies may carry additional configuration.
-- [ ] Benchmark graphs of 1k, 10k and 50k elements before choosing persistent
-  indexes, lazy detail loading or compressed snapshots. Keep old snapshots readable.
+- [x] [Benchmark graphs of 1k, 10k and 50k elements](benchmarks/README.md).
+  Keep the snapshot format unchanged. Revisit persistent indexes, lazy input
+  loading and compression after measuring detailed project snapshots.
 
 ## P3 — Build history and migration
 

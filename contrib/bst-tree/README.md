@@ -21,7 +21,7 @@ For only bst-tree, in your chosen Python environment:
 
 ```sh
 python -m pip install ./contrib/bst-tools-core './contrib/bst-tree[tui]'
-bst-tree browse -C /path/to/project app.bst
+bst-browse -C /path/to/project app.bst
 ```
 
 For headless commands, install `./contrib/bst-tree` without `[tui]`; Textual is
@@ -36,7 +36,8 @@ Installing the `bst-tree` package puts these executables on PATH.
 
 | Executable | Purpose |
 | --- | --- |
-| `bst-tree browse` / `bst-tree tree` | Browse or print dependencies from a project or snapshot |
+| [`bst-print`](#headless-queries-and-inspection) | Print a scoped tree as text or JSON, optionally filtering by name |
+| [`bst-browse`](#navigation) | Explore a tree with search, paths, reverse navigation and live inspection |
 | `bst-snapshot` | Capture a portable JSON dependency graph and optional inputs |
 | `bst-graph-diff` | Compare element attributes, declared edges and targets |
 | `bst-closure-diff` | Compare dependency reachability and build/runtime roles per target |
@@ -56,19 +57,26 @@ Installing the `bst-tree` package puts these executables on PATH.
 Each executable has its own `--help`. Existing `bst-tree` subcommand invocations
 remain available for compatibility. See the [migration roadmap](roadmap.md).
 
-Live `browse` and `bst-snapshot` require explicit targets. `-C` defaults to the
+Use `bst-print` in scripts and `bst-browse` in a terminal. They share the
+implementations of `bst-tree tree` and `bst-tree browse`, which remain available.
+The print command keeps the existing `query: "tree"` JSON format and streams text
+line by line. It accepts a snapshot on stdin. The browser needs both stdin and
+stdout for the terminal, so pass a file for offline use.
+
+Live `bst-print`, `bst-browse` and `bst-snapshot` require targets. `-C` defaults to the
 current directory. Targets can be junction-qualified and live queries run in
-strict mode. `browse --snapshot` cannot be combined with targets, `-C`, or
+strict mode. `bst-browse --snapshot` cannot be combined with targets, `-C`, or
 project options.
 
 ```sh
-bst-tree browse -C /path/to/project --option arch x86-64 app.bst sdk.bst:tools.bst
+bst-browse -C /path/to/project --option arch x86-64 app.bst sdk.bst:tools.bst
 bst-snapshot -C /path/to/project app.bst -o before.json
 # After changing the project:
 bst-snapshot -C /path/to/project app.bst -o after.json
 bst-graph-diff before.json after.json
 bst-closure-diff before.json after.json --scope run --format json --check
-bst-tree browse --snapshot before.json
+bst-print --snapshot before.json --match llvm
+bst-browse --snapshot before.json --scope build
 ```
 
 `bst-snapshot` writes JSON to stdout by default. `-o FILE` atomically replaces the
@@ -77,8 +85,14 @@ output file. The legacy `bst-tree snapshot` form still requires `-o FILE` or
 
 ## Navigation
 
+Start `bst-browse` with `--scope all` (default), `run` or `build`. Use
+`--timeout SECONDS` and `--output-limit BYTES` to adjust the per-command live
+limits for graph loading and inspection. The defaults are 120 seconds and 32 MiB.
+
 Arrow keys or `hjkl` navigate; Enter/Space toggle a branch. `/` searches all element
-names, including collapsed branches; `n`/`N` visit matches. `Shift+S` cycles all/run/build
+names, including collapsed branches. `n`/`N` visit matches on a shortest path
+from the nearest loaded target. The path index is shared across searches in the
+current scope. `Shift+S` cycles all/run/build
 scope. Build scope includes direct build dependencies and their runtime closure,
 with the target retained as a visual root. Each requested target starts its own
 build traversal. For example, if both `image.bst` and `sdk.bst` are targets and
@@ -149,7 +163,7 @@ workspaces and temporary checkouts. Symlinks remain excluded from that browser.
 Workspace contents reflect current local edits, not necessarily the built artifact.
 Each reopened viewer queries the live project again using the same directory,
 options, and strict mode as graph loading. Snapshot browsing keeps these actions
-unavailable because snapshots do not contain configuration or files.
+unavailable. The live viewers need the project and its local files.
 
 ## Comparison
 
@@ -455,6 +469,12 @@ scope supplied on the command line when the app exits.
 The legacy diff inspector still opens its original reachability screen via **m**
 or `bst-tree diff --semantic --tui`. Press **Esc** there to return to input changes.
 
+Both closure screens display up to 200 rows per page. Press **[** or **]**
+with the table focused to switch pages. Arrow keys and **j** / **k** cross
+page boundaries. Search covers the full result, including the hidden middle
+of long names. The detail pane keeps the full name. Filtering preserves the
+selected row when it still matches. Counts and JSON cover all pages.
+
 Reachability describes declared elements, not the final staged file set or a
 prediction that a build will run. The comparison is exact for the loaded snapshot
 graphs and does not search for consumers outside them.
@@ -663,7 +683,11 @@ python -m pytest -c contrib/bst-tree/pyproject.toml contrib/bst-tree/tests
 BST_TREE_TEST_LIVE=1 python -m pytest -c contrib/bst-tree/pyproject.toml contrib/bst-tree/tests
 ```
 
-The implementation separates CLI parsing (`cli.py`), public BuildStream CLI
+See the [graph benchmarks](benchmarks/README.md) for measurements on
+1k, 10k and 50k elements and commands for running against your own snapshots.
+
+The implementation separates compatibility dispatch (`cli.py`), tree printing
+(`headless.py`), browser startup (`browse.py`), public BuildStream CLI
 queries (`adapter.py`), graph validation and snapshots (`model.py`), comparison
 (`diff.py`), change evidence (`explain.py`, with compact build-input reachability
 in `keygraph.py`), target-relative semantic comparison (`semantic.py`), and
@@ -690,17 +714,17 @@ BuildStream diagnostics and errors go to stderr. Exit statuses are 0 for a
 successful query (including an empty result), 2 for errors and 130 for cancellation.
 
 ```sh
-bst-tree tree app.bst sdk.bst -C /project --scope build
-bst-tree tree app.bst -C /project --match llvm --format json
+bst-print app.bst sdk.bst -C /project --scope build
+bst-print app.bst -C /project --match llvm --format json
 bst-rdeps lib.bst app.bst sdk.bst -C /project --format json
 bst-rdeps lib.bst app.bst -C /project --direct
 bst-paths lib.bst app.bst -C /project --scope run --format json
 
 # Offline queries need neither bst nor the original project:
-bst-tree tree --snapshot graph.json
+bst-print --snapshot graph.json
 bst-rdeps lib.bst --snapshot graph.json --format json
 bst-paths lib.bst --snapshot graph.json
-bst-snapshot app.bst -C /project | bst-tree tree --snapshot - --format json
+bst-snapshot app.bst -C /project | bst-print --snapshot - --format json
 ```
 
 Live queries require explicit graph roots (`TARGET...`), with repeated
@@ -726,7 +750,7 @@ include `roots` and a flat `graph` object (`nodes`, `edges`, metadata and any sa
 details); the edge direction remains **consumer → dependency**, even for `rdeps`.
 `rdeps.consumers` excludes the queried element itself. `paths.paths` contains
 `target`, `nodes` and typed `edges` for each witness. Empty query graphs are valid
-results, not snapshots to pass back to `browse --snapshot`. Use `bst-snapshot` to
+results, not snapshots to pass back to `bst-browse --snapshot`. Use `bst-snapshot` to
 produce a complete portable graph.
 
 ```sh

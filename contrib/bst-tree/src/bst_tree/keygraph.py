@@ -19,7 +19,7 @@ from collections import deque
 class KeyGraph:
     """Bitsets avoid enumerating every transitive path or storing quadratic string lists."""
 
-    def __init__(self, graph, names):
+    def __init__(self, graph, names, *, with_consumers=True):
         self.names = names
         index = {name: i for i, name in enumerate(names)}
         count = len(names)
@@ -83,20 +83,36 @@ class KeyGraph:
                 incoming[child] -= 1
                 if incoming[child] == 0:
                     pending.append(child)
-        closure = [sum(1 << node for node in members) for members in groups]
+        # Singleton components store only descendants. A leaf then costs
+        # zero bits even if it is near the end of a 50k-element index.
+        closure = [sum(1 << node for node in group) if len(group) > 1 else 0 for group in groups]
+
+        def including_root(group):
+            nodes = groups[group]
+            return closure[group] | (1 << nodes[0]) if len(nodes) == 1 else closure[group]
+
         for parent in reversed(order):
             for child in children[parent]:
-                closure[parent] |= closure[child]
-        self.runtime = [closure[component[node]] & ~(1 << node) for node in range(count)]
+                closure[parent] |= including_root(child)
+        self.runtime = [
+            closure[group] if len(groups[group]) == 1 else closure[group] ^ (1 << node)
+            for node, group in enumerate(component)
+        ]
         self.inputs = [0] * count
         self.build_runtime_root = [False] * count
-        consumers = [0] * len(groups)
+        consumers = [0] * len(groups) if with_consumers else None
         for parent, dependencies in enumerate(build):
+            if not dependencies:
+                continue
             for child in dependencies:
-                self.inputs[parent] |= closure[component[child]]
-                consumers[component[child]] |= 1 << parent
-            self.build_runtime_root[parent] = bool(self.inputs[parent] & (1 << parent))
-            self.inputs[parent] &= ~(1 << parent)
+                self.inputs[parent] |= including_root(component[child])
+                if consumers is not None:
+                    consumers[component[child]] |= 1 << parent
+            if self.inputs[parent] & (1 << parent):
+                self.build_runtime_root[parent] = True
+                self.inputs[parent] ^= 1 << parent
+        if consumers is None:
+            return
         # Runtime descendants inherit the build consumers of their ancestors.
         for parent in order:
             for child in children[parent]:
@@ -106,6 +122,15 @@ class KeyGraph:
 
 def members(mask, names, limit=None):
     result = []
+    # Repeatedly clearing the lowest bit copies the entire integer. For
+    # large full listings, unpack once and scan the bytes in index order.
+    if limit is None and mask.bit_count() > 128:
+        for index, byte in enumerate(mask.to_bytes((mask.bit_length() + 7) // 8, "little")):
+            while byte:
+                bit = byte & -byte
+                result.append(names[8 * index + bit.bit_length() - 1])
+                byte ^= bit
+        return result
     while mask and (limit is None or len(result) < limit):
         bit = mask & -mask
         result.append(names[bit.bit_length() - 1])

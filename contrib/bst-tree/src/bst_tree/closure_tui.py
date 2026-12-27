@@ -20,6 +20,7 @@ from textual.binding import Binding
 from textual.containers import Container, Horizontal
 from textual.widgets import DataTable, Footer, Input, RichLog, Select, Static, Tab, Tabs
 
+from .result_table import ResultTable, compact_name
 from .semantic import CATEGORIES, LABELS, ROLES, role_label, role_summary, role_transition
 
 MARKS = {"added": "+", "removed": "-", "role_changed": "~", "retained": "=", "unchanged": "·"}
@@ -69,6 +70,7 @@ class ClosureDiffApp(App):
         self._records = []
         self._visible = []
         self._columns = None
+        self._filter_key = None
         self._selected = None
 
     def compose(self):
@@ -76,7 +78,7 @@ class ClosureDiffApp(App):
         with Horizontal(id="selectors"):
             targets = self.model.targets
             yield Select(
-                [(f"Target  {name}", name) for name in targets] or [("No common target", "")],
+                [(compact_name("Target  " + name, self.size.width - 30), name) for name in targets] or [("No common target", "")],
                 value=targets[0] if targets else "",
                 allow_blank=False,
                 disabled=not targets,
@@ -107,7 +109,7 @@ class ClosureDiffApp(App):
         if any(coverage):
             yield Static("   ·   ".join(part for part in coverage if part), id="coverage", markup=False)
         with Container(id="body"):
-            yield DataTable(id="results", cursor_type="row", zebra_stripes=True)
+            yield ResultTable(id="results", cursor_type="row", zebra_stripes=True)
             yield RichLog(id="detail", min_width=1, wrap=True, markup=False, highlight=False, auto_scroll=False)
         yield Footer()
 
@@ -141,6 +143,11 @@ class ClosureDiffApp(App):
         scope.disabled = not target
         category.disabled = edges or not target
         key = target, scope.value, edges
+        search = self.query_one(Input).value.casefold()
+        filters = key, search, category.value
+        if filters == self._filter_key:
+            return
+        self._filter_key = filters
         if key != self._source_key:
             self._source_key = key
             self._selected = None
@@ -151,35 +158,32 @@ class ClosureDiffApp(App):
             else:
                 self._records = self.model.role_records(target, scope.value, show_all=self.show_all)
 
-        search = self.query_one(Input).value.casefold()
-        visible = []
-        table = self.query_one(DataTable)
-        table.clear(columns=self._columns != edges)
+            self._labels = []
+            for record in self._records:
+                label = f"{record['from']} → {record['to']}" if edges else record["name"]
+                if not edges and scope.value == "all":
+                    label += f"@{record['role']}"
+                self._labels.append((label, label.casefold()))
+
+        table = self.query_one(ResultTable)
         if self._columns != edges:
+            table.clear(columns=True)
             self._columns = edges
             table.add_column("Op", width=2)
             table.add_column("Before", width=9)
             table.add_column("After", width=9)
             table.add_column("Consumer → Dependency" if edges else "Dependency")
         selected_index = 0
-        for record in self._records:
-            label = f"{record['from']} → {record['to']}" if edges else record["name"]
-            if not edges and scope.value == "all":
-                label += f"@{record['role']}"
-            if search not in label.casefold() or (not edges and category.value not in ("all", record["change"])):
+        visible = []
+        kind = category.value
+        for record, (label, folded) in zip(self._records, self._labels):
+            if search not in folded or (not edges and kind not in ("all", record["change"])):
                 continue
             if record is self._selected:
                 selected_index = len(visible)
-            visible.append(record)
-            change = record["change"]
-            before, after = record["old"], record["new"]
-            table.add_row(
-                Text(MARKS[change], style=COLORS[change]),
-                Text(role_label(before), style="red" if before != after and before else ""),
-                Text(role_label(after), style="green" if before != after and after else ""),
-                Text(label),
-            )
+            visible.append((record, label))
         self._visible = visible
+        table.set_results(len(visible), self._cells, selected_index)
         if edges:
             label = "declared edge changes" if scope.value == "all" else f"@{scope.value} route edge changes"
             summary = f"{len(visible)}/{len(self._records)} {label}"
@@ -189,9 +193,19 @@ class ClosureDiffApp(App):
         else:
             summary = "The snapshots have no common requested target"
         self.query_one("#summary", Static).update(summary)
-        if visible:
-            table.move_cursor(row=selected_index)
         self.render_selection()
+
+    def _cells(self, index):
+        record, label = self._visible[index]
+        change = record["change"]
+        before, after = record["old"], record["new"]
+        width = self.size.width if self.size.width < 110 else int(self.size.width * 0.58)
+        return (
+            Text(MARKS[change], style=COLORS[change]),
+            Text(role_label(before), style="red" if before != after and before else ""),
+            Text(role_label(after), style="green" if before != after and after else ""),
+            compact_name(label, width - 32),
+        )
 
     @on(Select.Changed)
     @on(Tabs.TabActivated)
@@ -201,14 +215,14 @@ class ClosureDiffApp(App):
 
     @on(DataTable.RowHighlighted)
     def render_selection(self):
-        table = self.query_one(DataTable)
+        table = self.query_one(ResultTable)
         detail = self.query_one(RichLog)
-        if table.cursor_row >= len(self._visible):
+        if table.result_index >= len(self._visible):
             self._selected = None
             detail.clear()
             detail.write("No matching rows" if self._records else "No changes in this view")
             return
-        record = self._visible[table.cursor_row]
+        record, _ = self._visible[table.result_index]
         if record is self._selected:
             return
         self._selected = record

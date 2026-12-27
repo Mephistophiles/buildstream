@@ -304,7 +304,10 @@ def test_live_headless_artifact_inspection(tmp_path, monkeypatch, capsys):
     os.environ.get("BST_TREE_TEST_LIVE") != "1", reason="Set BST_TREE_TEST_LIVE=1 with bst/buildbox installed"
 )
 def test_live_point_to_point_path(tmp_path, monkeypatch, capsys):
+    import json
+
     from bst_tree.cli import main
+    from bst_tree.headless import main_print
 
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
@@ -318,3 +321,6 @@ def test_live_point_to_point_path(tmp_path, monkeypatch, capsys):
     assert capsys.readouterr().out.strip() == "app.bst -> mid.bst -> lib.bst"
     assert main(["path", "lib.bst", "app.bst", "-C", str(tmp_path)]) == 1
     assert "No paths" in capsys.readouterr().out
+
+    assert main_print(["app.bst", "-C", str(tmp_path), "--match", "lib", "--format", "json"]) == 0
+    assert json.loads(capsys.readouterr().out)["matches"] == ["lib.bst"]

@@ -13,14 +13,15 @@
 #
 """Deterministic graph queries without a terminal or Textual."""
 
-from dataclasses import replace
-from functools import partial
 import json
 import sys
+from dataclasses import replace
+from functools import partial
+
+from bst_tools_core.cli import positive_int
+from bst_tools_core.process import CliRunner
 
 from .adapter import capture
-from bst_tools_core.process import CliRunner
-from bst_tools_core.cli import positive_int
 from .cli_common import command, project_arguments
 from .model import Graph, read_snapshot
 from .traversal import reachable, steps, walk
@@ -75,10 +76,11 @@ def configure_parser(parser, query, *, legacy=False):
 
 
 def query_main(query, argv=None):
-    name = "bst-rebuild-select" if query == "rebuild" else f"bst-{query}"
+    name = {"tree": "bst-print", "rebuild": "bst-rebuild-select"}.get(query, f"bst-{query}")
     return command(name, partial(configure_parser, query=query), run_graph_query, argv, intermixed=True)
 
 
+main_print = partial(query_main, "tree")
 main_rdeps = partial(query_main, "rdeps")
 main_paths = partial(query_main, "paths")
 main_path = partial(query_main, "path")
@@ -201,17 +203,22 @@ def render_graph(report):
         return "\n".join(" -> ".join(p["nodes"]) for p in report["paths"])
     if report["query"] in ("paths", "path"):
         return "\n".join(" -> ".join(p["nodes"]) for p in report["paths"]) or "No paths in the selected scope."
+    return "\n".join(tree_lines(report))
+
+
+def tree_lines(report):
+    """Emit branches incrementally so deep indentation need not be buffered."""
     graph = report["graph"]
     reverse = report["query"] == "rdeps"
     adjacency = {n: [] for n in graph["nodes"]}
     for edge in graph["edges"]:
         parent, child = (edge["to"], edge["from"]) if reverse else (edge["from"], edge["to"])
         adjacency[parent].append((child, edge["types"]))
-    lines = [f"{'Consumers' if reverse else 'Dependencies'} (scope={report['scope']}; {len(adjacency)} elements):"]
+    yield f"{'Consumers' if reverse else 'Dependencies'} (scope={report['scope']}; {len(adjacency)} elements):"
     if not adjacency:
-        lines.append("No matching elements in the selected scope.")
+        yield "No matching elements in the selected scope."
     if reverse and not report["consumers"] and adjacency:
-        lines.append("No consumers in the loaded graph and selected scope.")
+        yield "No consumers in the loaded graph and selected scope."
     expanded = set()
     # Expand each (element, phase) once, including shared dependencies and cycles. The
     # original directed edges remain in JSON, which never repeats subtrees.
@@ -231,13 +238,12 @@ def render_graph(report):
             name, _ = state
             label = "  " * depth + name + (" [" + "/".join(kinds) + "]" if kinds else "")
             if state in expanded:
-                lines.append(label + " (already shown)")
+                yield label + " (already shown)"
                 continue
-            lines.append(label)
+            yield label
             expanded.add(state)
             for child, types in reversed(list(steps(adjacency, state, reverse=reverse))):
                 stack.append((child, depth + 1, types))
-    return "\n".join(lines)
 
 
 def run_graph_query(args):
@@ -274,6 +280,10 @@ def run_graph_query(args):
             from .rebuild import render_rebuild
 
             return render_rebuild(report, graph, args)
+        if args.command in ("tree", "rdeps") and args.format == "text":
+            for line in tree_lines(report):
+                print(line)
+            return 0
         output = (
             json.dumps(report, ensure_ascii=False, indent=2, sort_keys=True)
             if args.format == "json"

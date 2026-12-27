@@ -45,7 +45,7 @@ class SemanticDiff:
         self.graphs = (old, new)
         self.names = sorted(old.nodes.keys() | new.nodes.keys())
         self.index = {name: i for i, name in enumerate(self.names)}
-        self.keys = tuple(KeyGraph(g, self.names) for g in self.graphs)
+        self.keys = tuple(KeyGraph(g, self.names, with_consumers=False) for g in self.graphs)
         common_roots = set(old.targets) & set(new.targets)
         self.targets = sorted(common_roots if targets is None else set(targets))
         unknown = [target for target in self.targets if target not in old.nodes or target not in new.nodes]
@@ -191,11 +191,22 @@ class SemanticDiff:
         return {category: mask.bit_count() for category, mask in self.masks(target, scope).items()}
 
     def role_records(self, target, scope, *, show_all=False):
-        return [
-            dict(record, role=role)
-            for role in (ROLES if scope == "all" else (scope,))
-            for record in self.changes(target, role, show_all=show_all)
-        ]
+        # Within a single role the category fully determines both sides.
+        # Avoid testing two graph-wide integer masks again for every row.
+        rows = []
+        for role in ROLES if scope == "all" else (scope,):
+            masks = self.masks(target, role)
+            for category in CATEGORIES:
+                mask = masks[category]
+                if category == "unchanged" and not show_all:
+                    continue
+                for name in members(mask, self.names):
+                    rows.append({
+                        "name": name, "role": role, "change": category,
+                        "old": [] if category == "added" else [role],
+                        "new": [] if category == "removed" else [role],
+                    })
+        return rows
 
     def _membership_delta(self, before, after, role, limit):
         removed, added = before & ~after, after & ~before

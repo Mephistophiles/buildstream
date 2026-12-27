@@ -90,6 +90,12 @@ with tempfile.TemporaryDirectory() as temporary:
     assert explanation.returncode == 0, explanation.stderr
     assert json.loads(explanation.stdout)["records"][0]["evidence"] == ["dependencies"]
 
+    printed = run_tool("bst-print", "--snapshot", "-", "--format", "json", input=snapshot.read_text())
+    assert printed.returncode == 0, printed.stderr
+    assert json.loads(printed.stdout)["graph"] == json.loads(snapshot.read_text())
+    browse = run_tool("bst-browse", "--help")
+    assert browse.returncode == 0 and "bst-browse" in browse.stdout, browse.stderr
+
     why = run_tool("bst-why", app, library, "--snapshot", str(snapshot), "--scope", "run", "--format", "json")
     assert why.returncode == 0, why.stderr
     assert json.loads(why.stdout)["targets"][0]["scopes"]["run"]["path"] == [app, library]

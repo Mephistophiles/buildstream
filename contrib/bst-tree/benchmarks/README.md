@@ -1,0 +1,88 @@
+# Graph benchmarks
+
+Run from the repository root with the [development install](../README.md#development).
+Each invocation uses a fresh process. For example, on Linux or macOS run
+
+```sh
+for size in 1000 10000 50000; do
+    python3 contrib/bst-tree/benchmarks/graphs.py --size "$size" --views closure legacy browser
+done
+```
+
+To measure a project, pass two exported snapshots with at least two common
+targets for the switch test. Choose a search term that occurs in the changes.
+
+```sh
+python3 contrib/bst-tree/benchmarks/graphs.py --snapshots before.json after.json \
+    --search llvm --width 80 --height 24 --views closure legacy browser
+```
+
+The script returns one JSON object. With an empty `--views` it skips Textual.
+It reads the snapshots locally and does not invoke BuildStream. Generated
+files live in a temporary directory. Avoid comparing runs at different
+terminal sizes or with different graph shapes.
+
+## Workload and method
+
+Generated v1 snapshots contain two targets over two four-way trees with shared
+runtime dependencies. One branch changes from runtime to build for one target
+and vice versa for the other. The 50k pair has 74,994 edges per graph, two
+changed declarations and 49,998 changed role rows per target. Names include a
+long junction prefix. There are no plugin details, workspaces or provenance.
+Graphs with many changed edges, very deep chains or different plugin inputs
+may have substantially different costs.
+
+Measured on Linux x86-64, Xeon Platinum 8573C, CPython 3.12.16 and Textual
+8.2.8 at 80×24. Current results are medians of three independent processes
+per size. The baseline is one run at commit `38238cf` with the same generator,
+with the browser measured in a separate process. Use these as local reference
+points. Scheduling and Textual idle waits affect the timings.
+
+## Results
+
+All times are in milliseconds. Peak RSS covers the process including fixture
+generation, snapshot reads, both graphs, the comparison and UI measurements.
+Tree time covers query and text rendering in memory. It excludes terminal I/O.
+The CLI now streams lines, while this benchmark deliberately retains the same
+in-memory renderer on both revisions.
+
+| Elements | Read pair | Render tree | Build comparison index | Summary | Peak RSS (MiB) |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 1,000 | 10.5 | 3.1 | 6.6 | 1.7 | 44.9 |
+| 10,000 | 137.7 | 49.0 | 104.6 | 35.2 | 89.3 |
+| 50,000 | 1,256.9 | 360.2 | 1,372.2 | 248.4 | 380.4 |
+| 50,000 baseline | 1,482.3 | 399.2 | 3,362.6 | 259.0 | 907.6 |
+
+UI times start with an already loaded model. The two comparison views run
+sequentially on the same model, so the legacy screen can reuse path caches.
+The legacy test mounts only the reachability screen. The timer includes
+Textual's test pilot waiting for the UI to settle. Filtering sets the complete
+query `component-00000` once, yielding ten rows. Clearing it restores the full
+result. Switching selects the second target with the filter cleared.
+
+| View | Elements | Open | Filter | Clear | Switch target |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| bst-closure-diff | 1,000 | 301.3 | 47.8 | 52.6 | 54.4 |
+| bst-closure-diff | 10,000 | 407.6 | 72.3 | 83.1 | 123.9 |
+| bst-closure-diff | 50,000 | 789.4 | 55.9 | 84.9 | 435.6 |
+| bst-closure-diff baseline | 50,000 | 16,381.6 | 182.9 | 4,336.4 | 3,911.7 |
+| Legacy closure | 1,000 | 272.8 | 50.5 | 83.4 | 63.3 |
+| Legacy closure | 10,000 | 287.6 | 145.2 | 82.0 | 112.4 |
+| Legacy closure | 50,000 | 451.9 | 101.3 | 85.8 | 270.9 |
+| Legacy closure baseline | 50,000 | 11,752.4 | 705.6 | 5,054.4 | 4,442.9 |
+
+The browser starts from the first graph. Search includes submission,
+path discovery and revealing the first result in a collapsed tree.
+
+| Elements | Open browser | Search | Next result |
+| ---: | ---: | ---: | ---: |
+| 1,000 | 169.6 | 136.8 | 49.5 |
+| 10,000 | 211.3 | 182.0 | 39.4 |
+| 50,000 | 402.1 | 222.0 | 56.0 |
+| 50,000 baseline | 567.3 | 350.1 | 207.4 |
+
+Both comparison screens now mount at most 200 rows. Filtered names and
+records are still held in memory. The index omits unused reverse consumer
+masks in the closure view and avoids allocating a full-width bitset for each
+leaf. Dense transitive closures can still consume quadratic space. Measure
+representative detailed snapshots before changing the storage format.

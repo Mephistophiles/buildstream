@@ -42,9 +42,7 @@ def capture_limits(parser):
     )
 
 
-def project_arguments(parser, *, formats=("text", "json"), default_format="text"):
-    parser.add_argument("-C", "--directory", help="BuildStream project directory (default: current directory)")
-    option_argument(parser, "-o", "--option")
+def project_limits(parser):
     parser.add_argument(
         "--timeout", type=positive_float, default=120, metavar="SECONDS", help="Timeout per bst command (default: 120)"
     )
@@ -55,6 +53,12 @@ def project_arguments(parser, *, formats=("text", "json"), default_format="text"
         metavar="BYTES",
         help="Maximum captured bytes per bst stream (default: 32 MiB); overflow is an error",
     )
+
+
+def project_arguments(parser, *, formats=("text", "json"), default_format="text"):
+    parser.add_argument("-C", "--directory", help="BuildStream project directory (default: current directory)")
+    option_argument(parser, "-o", "--option")
+    project_limits(parser)
     parser.add_argument(
         "--format",
         choices=formats,

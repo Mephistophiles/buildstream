@@ -24,7 +24,7 @@ from textual.containers import Horizontal
 from textual.widgets import Footer, Header, Input, Static, Tree
 
 from .inspection_tui import ElementMenu, InspectionScreen
-from .traversal import next_phase, steps
+from .traversal import next_phase, path_to, steps, walk
 
 
 class DependencyTree(Tree):
@@ -75,13 +75,15 @@ class Explorer(App):
         ("escape", "back", "Back"),
     ]
 
-    def __init__(self, graph=None, loader=None, cancel_loader=None, inspector_factory=None):
+    def __init__(self, graph=None, loader=None, cancel_loader=None, inspector_factory=None, *, scope="all"):
         super().__init__()
         self.graph = graph
         self.loader = loader
         self.cancel_loader = cancel_loader
         self.inspector_factory = inspector_factory
-        self.scope = "all"
+        self.scope = scope
+        self.forward_adjacency = None
+        self.view = None
         self.reverse_root = None
         self.matches = []
         self.match_index = -1
@@ -127,9 +129,13 @@ class Explorer(App):
             self.exit(2)
 
     def rebuild(self):
-        self.forward_adjacency = self.graph.adjacency()
-        self.view = self.graph.scoped(self.scope)
-        self.adjacency = self.view.adjacency(reverse=self.reverse_root is not None)
+        if self.forward_adjacency is None:
+            self.forward_adjacency = self.graph.adjacency()
+        if self.view is None or self.view.scope != self.scope:
+            self.view = self.graph.scoped(self.scope)
+            self.scoped_adjacency = self.forward_adjacency if self.view is self.graph else self.view.adjacency()
+            self.search_parents = None
+        self.adjacency = self.view.adjacency(reverse=True) if self.reverse_root else self.scoped_adjacency
         tree = self.query_one(Tree)
         tree.clear()
         self.query_one("#details", Static).update("Select an element")
@@ -256,7 +262,8 @@ class Explorer(App):
 
     @on(Input.Submitted)
     async def search_submitted(self, event):
-        self.matches = sorted(name for name in self.view.nodes if event.value.casefold() in name.casefold())
+        term = event.value.casefold()
+        self.matches = sorted(name for name in self.view.nodes if term in name.casefold())
         self.match_index = -1
         event.input.display = False
         self.query_one(Tree).focus()
@@ -270,9 +277,12 @@ class Explorer(App):
         if self.reverse_root:
             self.reverse_root = None
             self.rebuild()
-        paths = self.view.paths_to(self.matches[self.match_index])
-        if paths:
-            await self.reveal(paths[0])
+        # A single multi-root BFS is enough for all matches in this scope.
+        if self.search_parents is None:
+            self.search_parents = walk(self.scoped_adjacency, self.view.targets, self.scope)
+        path = path_to(self.search_parents, self.matches[self.match_index], self.scope)
+        if path:
+            await self.reveal(path)
         self.query_one("#status", Static).update(f"Match {self.match_index + 1}/{len(self.matches)}")
 
     async def reveal(self, path):
