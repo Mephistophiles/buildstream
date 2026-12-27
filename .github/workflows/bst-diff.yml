@@ -15,13 +15,16 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - name: Install sandbox helper and artifact analyzers
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends bubblewrap abigail-tools diffoscope-minimal gcc cmake ninja-build pkg-config libre2-dev libcapstone-dev libprotobuf-dev protobuf-compiler
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends bubblewrap abigail-tools diffoscope-minimal gcc cmake ninja-build pkg-config libcapstone-dev libprotobuf-dev protobuf-compiler
       - name: Build pinned Bloaty 1.1 (not packaged by Ubuntu noble)
         run: |
           git clone https://github.com/google/bloaty.git "$RUNNER_TEMP/bloaty"
           git -C "$RUNNER_TEMP/bloaty" checkout 87082741b1cc0a97cd84bd17cd4ee41d70a42fc6
           git -C "$RUNNER_TEMP/bloaty" submodule update --init --recursive
-          CXXFLAGS=-std=c++17 cmake -S "$RUNNER_TEMP/bloaty" -B "$RUNNER_TEMP/bloaty-build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF
+          # Bloaty 1.1 enforces C++11 and vendors Abseil. Use its matching RE2
+          # submodule even when a newer system RE2 is installed on the runner.
+          sed -i 's/^pkg_search_module(RE2 re2)$/set(RE2_FOUND FALSE)/' "$RUNNER_TEMP/bloaty/CMakeLists.txt"
+          cmake -S "$RUNNER_TEMP/bloaty" -B "$RUNNER_TEMP/bloaty-build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF
           cmake --build "$RUNNER_TEMP/bloaty-build" --target bloaty --parallel 2
           echo "$RUNNER_TEMP/bloaty-build" >> "$GITHUB_PATH"
       - uses: actions/setup-python@v5
