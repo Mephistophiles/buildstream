@@ -79,6 +79,13 @@ with tempfile.TemporaryDirectory() as temporary:
         {"name": library, "change": "removed", "old": ["run"], "new": []}
     ]
 
+    impact = run_tool(
+        "bst-impact", app, "--snapshot", "-", "--remove-edge", app, library,
+        "--scope", "run", "--format", "json", "--check", input=snapshot.read_text()
+    )
+    assert impact.returncode == 1, impact.stderr
+    assert json.loads(impact.stdout)["targets"][0]["scopes"]["run"]["removed"] == [library]
+
     explanation = run_tool("bst-key-explain", str(snapshot), str(updated), "--format", "json")
     assert explanation.returncode == 0, explanation.stderr
     assert json.loads(explanation.stdout)["records"][0]["evidence"] == ["dependencies"]

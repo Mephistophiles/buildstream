@@ -16,6 +16,7 @@ path. The standalone commands can share Python code and snapshot formats.
 | Capture a graph and input provenance | `bst-snapshot`, `bst-origin` | Available. Verify existing captures and CI scripts before retiring the legacy invocations. |
 | Compare closure membership and declared edge changes | `bst-closure-diff` | Standalone TUI, text and JSON available. Validate the TUI on large project snapshots. |
 | Compare graph structure and explain key changes | `bst-graph-diff`, `bst-key-explain` | Headless entry points available. Both can still use the legacy diff inspector for TUI. |
+| Analyze consumers and simulate removals | [`bst-impact`](README.md#impact-analysis-and-removal-simulation) | Live and offline queries, in-memory edits, snapshot comparisons, text and JSON available. |
 | Inspect graph paths and select rebuild candidates | `bst-rdeps`, `bst-path`, `bst-paths`, `bst-chains`, `bst-rebuild-select` | Available. Rebuild selection reports candidates and does not execute a build. |
 | Inspect inputs, sources, artifacts and sizes | `bst-inputs`, `bst-source-files`, `bst-artifact-files`, `bst-du` | Available. Validate live project behavior and existing integrations. |
 | Browse and print a dependency tree | Replacement to be designed | Still served by `bst-tree browse` and `bst-tree tree`. |
@@ -37,10 +38,10 @@ path. The standalone commands can share Python code and snapshot formats.
 
 ## P1 — Explain impact
 
-- [ ] Add `bst-impact` to identify direct and transitive consumers per target
+- [x] Add `bst-impact` to identify direct and transitive consumers per target
   and role. Report observed cache key changes separately from graph
   reachability and actual build decisions.
-- [ ] Simulate removing an element or one edge in memory. Report lost
+- [x] Simulate removing elements, edges or individual roles in memory. Report lost
   dependencies and show an alternative path for each retained package.
   Check simulations against snapshots of equivalent project edits.
 - [ ] Add `bst-why` to explain a package's role, shortest paths, introducing

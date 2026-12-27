@@ -148,7 +148,11 @@ def test_live_detailed_snapshots(tmp_path, monkeypatch):
 @pytest.mark.skipif(
     os.environ.get("BST_TREE_TEST_LIVE") != "1", reason="Set BST_TREE_TEST_LIVE=1 with bst/buildbox installed"
 )
-def test_live_semantic_reachability(tmp_path, monkeypatch):
+def test_live_semantic_reachability(tmp_path, monkeypatch, capsys):
+    import json
+
+    from bst_tree.impact import compare_impact, removal_impact
+    from bst_tree.impact_cli import main as impact
     from bst_tree.semantic import SemanticDiff, has_semantic_changes
 
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
@@ -167,15 +171,31 @@ def test_live_semantic_reachability(tmp_path, monkeypatch):
     app.write_text("kind: manual\nruntime-depends:\n- lib.bst\n- mid.bst\n")
     targets = ["app.bst", "other.bst"]
     old = capture(targets, project)
+    original = {p: p.read_bytes() for p in (project / "project.conf", *elements.glob("*.bst"))}
+    assert impact([*targets, "-C", str(project), "--remove-edge", "app.bst", "lib.bst", "--format", "json"]) == 0
+    edge_cut = json.loads(capsys.readouterr().out)
+    assert all(p.read_bytes() == contents for p, contents in original.items())
     app.write_text("kind: manual\nruntime-depends:\n- mid.bst\n")
     retained = capture(targets, project)
+
+    def scoped_results(report):
+        return {row["target"]: row["scopes"] for row in report["targets"]}
+
+    assert scoped_results(edge_cut) == scoped_results(compare_impact(old, retained))
     comparison = SemanticDiff(old, retained)
     assert comparison.changes("app.bst") == [{"name": "lib.bst", "change": "retained", "old": ["run"], "new": ["run"]}]
     assert not has_semantic_changes(comparison.report())
     (elements / "mid.bst").write_text("kind: manual\n")
-    removed = SemanticDiff(retained, capture(targets, project))
+    without_mid_dependency = capture(targets, project)
+    removed = SemanticDiff(retained, without_mid_dependency)
     assert removed.changes("app.bst")[0]["change"] == "removed"
     assert removed.changes("other.bst") == []
+
+    # Removing mid cuts all incident edges. No other consumer of lib loses it.
+    node_cut = removal_impact(retained, remove=["mid.bst"])
+    app.write_text("kind: manual\n")
+    actual = compare_impact(retained, capture(targets, project))
+    assert scoped_results(node_cut) == scoped_results(actual)
 
 
 @pytest.mark.skipif(

@@ -44,6 +44,7 @@ Installing the `bst-tree` package puts these executables on PATH.
 | `bst-rdeps` | Find direct or transitive consumers in the loaded graph |
 | `bst-path` / `bst-paths` | Find a shortest path between two elements or one per requested target |
 | `bst-chains` | Enumerate simple dependency chains between two elements |
+| [`bst-impact`](#impact-analysis-and-removal-simulation) | Find consumers, simulate removals and compare reachability and keys |
 | `bst-rebuild-select` | Select and order elements on paths from a target to a changed element |
 | `bst-inputs` | Print effective configuration, variables, environment and public data |
 | `bst-source-files` | Inspect source metadata, workspace files or a temporary checkout |
@@ -226,6 +227,90 @@ contain only selected attributes (empty objects in structure-only mode).
 Normal success exits 0. With `--check`, differences in the selected comparison exit 1.
 Errors exit 2. JSON output has its own `format_version: 1`, a summary, node and edge
 changes with `old`/`new`, and metadata changes.
+
+## Impact analysis and removal simulation
+
+Use `bst-impact` to find consumers of an element, try a graph edit in memory,
+or measure what actually changed between two saved graphs. It runs without
+Textual. Offline queries never invoke `bst`. Live queries capture the selected
+targets through `bst show`. No mode writes project YAML or snapshots, starts
+a build or checks the artifact cache.
+
+### Find consumers
+
+```sh
+bst-impact llvm.bst image.bst sdk.bst -C /project -o arch aarch64
+bst-impact llvm.bst --snapshot graph.json
+bst-impact lib.bst --snapshot graph.json --target delivery.bst --scope run --format json
+```
+
+The first element is the dependency of interest. Live queries need at least one
+root. Snapshot queries default to all saved roots. Use positional roots or
+repeat `--target` to select a subset or an element nested under a saved root.
+Use exact element names, including junction prefixes. Analysis covers only
+the loaded graph.
+
+Each root gets a shortest path and two disjoint consumer lists. A consumer
+with a direct edge to the element is counted once as direct even if an
+indirect route also exists. The JSON `transitive` list contains the remaining
+indirect consumers. The queried element is excluded from both lists.
+
+By default, `--scope all` shows three overlapping views. **Full graph** follows
+every edge, including the build tools of build tools. **@build** follows one
+build edge and then runtime edges. **@run** follows runtime edges only. For
+example, if image builds against SDK and SDK builds against clang, clang is
+in the image's full graph and in the SDK's build environment. The image's
+build environment does not inherit clang through those two build edges.
+Use `--scope build` or `--scope run` to show just that view.
+
+### Try removals
+
+```sh
+bst-impact image.bst --remove gdb.bst
+bst-impact image.bst --remove-edge gdb.bst binutils.bst
+bst-impact --snapshot graph.json --target image.bst --remove-role image.bst debug.bst run
+bst-impact --snapshot graph.json --remove gdb.bst --remove-edge app.bst lib.bst --format json
+```
+
+- `--remove ELEMENT` removes the element and all incident edges. Its dependencies
+  can still serve other consumers. Select surviving roots with `--target` if
+  the element is itself a saved root.
+- `--remove-edge FROM TO` removes the complete declaration from consumer to
+  dependency, leaving other consumers untouched.
+- `--remove-role FROM TO build|run` removes just one role. Dropping `run` from
+  a `build/run` dependency preserves its build role.
+
+Repeat or combine these options to simulate one batch. All edits are validated
+against the original graph. An unknown node, edge or role is an error. Each
+view reports counts excluding the target and lists packages that lost their
+last path. **Still reachable** shows a surviving path for every package
+affected by a cut that remains reachable, even when its shortest path stayed
+the same. An edge cut outside the selected view has no effect on its counts.
+
+### Compare with an actual change
+
+```sh
+bst-impact before.json after.json --target image.bst
+bst-impact --compare before.json - --scope run --check --format json < after.json
+```
+
+Use `--compare` for arbitrary filenames. Two positional `.json` files are a
+shorthand. A single `-` reads stdin, including with `--snapshot -`. Comparisons
+use common roots and list changes in root coverage separately. Explicit targets
+must exist in both snapshots.
+
+In JSON, `targets[].scopes` contains the selected views. For a comparison or
+simulation each view has `before`, `after`, `added`, `removed` and `retained`
+with witness paths. Only real comparisons report observed cache key changes
+for the root and elements present in both versions of the selected view.
+Missing keys are listed as unknown. Simulation cannot recalculate plugin
+inputs, validate that an edited project will build, or predict artifact
+contents and rebuilds.
+
+Normal success exits 0. With `--check`, exit 1 means a queried element is
+reachable, a simulation changed membership in a reported view, or a real
+comparison changed membership, target coverage or a known key. A lost
+route alone does not trigger the check. Input errors exit 2.
 
 ## Semantic dependency comparison
 
