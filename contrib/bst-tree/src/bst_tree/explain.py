@@ -41,7 +41,7 @@ def build_inputs(adjacency, name):
     return reachable(adjacency, name, "build") - {name}
 
 
-def analyze(old, new, *, fields=None, limit=None, history=False):
+def analyze(old, new, *, fields=None, limit=None, history=False, grouped=False):
     delta = compare(old, new, fields)
     changes = {item["name"]: item for item in delta["nodes"]}
     edge_changes = {}
@@ -51,6 +51,7 @@ def analyze(old, new, *, fields=None, limit=None, history=False):
     index = {name: i for i, name in enumerate(names)}
     strict = all(g.metadata.get("strict") is True for g in (old, new))
     records = {}
+    links, input_deltas = {}, {}
     key_parents = 0
     local_mask = 0
     for name in sorted(changes.keys() | edge_changes.keys()):
@@ -93,7 +94,7 @@ def analyze(old, new, *, fields=None, limit=None, history=False):
         if fields is None or "details" in fields:
             from .input_diff import input_changes
 
-            inputs, count = input_changes(old, new, name, history=history, limit=limit)
+            inputs, count = input_changes(old, new, name, history=history, limit=None if grouped else limit)
             records[name]["input_changes"] = inputs
             records[name]["input_change_count"] = count
     if key_parents:
@@ -109,6 +110,8 @@ def analyze(old, new, *, fields=None, limit=None, history=False):
             i = index[name]
             before, after = old_graph.inputs[i], new_graph.inputs[i]
             candidates = ((before ^ after) | ((before & after) & changed_keys)) if key_parents & (1 << i) else 0
+            if grouped and key_parents & (1 << i) and before != after:
+                input_deltas[name] = (before & ~after, after & ~before)
             record["candidate_count"] = candidates.bit_count()
             # Show observed origins first; do not bury them under intermediary keys.
             origins = members(candidates & local_mask, names, limit)
@@ -129,6 +132,13 @@ def analyze(old, new, *, fields=None, limit=None, history=False):
                 record["category"] = "dependency"
             before, after = old_graph.consumers[i], new_graph.consumers[i]
             consumers = ((before ^ after) | ((before | after) if changed_keys & (1 << i) else 0)) & key_parents
+            if grouped and consumers:
+                # A changed key can propagate through a shared input. A
+                # membership change is separate evidence at the consumer.
+                if record["category"] == "structural":
+                    links[i] = consumers
+                elif changed_keys & (1 << i):
+                    links[i] = before & after & key_parents
             record["consumer_count"] = consumers.bit_count()
             record["consumers"] = members(consumers, names, limit)
     warnings = [LIMITATION]
@@ -155,7 +165,7 @@ def analyze(old, new, *, fields=None, limit=None, history=False):
         warnings.append(
             "Snapshot context differs (BuildStream version / project options / strict mode); inspect Context."
         )
-    return {
+    report = {
         "format_version": 1,
         "summary": dict(Counter(r["category"] for r in records.values())),
         "records": list(records.values()),
@@ -163,6 +173,11 @@ def analyze(old, new, *, fields=None, limit=None, history=False):
         "related_limit": limit,
         "history_requested": history,
     }
+    if grouped:
+        from .causes import group_causes
+
+        report.update(group_causes(old, new, records, changes, names, index, links, input_deltas, delta["metadata"]))
+    return report
 
 
 def value_lines(value):

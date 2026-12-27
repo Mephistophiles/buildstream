@@ -15,7 +15,8 @@ path. The standalone commands can share Python code and snapshot formats.
 | --- | --- | --- |
 | Capture a graph and input provenance | `bst-snapshot`, `bst-origin` | Available. Verify existing captures and CI scripts before retiring the legacy invocations. |
 | Compare closure membership and declared edge changes | `bst-closure-diff` | Standalone TUI, text and JSON available. Validate the TUI on large project snapshots. |
-| Compare graph structure and explain key changes | `bst-graph-diff`, `bst-key-explain` | Headless entry points available. Both can still use the legacy diff inspector for TUI. |
+| Compare graph structure and explain key changes | `bst-graph-diff`, `bst-key-explain` | [Group changes by cause](README.md#group-changes-by-candidate-cause) in text, JSON and the diff inspector. |
+| Explain dependency membership | [`bst-why`](README.md#why-a-dependency-is-present) | Per-target roles, shortest paths, introducing edges and optional YAML locations. |
 | Analyze consumers and simulate removals | [`bst-impact`](README.md#impact-analysis-and-removal-simulation) | Live and offline queries, in-memory edits, snapshot comparisons, text and JSON available. |
 | Inspect graph paths and select rebuild candidates | `bst-rdeps`, `bst-path`, `bst-paths`, `bst-chains`, `bst-rebuild-select` | Available. Rebuild selection reports candidates and does not execute a build. |
 | Inspect inputs, sources, artifacts and sizes | `bst-inputs`, `bst-source-files`, `bst-artifact-files`, `bst-du` | Available. Validate live project behavior and existing integrations. |
@@ -44,9 +45,9 @@ path. The standalone commands can share Python code and snapshot formats.
 - [x] Simulate removing elements, edges or individual roles in memory. Report lost
   dependencies and show an alternative path for each retained package.
   Check simulations against snapshots of equivalent project edits.
-- [ ] Add `bst-why` to explain a package's role, shortest paths, introducing
+- [x] Add `bst-why` to explain a package's role, shortest paths, introducing
   edges and YAML origins where captured. Support stock BuildStream snapshots.
-- [ ] Group changes by observed input and candidate causes. Preserve multiple
+- [x] Group changes by observed input and candidate causes. Preserve multiple
   explanations and unexplained key changes. Link to evidence in the diff.
 
 ## P2 — Interactive review, CI checks and scale

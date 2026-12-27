@@ -90,6 +90,14 @@ with tempfile.TemporaryDirectory() as temporary:
     assert explanation.returncode == 0, explanation.stderr
     assert json.loads(explanation.stdout)["records"][0]["evidence"] == ["dependencies"]
 
+    why = run_tool("bst-why", app, library, "--snapshot", str(snapshot), "--scope", "run", "--format", "json")
+    assert why.returncode == 0, why.stderr
+    assert json.loads(why.stdout)["targets"][0]["scopes"]["run"]["path"] == [app, library]
+
+    grouped = run_tool("bst-key-explain", str(snapshot), str(updated), "--group-by", "cause", "--format", "json")
+    assert grouped.returncode == 0, grouped.stderr
+    assert json.loads(grouped.stdout)["groups"][0]["evidence"]["kind"] == "edge"
+
     chains = run_tool("bst-chains", app, library, "--snapshot", "-", input=updated.read_text())
     assert chains.returncode == 0, chains.stderr
     assert chains.stdout == f"{app} -> {library}\n"

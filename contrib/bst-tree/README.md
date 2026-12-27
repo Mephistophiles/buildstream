@@ -40,10 +40,11 @@ Installing the `bst-tree` package puts these executables on PATH.
 | `bst-snapshot` | Capture a portable JSON dependency graph and optional inputs |
 | `bst-graph-diff` | Compare element attributes, declared edges and targets |
 | `bst-closure-diff` | Compare dependency reachability and build/runtime roles per target |
-| `bst-key-explain` | Report observed input changes, dependency candidates and captured provenance |
+| [`bst-key-explain`](#group-changes-by-candidate-cause) | Explain key changes by element or group them by candidate cause |
 | `bst-rdeps` | Find direct or transitive consumers in the loaded graph |
 | `bst-path` / `bst-paths` | Find a shortest path between two elements or one per requested target |
 | `bst-chains` | Enumerate simple dependency chains between two elements |
+| [`bst-why`](#why-a-dependency-is-present) | Show roles, shortest paths, introducing edges and captured YAML locations |
 | [`bst-impact`](#impact-analysis-and-removal-simulation) | Find consumers, simulate removals and compare reachability and keys |
 | `bst-rebuild-select` | Select and order elements on paths from a target to a changed element |
 | `bst-inputs` | Print effective configuration, variables, environment and public data |
@@ -227,6 +228,40 @@ contain only selected attributes (empty objects in structure-only mode).
 Normal success exits 0. With `--check`, differences in the selected comparison exit 1.
 Errors exit 2. JSON output has its own `format_version: 1`, a summary, node and edge
 changes with `old`/`new`, and metadata changes.
+
+## Why a dependency is present
+
+```sh
+bst-why image.bst binutils.bst -C /project -o arch aarch64
+bst-why binutils.bst --target image.bst --target sdk.bst --scope build
+bst-why binutils.bst --snapshot graph.json --format json
+bst-why image.bst binutils.bst --snapshot - --scope run < graph.json
+```
+
+Ask about an exact element name in a live graph or a saved snapshot. With a
+snapshot, omit the target to inspect all saved roots. You can also use any
+loaded element as a root. Each target has its own answer.
+
+The default `--scope all` shows a shortest path in the full graph and one
+for each applicable role. A build path starts with a build edge and follows
+runtime edges. A run path uses only runtime edges. A build tool's own build
+dependency can appear only in the full graph. Each hop shows all its declared
+types. The report also lists the other direct edges introducing the element
+in each scope, excluding cycles that first pass through the element itself.
+Identical views share a path in text. JSON keeps them separate under
+`targets[].scopes` with `path`, `edges` and `introducers`.
+
+For declaration locations, update the private backend with
+`./contrib/install-bst-tools.sh --force --provenance` and use
+`bst-why image.bst binutils.bst --provenance` or capture a new
+`bst-snapshot image.bst --provenance -o graph.json`. When the loader merges
+repeated declarations, the location refers to the first retained declaration.
+Stock and older snapshots still work. Missing origins are null in JSON.
+Offline queries read only the snapshot.
+
+Exit status is 0 if at least one root reaches the element or is the element
+itself, 1 if none reaches it in scope, and 2 for invalid input, including a
+name absent from the graph.
 
 ## Impact analysis and removal simulation
 
@@ -499,6 +534,36 @@ coverage gap. Missing details are not treated as an input removal, and the gap
 alone does not trigger `--check`. Use `bst-key-explain` for a bounded text analysis
 or `bst-key-explain --format json` for the complete evidence report.
 Snapshot and noninteractive diff commands still do not import Textual.
+
+### Group changes by candidate cause
+
+```sh
+bst-key-explain before.json after.json --group-by cause
+bst-key-explain before.json after.json --group-by cause --format json --check
+bst-key-explain before.json after.json --group-by cause --tui
+```
+
+The default view stays grouped by element. The cause view groups identical
+input paths with the same typed before/after values and captured locations.
+Without provenance, matching values alone cannot establish a shared YAML source.
+An unchanged direct substitution such as `CFLAGS: "%{flags}"` is grouped
+under the changed variable when both captures confirm the reference. The
+original diff remains in `input_changes` with links in `derived_inputs`.
+The report also identifies changes to sources, workspaces, kinds, elements,
+declared edges and build input membership.
+
+Each group separates direct observations (`elements`) from possible downstream
+effects (`consumers`) and lists affected roots (`targets`). Propagation through
+shared build inputs requires strict mode on both sides and resolved, changed
+keys. A runtime-only dependency of the target does not establish such a link.
+These are candidate explanations. They do not predict cache hits or builds.
+
+In the TUI, select a cause or **Unexplained** to filter the existing inspector,
+then inspect the input or edge diff. JSON connects `groups[].id` to
+`records[].group_ids` and reports `multiple`, `unexplained` and
+`context_changes`. Counts can overlap. Text samples up to ten members per
+list. JSON retains every member. Field filters and `--check` keep their usual
+comparison semantics.
 
 ### Input sources on both sides of a diff
 

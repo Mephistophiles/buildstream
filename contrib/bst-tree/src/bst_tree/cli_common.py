@@ -30,6 +30,18 @@ def option_argument(parser, *flags):
     )
 
 
+def capture_limits(parser):
+    parser.add_argument(
+        "--timeout", type=positive_float, default=300, metavar="SECONDS", help="Timeout per bst command (default: 300)"
+    )
+    parser.add_argument(
+        "--output-limit",
+        type=positive_int,
+        metavar="BYTES",
+        help="Limit per bst output stream (default: 256 MiB with provenance, 32 MiB otherwise)",
+    )
+
+
 def project_arguments(parser, *, formats=("text", "json"), default_format="text"):
     parser.add_argument("-C", "--directory", help="BuildStream project directory (default: current directory)")
     option_argument(parser, "-o", "--option")

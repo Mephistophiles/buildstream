@@ -46,6 +46,17 @@ def validate_report(report):
         if not isinstance(element, dict) or not isinstance(element.get("element"), str) or element["element"] in seen:
             raise ValueError("Invalid provenance element")
         seen.add(element["element"])
+        origins = element.get("dependency_origins", {})
+        if not isinstance(origins, dict):
+            raise ValueError("Invalid dependency origins")
+        for child, origin in origins.items():
+            if not isinstance(child, str) or not child or not isinstance(origin, dict):
+                raise ValueError("Invalid dependency origin")
+            if origin.get("synthetic") is not True and (
+                not isinstance(origin.get("file"), str)
+                or any(type(origin.get(k)) is not int or origin[k] < 1 for k in ("line", "column"))
+            ):
+                raise ValueError("Invalid dependency source location")
         paths = set()
         if not isinstance(element.get("entries"), list):
             raise ValueError("Invalid provenance entries")

@@ -17,12 +17,14 @@ from difflib import SequenceMatcher
 import re
 
 from bst_tools_core.ui import diff_text
+from rich.text import Text
 from textual import on
 from textual.app import App, ComposeResult
 from textual.binding import Binding
 from textual.containers import Container, Horizontal, Vertical
 from textual.widgets import DataTable, Footer, Header, Input, RichLog, Select, Static, Tab, Tabs
 
+from .causes import describe
 from .explain import CATEGORY_LABELS, analyze, overview, sections, unified
 from .input_diff import input_changes, render_inputs
 
@@ -103,11 +105,14 @@ class DiffExplorer(App):
         semantic_targets=None,
         semantic_model=None,
         history=False,
+        grouped=False,
     ):
         super().__init__()
         self.old, self.new = old, new
         self.fields = fields
-        self.report = analyze(old, new, fields=fields, limit=100)
+        self.report = analyze(old, new, fields=fields, limit=100, grouped=grouped)
+        self.grouped = grouped
+        self.group_filter = "all"
         self.records = {r["name"]: r for r in self.report["records"]}
         self.show_all = show_all
         self.labels = labels
@@ -139,6 +144,14 @@ class DiffExplorer(App):
             id="warning",
             markup=False,
         )
+        if self.grouped:
+            options = [("All candidate causes", "all")]
+            options += [
+                (Text(f"#{g['id']}  ({g['count']})  {describe(g['evidence'])}"), str(g["id"]))
+                for g in self.report["groups"]
+            ]
+            options.append((f"Unexplained ({len(self.report['unexplained'])})", "unexplained"))
+            yield Select(options, id="cause", value="all", allow_blank=False)
         with Horizontal(id="filters"):
             yield Tabs(
                 Tab("All", id="all"),
@@ -200,6 +213,12 @@ class DiffExplorer(App):
             self.semantic_model = SemanticDiff(self.old, self.new, self.semantic_targets)
         await self.push_screen(SemanticScreen(self.semantic_model, scope=self.semantic_scope, show_all=self.show_all))
 
+    @on(Select.Changed, "#cause")
+    def select_cause(self, event):
+        if event.value is not Select.BLANK and self.group_filter != event.value:
+            self.group_filter = event.value
+            self.populate()
+
     def populate(self):
         table = self.query_one(DataTable)
         previous = self.selected_name
@@ -211,6 +230,11 @@ class DiffExplorer(App):
             names.update(self.targets)
             if self.show_all:
                 names |= self.old.nodes.keys() | self.new.nodes.keys()
+        if self.group_filter == "unexplained":
+            names.intersection_update(self.report["unexplained"])
+        elif self.group_filter != "all":
+            group = self.report["groups"][int(self.group_filter) - 1]
+            names.intersection_update(group["elements"] + group["consumers"])
         self.row_names = sorted(
             (
                 name
@@ -259,7 +283,7 @@ class DiffExplorer(App):
             if record and record["consumers"]:
                 options.append(("Changed consumers", "consumers"))
         options.append(("Snapshot context", "context"))
-        select = self.query_one(Select)
+        select = self.query_one("#section", Select)
         select.set_options(options)
         select.value = (
             "sources" if self.show_history and any(value == "sources" for _, value in options) else "overview"
@@ -274,7 +298,7 @@ class DiffExplorer(App):
     def render_detail(self):
         log = self.query_one(RichLog)
         log.clear()
-        section = self.query_one(Select).value
+        section = self.query_one("#section", Select).value
         name = self.selected_name
         record = self.records.get(name)
         if section == "overview":
@@ -287,6 +311,13 @@ class DiffExplorer(App):
                         role = "target" if name in graph.targets else "dependency"
                         log.write(f"{side}: {role} · {node['kind']} · key {node['key'] or 'unresolved'}")
             if record:
+                if self.grouped:
+                    for number in record["group_ids"]:
+                        group = self.report["groups"][number - 1]
+                        relation = "Observed" if name in group["elements"] else "Candidate"
+                        log.write(Text(f"{relation} #{number}  {describe(group['evidence'])}"))
+                    if not record["group_ids"]:
+                        log.write("No supported root cause found.")
                 log.write(overview(record))
                 previews = [s for s in sections(self.old, self.new, name, self.fields) if s != "key"]
                 if previews:
@@ -361,8 +392,8 @@ class DiffExplorer(App):
         self.query_one(Input).focus()
 
     def action_sections(self):
-        self.query_one(Select).focus()
-        self.query_one(Select).action_show_overlay()
+        self.query_one("#section", Select).focus()
+        self.query_one("#section", Select).action_show_overlay()
 
     def action_context(self):
         self.full_context = not self.full_context
@@ -372,7 +403,7 @@ class DiffExplorer(App):
     def action_history(self):
         self.show_history = not self.show_history
         if self.selected_name and self.records.get(self.selected_name, {}).get("input_change_count"):
-            self.query_one(Select).value = "sources"
+            self.query_one("#section", Select).value = "sources"
         self.notify("YAML history expanded" if self.show_history else "Compact input sources")
         self.render_detail()
 

@@ -80,6 +80,8 @@ def configure_explain(parser):
     parser.description = "Explain observed input changes and dependency candidates for changed element cache keys."
     comparison_arguments(parser, ("text", "json", "tui"))
     field_arguments(parser)
+    parser.add_argument("--group-by", choices=("element", "cause"), default="element",
+                        help="Group observed inputs and possible downstream effects by cause")
     parser.add_argument("--history", action="store_true", help="Include saved YAML input histories")
 
 
@@ -137,19 +139,26 @@ def open_tui(args, old, new, fields, *, semantic_model=None):
         semantic_scope=getattr(args, "scope", None) or "all",
         semantic_model=semantic_model,
         history=getattr(args, "history", False),
+        grouped=getattr(args, "group_by", None) == "cause",
     ).run()
 
 
 def explain(args, old, new, fields):
     from .explain import analyze
 
-    return analyze(old, new, fields=fields, limit=None if args.format == "json" else 10, history=args.history)
+    return analyze(old, new, fields=fields, limit=None if args.format == "json" else 10,
+                   history=args.history, grouped=getattr(args, "group_by", None) == "cause")
 
 
 def print_explanation(report):
     from .explain import render_explanation
 
-    print(render_explanation(report))
+    if "groups" in report:
+        from .causes import render_groups
+
+        print(render_groups(report))
+    else:
+        print(render_explanation(report))
 
 
 def run_graph(args, *, with_explanation=False):

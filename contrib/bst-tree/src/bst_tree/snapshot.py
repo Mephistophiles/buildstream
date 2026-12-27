@@ -15,10 +15,8 @@
 
 import json
 
-from bst_tools_core.cli import positive_float, positive_int
-
 from .adapter import capture
-from .cli_common import command, option_argument
+from .cli_common import capture_limits, command, option_argument
 from .model import write_snapshot
 
 
@@ -37,15 +35,7 @@ def configure_parser(parser, *, legacy=False):
         metavar="FILE",
         help="Output file, replaced atomically. Use - for stdout" + ("" if legacy else " (default)"),
     )
-    parser.add_argument(
-        "--timeout", type=positive_float, default=300, metavar="SECONDS", help="Timeout per bst command (default: 300)"
-    )
-    parser.add_argument(
-        "--output-limit",
-        type=positive_int,
-        metavar="BYTES",
-        help="Limit per bst output stream (default: 256 MiB with provenance, 32 MiB otherwise)",
-    )
+    capture_limits(parser)
     parser.add_argument(
         "--details", action="store_true", help="Capture resolved configuration, variables and environment"
     )

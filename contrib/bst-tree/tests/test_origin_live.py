@@ -135,3 +135,28 @@ def test_native_provenance_includes_conditions_and_transitive_variables(tmp_path
     assert main(["diff", str(before), str(after), "--explain", "--history"]) == 0
     text = capsys.readouterr().out
     assert "flags.yml" in text and "Applied condition" in text and "overridden (define)" in text
+
+
+def test_dependency_declarations_survive_a_portable_snapshot(tmp_path, monkeypatch, capsys):
+    from bst_tree.why import main as why
+
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    root = tmp_path / "project"
+    elements = root / "elements"
+    elements.mkdir(parents=True)
+    (root / "project.conf").write_text(
+        "name: why-test\nmin-version: '2.0'\nelement-path: elements\n"
+        "sandbox:\n  build-os: linux\n  build-arch: aarch64\n"
+    )
+    (elements / "app.bst").write_text("kind: manual\nbuild-depends:\n- tool.bst\n")
+    (elements / "tool.bst").write_text("kind: manual\nruntime-depends:\n- lib.bst\n")
+    (elements / "lib.bst").write_text("kind: manual\n")
+    path = tmp_path / "graph.json"
+    assert main(["snapshot", "app.bst", "-C", str(root), "--provenance", "-o", str(path)]) == 0
+    assert why(["lib.bst", "--snapshot", str(path), "--scope", "build", "--format", "json"]) == 0
+    view = json.loads(capsys.readouterr().out)["targets"][0]["scopes"]["build"]
+    assert view["path"] == ["app.bst", "tool.bst", "lib.bst"]
+    for edge, filename in zip(view["edges"], ("app.bst", "tool.bst")):
+        assert edge["origin"]["file"].endswith(filename)
+        assert edge["origin"]["line"] == 3

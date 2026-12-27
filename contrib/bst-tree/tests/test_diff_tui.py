@@ -175,3 +175,23 @@ async def test_sources_view_and_history_toggle():
         app.query_one(Select).value = "env"
         await pilot.pause()
         assert app.query_one(RichLog).lines
+
+
+async def test_filter_by_observed_cause_and_inspect_consumer():
+    old, new = pair()
+    app = DiffExplorer(old, new, grouped=True)
+    async with app.run_test(size=(110, 31)) as pilot:
+        await pilot.pause()
+        select = app.query_one("#cause", Select)
+        select.value = "1"
+        await pilot.pause()
+        assert set(app.row_names) == {"tool[1].bst", "app.bst"}
+        assert "Candidate #1" in " ".join(line.text for line in app.query_one(RichLog).lines)
+        await pilot.press("1")
+        assert app.row_names == ["tool[1].bst"]
+        await pilot.press("f")
+        assert app.query_one("#section", Select).expanded
+        await pilot.press("escape", "0")
+        select.value = "unexplained"
+        await pilot.pause()
+        assert app.row_names == ["mystery.bst"]

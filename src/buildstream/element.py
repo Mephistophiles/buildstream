@@ -1075,8 +1075,16 @@ class Element(Plugin):
         element.__load_sources(load_element)
 
         # Instantiate dependencies
+        capture_origins = element._get_context()._capture_input_provenance
+        if capture_origins:
+            from ._input_provenance import location
+
+            element.__dependency_origins = {}
         for dep in load_element.dependencies:
             dependency = Element._new_from_load_element(dep.element, task)
+            if capture_origins and dep.node is not None:
+                # The loader merges duplicate declarations and keeps the first node.
+                element.__dependency_origins[dependency._get_full_name()] = location(dep.node)
 
             if dep.dep_type & DependencyType.BUILD:
                 element.__build_dependencies.append(dependency)
@@ -2926,7 +2934,7 @@ class Element(Plugin):
     def _get_input_provenance(self):
         from ._input_provenance import build_report
 
-        return build_report(
+        report = build_report(
             self._get_full_name(),
             self.__input_provenance_nodes,
             {
@@ -2937,6 +2945,8 @@ class Element(Plugin):
             },
             history=self._get_context()._input_composition_history,
         )
+        report["dependency_origins"] = self.__dependency_origins
+        return report
 
     # __initialize_from_yaml()
     #
