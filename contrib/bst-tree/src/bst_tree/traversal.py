@@ -79,3 +79,42 @@ def path_to(parents, destination, scope):
         path.append(state[0])
         state = parents[state]
     return path[::-1]
+
+
+def components(forward, reverse):
+    """Strongly connected components of a directed graph indexed by integer node IDs."""
+    count = len(forward)
+    # Iterative Kosaraju: snapshots may contain cycles and deep chains.
+    visited, finished = set(), []
+    for root in range(count):
+        if root in visited:
+            continue
+        visited.add(root)
+        stack = [(root, iter(forward[root]))]
+        while stack:
+            node, children = stack[-1]
+            child = next(children, None)
+            if child is None:
+                finished.append(node)
+                stack.pop()
+            elif child not in visited:
+                visited.add(child)
+                stack.append((child, iter(forward[child])))
+    component = [-1] * count
+    groups = []
+    for root in reversed(finished):
+        if component[root] != -1:
+            continue
+        number = len(groups)
+        members = []
+        component[root] = number
+        pending = [root]
+        while pending:
+            node = pending.pop()
+            members.append(node)
+            for parent in reverse[node]:
+                if component[parent] == -1:
+                    component[parent] = number
+                    pending.append(parent)
+        groups.append(members)
+    return component, groups

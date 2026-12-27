@@ -41,3 +41,6 @@ jobs:
           BST_TREE_TEST_PRIVATE: "1"
       - name: Existing native YAML regression suite without history enabled
         run: python -m pytest -c contrib/bst-tree/pyproject.toml --basetemp "$RUNNER_TEMP/bst-origin-yaml-tests" tests/internals/yaml.py
+      - name: Measure closure and review screens with live project snapshots
+        if: matrix.python == '3.14'
+        run: python contrib/bst-tree/benchmarks/live_project.py

@@ -27,6 +27,7 @@ from textual.widgets import DataTable, Footer, Header, Input, RichLog, Select, S
 from .causes import describe
 from .explain import CATEGORY_LABELS, analyze, overview, sections, unified
 from .input_diff import input_changes, render_inputs
+from .result_table import ResultTable, compact_name
 
 
 def word_diff_text(content):
@@ -110,6 +111,7 @@ class DiffExplorer(App):
         super().__init__()
         self.old, self.new = old, new
         self.fields = fields
+        self.adjacency = semantic_model.adjacency if semantic_model else (old.adjacency(), new.adjacency())
         self.report = analyze(old, new, fields=fields, limit=100, grouped=grouped)
         self.grouped = grouped
         self.group_filter = "all"
@@ -129,6 +131,7 @@ class DiffExplorer(App):
 
     def compose(self) -> ComposeResult:
         yield Header()
+        yield from self.context_controls()
         counts = self.report["summary"]
         yield Static(
             f"{len(self.records)} changed elements  ·  "
@@ -163,7 +166,7 @@ class DiffExplorer(App):
             )
             yield Input(placeholder="Filter element names…", id="search")
         with Container(id="body"):
-            yield DataTable(id="elements", cursor_type="row")
+            yield ResultTable(id="elements", cursor_type="row")
             with Vertical(id="right"):
                 yield Static("Snapshot context", id="selection", markup=False)
                 yield Select(
@@ -172,8 +175,17 @@ class DiffExplorer(App):
                     allow_blank=False,
                     id="section",
                 )
-                yield RichLog(id="diff", wrap=True, markup=False, highlight=False, auto_scroll=False)
+                yield RichLog(id="diff", min_width=1, wrap=True, markup=False, highlight=False, auto_scroll=False)
         yield Footer()
+
+    def context_controls(self):
+        return ()
+
+    def extra_sections(self, name):
+        return []
+
+    def visible_names(self, names):
+        return names
 
     async def on_mount(self):
         self.sub_title = f"{self.labels[0]} → {self.labels[1]}"
@@ -220,9 +232,8 @@ class DiffExplorer(App):
             self.populate()
 
     def populate(self):
-        table = self.query_one(DataTable)
+        table = self.query_one(ResultTable)
         previous = self.selected_name
-        table.clear()
         query = self.query_one(Input).value.casefold()
         priority = {"local": 0, "unknown": 1, "structural": 2, "dependency": 3, "unchanged": 4}
         names = set(self.records)
@@ -230,6 +241,7 @@ class DiffExplorer(App):
             names.update(self.targets)
             if self.show_all:
                 names |= self.old.nodes.keys() | self.new.nodes.keys()
+        names = self.visible_names(names)
         if self.group_filter == "unexplained":
             names.intersection_update(self.report["unexplained"])
         elif self.group_filter != "all":
@@ -248,33 +260,37 @@ class DiffExplorer(App):
                 name,
             ),
         )
-        for name in self.row_names:
-            r = self.records.get(name)
-            label = CATEGORY_LABELS[r["category"]] if r else "Unchanged"
-            if name in self.targets:
-                label = "Target · " + label
-            if r and r["consumers"]:
-                label += f" · {r['consumer_count']} consumers"
-            table.add_row(name, label, key=name)
-        if self.row_names:
-            index = self.row_names.index(previous) if previous in self.row_names else 0
-            table.move_cursor(row=index)
-            self.choose(self.row_names[index])
-        else:
-            self.choose(None)
+        index = self.row_names.index(previous) if previous in self.row_names else 0
+        table.set_results(len(self.row_names), self.element_cells, index)
+        self.choose(self.row_names[index] if self.row_names else None)
+
+    def evidence_label(self, name):
+        record = self.records.get(name)
+        label = CATEGORY_LABELS[record["category"]] if record else "Unchanged"
+        if name in self.targets:
+            label = "Target · " + label
+        if record and record["consumers"]:
+            label += f" · {record['consumer_count']} consumers"
+        return label
+
+    def element_cells(self, index):
+        name = self.row_names[index]
+        width = self.size.width if self.size.width < 110 else int(self.size.width * 0.42)
+        return compact_name(name, width - 25), Text(self.evidence_label(name))
 
     @on(DataTable.RowHighlighted, "#elements")
     def selected(self, event):
-        name = event.row_key.value
-        if name in self.row_names:
-            self.choose(name)
+        index = self.query_one("#elements", ResultTable).result_index
+        if index < len(self.row_names) and self.row_names[index] != self.selected_name:
+            self.choose(self.row_names[index])
 
     def choose(self, name):
         self.selected_name = name
         self.query_one("#selection", Static).update(name or "Snapshot context / no matching elements")
         options = [("Overview", "overview")]
         if name is not None:
-            options += [("Diff · " + section, section) for section in sections(self.old, self.new, name, self.fields)]
+            options += self.extra_sections(name)
+            options += [("Diff · " + section, section) for section in sections(self.old, self.new, name, self.fields, adjacency=self.adjacency)]
             record = self.records.get(name)
             if record and record.get("input_change_count"):
                 options.append(("Input sources · h toggles history", "sources"))
@@ -319,13 +335,13 @@ class DiffExplorer(App):
                     if not record["group_ids"]:
                         log.write("No supported root cause found.")
                 log.write(overview(record))
-                previews = [s for s in sections(self.old, self.new, name, self.fields) if s != "key"]
+                previews = [s for s in sections(self.old, self.new, name, self.fields, adjacency=self.adjacency) if s != "key"]
                 if previews:
                     log.write("\nSection diffs · f opens a full diff\n")
                     # Share the overview's line budget so a large section can't hide later changes.
                     line_limit = 45 // len(previews)
                     for changed_section in previews:
-                        lines = unified(self.old, self.new, name, changed_section, fields=self.fields).splitlines()
+                        lines = unified(self.old, self.new, name, changed_section, fields=self.fields, adjacency=self.adjacency).splitlines()
                         log.write(word_diff_text("\n".join(lines[:line_limit])))
                         if len(lines) > line_limit:
                             log.write(f"… Select {changed_section} for the full diff.")
@@ -359,7 +375,7 @@ class DiffExplorer(App):
             log.write(word_diff_text(unified(self.old, self.new, None, "context", full=self.full_context)))
         elif name is not None and section is not Select.BLANK:
             log.write(
-                word_diff_text(unified(self.old, self.new, name, section, full=self.full_context, fields=self.fields))
+                word_diff_text(unified(self.old, self.new, name, section, full=self.full_context, fields=self.fields, adjacency=self.adjacency))
             )
             if record and section in ("config", "vars", "env", "public"):
                 changes, _ = input_changes(self.old, self.new, name, history=self.show_history)

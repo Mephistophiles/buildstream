@@ -39,6 +39,8 @@ Installing the `bst-tree` package puts these executables on PATH.
 | [`bst-print`](#headless-queries-and-inspection) | Print a scoped tree as text or JSON, optionally filtering by name |
 | [`bst-browse`](#navigation) | Explore a tree with search, paths, reverse navigation and live inspection |
 | `bst-snapshot` | Capture a portable JSON dependency graph and optional inputs |
+| [`bst-review`](#unified-review) | Review target dependencies, resolved inputs, cache keys and artifact files in one terminal |
+| [`bst-lint`](#dependency-policies-for-ci) | Check graph policies in CI using a live project or snapshot |
 | `bst-graph-diff` | Compare element attributes, declared edges and targets |
 | `bst-closure-diff` | Compare dependency reachability and build/runtime roles per target |
 | [`bst-key-explain`](#group-changes-by-candidate-cause) | Explain key changes by element or group them by candidate cause |
@@ -478,6 +480,101 @@ selected row when it still matches. Counts and JSON cover all pages.
 Reachability describes declared elements, not the final staged file set or a
 prediction that a build will run. The comparison is exact for the loaded snapshot
 graphs and does not search for consumers outside them.
+
+## Unified review
+
+```sh
+bst-review before.json after.json
+bst-review before.json after.json --target image.bst --scope run --group-by cause
+bst-review before.json after.json --archives lib.bst old.tar new.tar
+bst-diff old.tar new.tar --archives --format json > lib-diff.json
+bst-review before.json after.json --artifact-report lib.bst lib-diff.json
+```
+
+Use two snapshot **files** in a terminal. The UI never invokes a build, fetches
+an artifact or edits a project. The initial root is the first explicit
+`--target` or the first name in the sorted union of the captured roots. Repeat
+`--target` to offer several exact names, including nested elements. An element
+present on just one side is valid. The scope filter uses the union of the
+before and after walks so removed dependencies remain visible. The list
+includes the target, observed changes, closure effects and attached artifacts.
+Use `--all` to include unchanged dependencies.
+
+| Key | Action |
+| --- | --- |
+| `t`, `s` | Choose the target or scope. The selected scope filters membership. Section diffs still show the complete declaration or input. |
+| `/`, `j`, `k`, `[`, `]` | Search all pages, move by row or switch page. |
+| `0`, `1`, `2`, `3` | Show all listed elements, local inputs, dependency candidates or unexplained key changes. |
+| `d` | Inspect both witness paths, edge types, captured YAML locations and direct dependency changes. |
+| `m` | Open the closure comparison for the active root. Enter on a row follows that element back into review and clears list filters. Esc returns without changing the selection. A one-sided target uses the paths section. |
+| `i`, `h` | Inspect resolved input diffs and toggle saved YAML history. |
+| `Shift+K` | Inspect old and new cache keys, observed evidence and possible downstream consumers. |
+| `f`, `c` | Open an individual section, including snapshot context, or toggle full diff context. |
+| `a` | Open the selected element's attached artifact comparison. |
+| Enter, Esc, `q` | Focus details, return to the list or quit. |
+
+Both snapshots need `--details` for resolved input diffs. Capture with
+`--provenance --history` for locations and override chains. Start review
+with `--history` to expand captured history. The cause selector is optional
+and uses the same evidence as [bst-key-explain](#group-changes-by-candidate-cause).
+Selected target and scope limit the list. Key candidates and groups use
+the complete snapshots, including build tools outside a runtime closure.
+
+Snapshots contain no artifact bytes. Repeat `--archives ELEMENT OLD.tar NEW.tar`
+or `--artifact-report ELEMENT REPORT.json` for different elements. Supply each
+exact name only once. The reviewer supplies the association with each pair.
+A snapshot key cannot authenticate an archive. Include the element in the
+chosen target's scope. Local tar files are scanned on demand with the same
+reader as `bst-diff`, with no extraction or symlink traversal. In the file
+list, `/` filters paths and Enter opens a bounded text diff. Use `v` to scroll
+metadata, then Esc to return to the list and Esc again to return to the same
+element. Saved bst-diff v1 reports show only the file records, analyses and
+optional text diffs actually captured in the report.
+
+## Dependency policies for CI
+
+```sh
+bst-lint image.bst -C /project -o arch aarch64
+bst-lint --snapshot graph.json --config contrib/bst-tree/examples/lint.yml --format json
+bst-lint --snapshot graph.json --target image.bst --fail-on warning
+bst-snapshot image.bst | bst-lint --snapshot - --format json
+```
+
+Without a configuration, cycles are errors and potentially redundant
+declarations are warnings. A YAML or JSON policy **replaces** the defaults.
+See the [complete example](examples/lint.yml). The top level requires
+`version: 1` and a nonempty `rules` list. Each entry needs a unique string
+`id` and a `type`. Optional `severity` is `error` or `warning`. Optional
+`targets` restricts a rule to matching roots. Patterns in `targets`, `match`
+and `exclude` are nonempty lists of case-sensitive shell globs over the
+entire junction-qualified name. A star matches slashes. Exclusions take
+precedence and only suppress findings for the matching dependency.
+
+| Type | Behavior |
+| --- | --- |
+| `forbidden-dependency` | Requires `match`. Supports `exclude`, `direct: true` and `scope: all\|build\|run`. Defaults to transitive, full graph. |
+| `runtime-tool` | Requires `match`, optionally `exclude`. Follows runtime edges only. The policy names the tools explicitly. |
+| `cycle` | Reports a real loop per reachable strongly connected component in the full graph, including self loops. |
+| `redundant-dependency` | Reviews each reachable consumer's direct declarations, separately for build and run. Optional `match` and `exclude` filter the dependency. A warning includes an alternative path with the same role. |
+
+For an offline query the default roots come from the snapshot. Explicit roots
+must exist. A live query needs at least one root and uses BuildStream's resolved
+names. The selected root itself is excluded from forbidden/tool matches.
+Build scope follows one build edge and then runtime edges. Redundancy checks
+exclude the tested edge and paths through the declaring consumer. A direct edge
+may carry configuration, so inspect it before changing YAML. Live BuildStream
+may reject cycles during loading. Use a previously captured graph to inspect
+cycles when no live graph is available.
+
+Exit codes are **0** below the threshold, **1** for findings at or above the
+threshold, **2** for invalid configuration, graph or capture errors, and
+**130** on interruption. The default `--fail-on error` lets warnings pass.
+Use `warning` to fail on either severity or `never` to collect findings only.
+JSON includes `failed`, `summary`, the roots each rule covered in `applied`,
+and ordered `findings`. Each finding has a path, declared edge types and an
+optional YAML origin. For cycles and review candidates, `access_path` connects
+the target to the loop or declaring consumer. An unmatched rule has an empty
+root list. No project files or snapshots are rewritten.
 
 ## Interactive change analysis
 

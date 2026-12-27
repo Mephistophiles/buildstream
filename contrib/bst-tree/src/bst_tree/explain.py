@@ -184,8 +184,8 @@ def value_lines(value):
     return json.dumps(value, ensure_ascii=False, sort_keys=True, indent=2).splitlines()
 
 
-def section_values(old, new, name, section, fields=None):
-    def value(graph):
+def section_values(old, new, name, section, fields=None, adjacency=None):
+    def value(graph, side):
         if name is None:
             return {"targets": graph.targets, "metadata": graph.metadata}
         if name not in graph.nodes:
@@ -193,16 +193,17 @@ def section_values(old, new, name, section, fields=None):
         if section in DETAIL_FIELDS:
             return graph.details[name][section] if graph.details is not None else None
         if section == "dependencies":
-            return {child: sorted(kinds) for child, kinds in graph.adjacency()[name]}
+            edges = graph.adjacency() if adjacency is None else adjacency[side]
+            return {child: sorted(kinds) for child, kinds in edges[name]}
         if section == "key":
             return graph.nodes[name]["key"]
         return {k: v for k, v in graph.nodes[name].items() if k != "key" and (fields is None or k in fields)}
 
-    return value(old), value(new)
+    return value(old, 0), value(new, 1)
 
 
-def unified(old, new, name, section, *, full=False, fields=None):
-    before, after = section_values(old, new, name, section, fields)
+def unified(old, new, name, section, *, full=False, fields=None, adjacency=None):
+    before, after = section_values(old, new, name, section, fields, adjacency)
     if same_value(before, after):
         return "No changes in this section."
     return "\n".join(
@@ -217,7 +218,7 @@ def unified(old, new, name, section, *, full=False, fields=None):
     )
 
 
-def sections(old, new, name, fields=None):
+def sections(old, new, name, fields=None, *, adjacency=None):
     selected = set(fields) if fields is not None else None
     available = ["node", "dependencies"]
     if selected is None or "details" in selected:
@@ -228,7 +229,7 @@ def sections(old, new, name, fields=None):
     return [
         s
         for s in available
-        if not same_value(*section_values(old, new, name, s, fields))
+        if not same_value(*section_values(old, new, name, s, fields, adjacency))
     ]
 
 

@@ -1,0 +1,20 @@
+version: 1
+rules:
+  - id: no-cycles
+    type: cycle
+
+  - id: no-debuggers-in-images
+    type: forbidden-dependency
+    targets: ["image.bst", "images/*.bst"]
+    scope: all
+    match: ["gdb.bst", "*/gdb.bst", "debug/*.bst"]
+
+  - id: no-runtime-compilers
+    type: runtime-tool
+    targets: ["image.bst", "images/*.bst"]
+    match: ["clang.bst", "*/clang.bst", "gcc.bst", "*/gcc.bst"]
+    exclude: ["compat/gcc.bst"]
+
+  - id: review-direct-edges
+    type: redundant-dependency
+    severity: warning

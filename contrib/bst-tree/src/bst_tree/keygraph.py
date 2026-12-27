@@ -15,6 +15,8 @@
 
 from collections import deque
 
+from .traversal import components
+
 
 class KeyGraph:
     """Bitsets avoid enumerating every transitive path or storing quadratic string lists."""
@@ -33,39 +35,7 @@ class KeyGraph:
                 reverse[c].append(p)
             if "build" in kinds:
                 build[p].append(c)
-        # Iterative Kosaraju: snapshots may contain cycles and deep chains.
-        visited, finished = set(), []
-        for root in range(count):
-            if root in visited:
-                continue
-            visited.add(root)
-            stack = [(root, iter(runtime[root]))]
-            while stack:
-                node, children = stack[-1]
-                child = next(children, None)
-                if child is None:
-                    finished.append(node)
-                    stack.pop()
-                elif child not in visited:
-                    visited.add(child)
-                    stack.append((child, iter(runtime[child])))
-        component = [-1] * count
-        groups = []
-        for root in reversed(finished):
-            if component[root] != -1:
-                continue
-            number = len(groups)
-            members = []
-            component[root] = number
-            pending = [root]
-            while pending:
-                node = pending.pop()
-                members.append(node)
-                for parent in reverse[node]:
-                    if component[parent] == -1:
-                        component[parent] = number
-                        pending.append(parent)
-            groups.append(members)
+        component, groups = components(runtime, reverse)
         children = [set() for _ in groups]
         incoming = [0] * len(groups)
         for parent, edges in enumerate(runtime):

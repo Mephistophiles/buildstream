@@ -86,3 +86,26 @@ records are still held in memory. The index omits unused reverse consumer
 masks in the closure view and avoids allocating a full-width bitset for each
 leaf. Dense transitive closures can still consume quadratic space. Measure
 representative detailed snapshots before changing the storage format.
+
+## Live project
+
+From a checkout with the private provenance backend and TUI installed, run
+
+```sh
+python3 contrib/bst-tree/benchmarks/live_project.py --components 200
+```
+
+The benchmark copies `doc/examples/first-project` to a temporary directory,
+keeps the local import element, adds manual components and two targets,
+and changes compiler flags and the targets' dependency types. It invokes
+BuildStream to capture both snapshots with resolved inputs, provenance and
+YAML history. It then measures loading both files, searching and switching
+targets at 80×24 in both closure views and `bst-review`. The latter includes
+model construction in its opening time. No build runs. The original checkout
+is untouched. This is a controlled example project. Use `graphs.py --snapshots`
+to measure the topology and plugin mix of a production project separately.
+
+The Python 3.14 `bst-origin` job logs the measurements as JSON. It checks
+that the expected input, history and closure changes were captured and that
+search and target switching reach the intended element. Timings have no
+fixed pass threshold.

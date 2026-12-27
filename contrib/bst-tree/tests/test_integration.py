@@ -308,6 +308,7 @@ def test_live_point_to_point_path(tmp_path, monkeypatch, capsys):
 
     from bst_tree.cli import main
     from bst_tree.headless import main_print
+    from bst_tree.lint import main as lint
 
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
@@ -324,3 +325,7 @@ def test_live_point_to_point_path(tmp_path, monkeypatch, capsys):
 
     assert main_print(["app.bst", "-C", str(tmp_path), "--match", "lib", "--format", "json"]) == 0
     assert json.loads(capsys.readouterr().out)["matches"] == ["lib.bst"]
+    policy = tmp_path / "lint.yml"
+    policy.write_text("version: 1\nrules: [{id: example, type: forbidden-dependency, match: [lib.bst]}]\n")
+    assert lint(["app.bst", "-C", str(tmp_path), "--config", str(policy), "--format", "json"]) == 1
+    assert json.loads(capsys.readouterr().out)["findings"][0]["path"] == ["app.bst", "mid.bst", "lib.bst"]

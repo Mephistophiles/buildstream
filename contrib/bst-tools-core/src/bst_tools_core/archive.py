@@ -15,6 +15,7 @@
 
 from contextlib import contextmanager
 import codecs
+import difflib
 import hashlib
 import os
 from pathlib import Path, PurePosixPath
@@ -181,3 +182,81 @@ class Archive:
             raise
         self.written[name] = destination
         return destination
+
+
+def compare_entries(old, new, *, paths=(), show_all=False):
+    selected = set(archive_name(p) for p in paths)
+    unknown = selected - (old.keys() | new.keys())
+    if unknown:
+        raise ValueError("Paths absent from both artifacts: " + ", ".join(sorted(unknown)))
+    records = []
+    for name in sorted(selected or old.keys() | new.keys()):
+        before, after = old.get(name), new.get(name)
+        if before == after and not show_all:
+            continue
+        fields = []
+        if before is not None and after is not None:
+            fields = [k for k in ("type", "mode", "uid", "gid", "target", "device") if before.get(k) != after.get(k)]
+            if before.get("sha256") != after.get("sha256"):
+                fields.append("content")
+        records.append(
+            {
+                "path": name,
+                "change": (
+                    "added"
+                    if before is None
+                    else "removed" if after is None else "modified" if before != after else "unchanged"
+                ),
+                "fields": fields,
+                "old": before,
+                "new": after,
+            }
+        )
+    return records
+
+
+def archive_text_diff(archives, path):
+    """Compare bounded previews of a pair of scanned archives without extracting files."""
+    texts, limited = [], False
+    for archive in archives:
+        entry = archive.entries.get(path)
+        if entry is None:
+            texts.append("")
+        elif entry["type"] not in FILE_KINDS:
+            return (
+                "Text preview is available only for regular files; links and special files are not followed."
+            )
+        else:
+            text, truncated = archive.preview(path)
+            if text is None:
+                return "Binary file; use abidiff for ELF ABI or diffoscope for detailed comparison."
+            texts.append(text)
+            limited |= truncated
+
+    def lines(text):
+        return [
+            (
+                line[:-2] + " [CRLF]"
+                if line.endswith("\r\n")
+                else line[:-1] if line.endswith("\n") else line + " [no final newline]"
+            )
+            for line in text.splitlines(keepends=True)
+        ]
+
+    result = "\n".join(
+        difflib.unified_diff(
+            lines(texts[0]),
+            lines(texts[1]),
+            fromfile="before/" + path,
+            tofile="after/" + path,
+            lineterm="",
+            n=3,
+        )
+    )
+    if not result:
+        result = "No text differences in the preview."
+    if limited:
+        result += (
+            f"\n\n[Partial preview: first {PREVIEW_LIMIT} bytes per file; hashes compare the full contents.]"
+        )
+    return result

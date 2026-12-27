@@ -96,6 +96,15 @@ with tempfile.TemporaryDirectory() as temporary:
     browse = run_tool("bst-browse", "--help")
     assert browse.returncode == 0 and "bst-browse" in browse.stdout, browse.stderr
 
+    review = run_tool("bst-review", "--help")
+    assert review.returncode == 0 and "bst-review" in review.stdout, review.stderr
+    policy = root / "lint.yml"
+    policy.write_text("version: 1\nrules: [{id: block, type: runtime-tool, match: [lib.bst]}]\n")
+    lint = run_tool("bst-lint", "--config", str(policy), "--snapshot", "-", "--format", "json", input=snapshot.read_text())
+    assert lint.returncode == 1, lint.stderr
+    assert json.loads(lint.stdout)["findings"][0]["path"] == [app, library]
+    assert run_tool("bst-lint", "--config", str(policy), "--snapshot", str(updated)).returncode == 0
+
     why = run_tool("bst-why", app, library, "--snapshot", str(snapshot), "--scope", "run", "--format", "json")
     assert why.returncode == 0, why.stderr
     assert json.loads(why.stdout)["targets"][0]["scopes"]["run"]["path"] == [app, library]

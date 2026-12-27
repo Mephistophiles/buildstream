@@ -15,6 +15,8 @@ path. The standalone commands can share Python code and snapshot formats.
 | --- | --- | --- |
 | Capture a graph and input provenance | `bst-snapshot`, `bst-origin` | Available. Verify existing captures and CI scripts before retiring the legacy invocations. |
 | Compare closure membership and declared edge changes | `bst-closure-diff` | Standalone TUI, text and JSON available. Tested at 80×24 on generated graphs up to 50k elements. |
+| Review changes and artifacts | [`bst-review`](README.md#unified-review) | Keyboard navigation, target context, input history and attached archive or report pairs. |
+| Apply dependency policy in CI | [`bst-lint`](README.md#dependency-policies-for-ci) | Configurable rules, exit thresholds and JSON witnesses. |
 | Compare graph structure and explain key changes | `bst-graph-diff`, `bst-key-explain` | [Group changes by cause](README.md#group-changes-by-candidate-cause) in text, JSON and the diff inspector. |
 | Explain dependency membership | [`bst-why`](README.md#why-a-dependency-is-present) | Per-target roles, shortest paths, introducing edges and optional YAML locations. |
 | Analyze consumers and simulate removals | [`bst-impact`](README.md#impact-analysis-and-removal-simulation) | Live and offline queries, in-memory edits, snapshot comparisons, text and JSON available. |
@@ -54,14 +56,14 @@ path. The standalone commands can share Python code and snapshot formats.
 
 - [x] Measure search and target switching in both closure views with long names
   at 80×24. [Generated snapshots](benchmarks/README.md) cover up to 50k elements.
-- [ ] Repeat the measurements on representative project snapshots with real
-  changes, plugin inputs and provenance.
+- [x] Repeat closure and review measurements with live BuildStream snapshots,
+  plugin inputs and YAML history using the [example project](benchmarks/README.md#live-project).
 - [x] Provide standalone tree printing and browsing. Preserve reverse navigation,
   path search and links to inputs, sources and artifacts.
-- [ ] Build a shared keyboard-driven review UI for dependencies, resolved inputs,
+- [x] Build a shared keyboard-driven review UI for dependencies, resolved inputs,
   cache keys and artifacts. Preserve section diffs, target context, optional
   provenance and YAML history. Keep headless commands usable without Textual.
-- [ ] Add `bst-lint` with configurable CI rules for forbidden dependencies,
+- [x] Add `bst-lint` with configurable CI rules for forbidden dependencies,
   unexpected runtime tools and cycles. Flag potentially redundant declarations
   for review because direct dependencies may carry additional configuration.
 - [x] [Benchmark graphs of 1k, 10k and 50k elements](benchmarks/README.md).
