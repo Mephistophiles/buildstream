@@ -492,3 +492,44 @@ def test_role_effects_match_independent_traversal_after_random_edge_changes():
                 else:
                     assert record["change"] in ("retained", "unchanged")
                     assert bool(model.route_changes("app", name, scope)) == (record["change"] == "retained")
+
+
+def test_explicit_target_precedes_global_totals_and_drives_check(tmp_path, capsys):
+    from bst_tree.diff_cli import closure_main
+    from bst_tree.model import write_snapshot
+
+    old = graph({("image", "lib"): ["run", "build"], ("sdk", "lib"): ["run"]}, targets=("image", "sdk"))
+    new = copy.deepcopy(old)
+    new.edges["image", "lib"] = frozenset(["build"])
+    a, b = tmp_path / "a.json", tmp_path / "b.json"
+    write_snapshot(old, a)
+    write_snapshot(new, b)
+    args = [str(a), str(b), "--target", "image", "--scope", "run", "--check"]
+    assert closure_main(args) == 1
+    selected, totals = capsys.readouterr().out.split("Snapshot-wide dependency changes:")
+    assert selected.startswith("Selected-root closure changes:")
+    assert "@run  +0 -1 packages" in selected and "- lib" in selected
+    assert "@run  +0 -0 packages" in totals
+
+
+def test_multi_root_paths_and_filtered_roots_match_independent_traversal():
+    from bst_tree.headless import query_graph
+
+    rng = random.Random(113)
+    names = list("abcdef")
+    roots = names[:3]
+    for _ in range(30):
+        edges = {(a, b): rng.choice([["run"], ["build"], ["build", "run"]])
+                 for a in names for b in names if rng.random() < .23}
+        g = graph(edges, targets=roots, extra=names)
+        for scope in ("run", "build"):
+            expected = {root: reference(g, root, scope) | {root} for root in roots}
+            view = g.scoped(scope)
+            for name in names:
+                sources = [root for root in roots if name in expected[root]]
+                paths = view.paths_to(name)
+                assert [p[0] for p in paths] == sources
+                assert query_graph(g, "tree", scope=scope, match=name)["roots"] == sources
+                for path in paths:
+                    for i, edge in enumerate(zip(path, path[1:])):
+                        assert (scope if i == 0 else "run") in g.edges[edge]

@@ -24,6 +24,7 @@ from textual.containers import Horizontal
 from textual.widgets import Footer, Header, Input, Static, Tree
 
 from .inspection_tui import ElementMenu, InspectionScreen
+from .traversal import next_phase, steps
 
 
 class DependencyTree(Tree):
@@ -141,13 +142,24 @@ class Explorer(App):
         tree.focus()
         self.query_one("#status", Static).update(f"{len(self.view.nodes)} elements; scope={self.scope}")
 
+    def children_for(self, path):
+        reverse = self.reverse_root is not None
+        phase = self.scope
+        if len(path) > 1 and phase == "build":
+            phase = next_phase(phase, self.view.edges[path[-1], path[-2]], reverse=True) if reverse else "run"
+        for (child, _), kinds in steps(self.adjacency, (path[-1], phase), reverse=reverse):
+            yield child, kinds
+
     def add_occurrence(self, parent, name, path, kinds=None):
         label = name + (" [" + "/".join(sorted(kinds)) + "]" if kinds else "")
-        cycle = name in path
+        # A build root may reappear in the runtime phase before a state repeats.
+        previous = path[1:] if self.scope == "build" and self.reverse_root is None else path
+        cycle = name in previous
+        occurrence = (*path, name)
         node = parent.add(
             Text(label + (" (cycle)" if cycle else "")),
-            data=(*path, name),
-            allow_expand=bool(self.adjacency[name]) and not cycle,
+            data=occurrence,
+            allow_expand=not cycle and next(self.children_for(occurrence), None) is not None,
         )
         return node
 
@@ -167,8 +179,8 @@ class Explorer(App):
         node = event.node
         if not self.is_current_node(node):
             return
-        if node.data and not node.children and node.data[-1] not in node.data[:-1]:
-            for child, kinds in self.adjacency[node.data[-1]]:
+        if node.data and node.allow_expand and not node.children:
+            for child, kinds in self.children_for(node.data):
                 self.add_occurrence(node, child, node.data, kinds)
 
     @on(Tree.NodeHighlighted)
@@ -269,8 +281,8 @@ class Explorer(App):
         for name in path:
             node.expand()
             # Populate synchronously too: queued expansion events are idempotent.
-            if node.data and not node.children and node.data[-1] not in node.data[:-1]:
-                for child, kinds in self.adjacency[node.data[-1]]:
+            if node.data and node.allow_expand and not node.children:
+                for child, kinds in self.children_for(node.data):
                     self.add_occurrence(node, child, node.data, kinds)
             node = next(child for child in node.children if child.data[-1] == name)
         self.call_after_refresh(tree.move_cursor, node)

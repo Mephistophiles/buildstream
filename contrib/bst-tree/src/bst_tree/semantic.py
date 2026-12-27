@@ -13,11 +13,11 @@
 #
 """Compare dependency roles and retained routes relative to explicit targets."""
 
-from collections import deque
 from functools import reduce
 from operator import or_
 
 from .keygraph import KeyGraph, members
+from .traversal import path_to, walk
 
 CATEGORIES = ("removed", "role_changed", "added", "retained", "unchanged")
 LABELS = {
@@ -95,14 +95,7 @@ class SemanticDiff:
         if roots is not None:
             # Follow both types of edges, independently in each snapshot.
             for adjacency in self.adjacency:
-                reached = set(roots)
-                pending = list(roots)
-                while pending:
-                    for child, _ in adjacency[pending.pop()]:
-                        if child not in reached:
-                            reached.add(child)
-                            pending.append(child)
-                owners.append(reached)
+                owners.append({name for name, _ in walk(adjacency, roots)})
         result = []
         for edge in self.changed_edges:
             parent, child = edge
@@ -297,28 +290,13 @@ class SemanticDiff:
             adjacency = self.adjacency[side]
             if target not in adjacency:
                 return None
-            root = target, role
-            parents = {root: None}
-            pending = deque([root])
-            while pending:
-                parent, phase = pending.popleft()
-                for child, kinds in adjacency[parent]:
-                    state = child, "run"
-                    if phase in kinds and state not in parents:
-                        parents[state] = (parent, phase)
-                        pending.append(state)
+            parents = walk(adjacency, [target], role)
             if len(self._path_cache) >= 8:
                 self._path_cache.pop(next(iter(self._path_cache)))
             self._path_cache[cache_key] = parents
-        parents = self._path_cache[cache_key]
-        state = name, "run"
-        if name == target or state not in parents:
+        if name == target:
             return None
-        result = []
-        while state is not None:
-            result.append(state[0])
-            state = parents[state]
-        return list(reversed(result))
+        return path_to(self._path_cache[cache_key], name, role)
 
     def declared_changes(self, target, scope="all"):
         """Changed edges in the target subgraph or selected closure."""
@@ -371,7 +349,7 @@ def role_summary(role, counts):
     return line
 
 
-def render_semantic(report, *, color=False):
+def render_semantic(report, *, color=False, target_first=False):
     def paint(text, category):
         code = {"added": "32", "removed": "31", "retained": "36"}.get(category)
         return f"\033[{code}m{text}\033[0m" if color and code else text
@@ -393,12 +371,12 @@ def render_semantic(report, *, color=False):
     scope = report["scope"]
     roles = ROLES if scope == "all" else (scope,)
     summaries = report["summary_by_role"] if scope == "all" else {scope: report["summary"]}
-    lines = ["Snapshot-wide dependency changes:"]
+    snapshot = ["Snapshot-wide dependency changes:"]
     for role, view in report["snapshot_totals"].items():
-        lines.append(role_summary(role, view["summary"]))
-        lines.extend(package_lines(view, f"@{role}"))
+        snapshot.append(role_summary(role, view["summary"]))
+        snapshot.extend(package_lines(view, f"@{role}"))
 
-    lines.append("\nSelected-root closure changes:")
+    lines = ["Selected-root closure changes:"]
     lines.extend(role_summary(role, summaries[role]) for role in roles)
     for key, label in (("targets_added", "Targets only in new snapshot"),
                        ("targets_removed", "Targets only in old snapshot")):
@@ -433,4 +411,5 @@ def render_semantic(report, *, color=False):
             lines.extend(package_lines(view, f"@{role}"))
         if len(nested) < count:
             lines.append(f"  … {count - len(nested)} more consumer scopes. Use --all or --format json.")
-    return "\n".join(lines)
+    sections = (lines, snapshot) if target_first else (snapshot, lines)
+    return "\n\n".join("\n".join(section) for section in sections)

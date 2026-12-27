@@ -797,3 +797,28 @@ async def test_source_browser_includes_dotfiles_and_hidden_directories(tmp_path)
         files.select_node(hidden)
         await pilot.pause()
         assert app.screen.query_one(TextArea).text == "hidden nested content"
+
+
+async def test_build_navigation_separates_nested_and_requested_compiler():
+    g = graph()
+    g.targets.append("compiler.bst")
+    g.nodes["base.bst"] = node()
+    g.edges["sub:lib.bst", "base.bst"] = frozenset(["run"])
+    app = Explorer(graph=g)
+    async with app.run_test() as pilot:
+        await pilot.press("S", "S")
+        await pilot.pause()
+        assert app.scope == "build"
+        nested = await app.reveal(["app.bst", "compiler.bst"])
+        nested.expand()
+        await pilot.pause()
+        assert [n.data[-1] for n in nested.children] == ["sub:lib.bst"]
+        await app.reveal(["app.bst", "compiler.bst", "sub:lib.bst", "base.bst"])
+        await app.reveal(["compiler.bst", "bootstrap.bst"])
+        await pilot.pause()
+        await pilot.press("w")
+        assert "app.bst" not in str(app.query_one("#details", Static).render())
+        await pilot.press("r")
+        await pilot.pause()
+        compiler, = app.query_one(Tree).root.children[0].children
+        assert compiler.data[-1] == "compiler.bst" and not compiler.allow_expand

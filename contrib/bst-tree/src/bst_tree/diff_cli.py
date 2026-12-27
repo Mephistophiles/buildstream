@@ -196,7 +196,7 @@ def run_closure(args, *, legacy_fields=None, with_explanation=False):
             report["explanation"] = explain(args, old, new, legacy_fields)
         output_json(report)
     else:
-        print(render_semantic(report, color=use_color(args)))
+        print(render_semantic(report, color=use_color(args), target_first=bool(args.target)))
         if with_explanation:
             print()
             print_explanation(explain(args, old, new, legacy_fields))

@@ -13,13 +13,14 @@
 #
 """Evidence-based change analysis; public show fields are not the complete key recipe."""
 
-from collections import Counter, deque
+from collections import Counter
 import difflib
 import json
 
 from .diff import compare
-from .model import DETAIL_FIELDS
+from .model import DETAIL_FIELDS, same_value
 from .keygraph import KeyGraph, members
+from .traversal import reachable
 
 LIMITATION = (
     "Observed inputs and dependency candidates, not proof of cache-key causality. "
@@ -37,16 +38,7 @@ CATEGORY_LABELS = {
 
 def build_inputs(adjacency, name):
     """BuildStream BUILD scope: direct build dependencies and their RUN closure."""
-    pending = deque(child for child, kinds in adjacency[name] if "build" in kinds)
-    seen = set()
-    while pending:
-        child = pending.popleft()
-        if child in seen:
-            continue
-        seen.add(child)
-        pending.extend(n for n, kinds in adjacency[child] if "run" in kinds)
-    seen.discard(name)
-    return seen
+    return reachable(adjacency, name, "build") - {name}
 
 
 def analyze(old, new, *, fields=None, limit=None, history=False):
@@ -70,10 +62,13 @@ def analyze(old, new, *, fields=None, limit=None, history=False):
             evidence = [
                 f
                 for f in ("kind", "source_info", "workspace")
-                if f in selected_old and selected_old[f] != selected_new[f]
+                if f in selected_old and not same_value(selected_old[f], selected_new[f])
             ]
             if "details" in selected_old:
-                evidence += [f for f in DETAIL_FIELDS if selected_old["details"][f] != selected_new["details"][f]]
+                evidence += [
+                    f for f in DETAIL_FIELDS
+                    if not same_value(selected_old["details"][f], selected_new["details"][f])
+                ]
         if edge_changes.get(name):
             evidence.append("dependencies")
         key_changed = "key" in selected_old and "key" in selected_new and selected_old["key"] != selected_new["key"]
@@ -156,7 +151,7 @@ def analyze(old, new, *, fields=None, limit=None, history=False):
         warnings.append("Some input history is not captured; use snapshot --provenance --history.")
     if not strict:
         warnings.append("Strict mode is not confirmed on both sides; dependency-key attribution is disabled.")
-    if old.metadata != new.metadata:
+    if not same_value(old.metadata, new.metadata):
         warnings.append(
             "Snapshot context differs (BuildStream version / project options / strict mode); inspect Context."
         )
@@ -193,7 +188,7 @@ def section_values(old, new, name, section, fields=None):
 
 def unified(old, new, name, section, *, full=False, fields=None):
     before, after = section_values(old, new, name, section, fields)
-    if before == after:
+    if same_value(before, after):
         return "No changes in this section."
     return "\n".join(
         difflib.unified_diff(
@@ -218,7 +213,7 @@ def sections(old, new, name, fields=None):
     return [
         s
         for s in available
-        if section_values(old, new, name, s, fields)[0] != section_values(old, new, name, s, fields)[1]
+        if not same_value(*section_values(old, new, name, s, fields))
     ]
 
 

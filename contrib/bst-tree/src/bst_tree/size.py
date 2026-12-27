@@ -28,6 +28,7 @@ from bst_tools_core.cli import positive_int
 from bst_tools_core.process import CliRunner
 from .cli_common import command, project_arguments
 from .model import Graph, read_snapshot
+from .traversal import reachable
 
 
 def configure_parser(p):
@@ -58,18 +59,6 @@ def configure_parser(p):
     p.add_argument("--cas-index", help="Shared SQLite index path (or BST_CAS_INDEX); requires CAS mode")
 
 
-def reachable(graph, root, adjacency=None):
-    adjacency = graph.adjacency() if adjacency is None else adjacency
-    seen = {root}
-    pending = [root]
-    while pending:
-        for child, _ in adjacency[pending.pop()]:
-            if child not in seen:
-                seen.add(child)
-                pending.append(child)
-    return seen
-
-
 def size_report(graph, manifests, errors=()):
     skipped = {n for n, v in graph.nodes.items() if v["kind"] in ("stack", "junction")}
     expected = set(graph.nodes) - skipped
@@ -98,15 +87,25 @@ def size_report(graph, manifests, errors=()):
         }
 
     adjacency = graph.adjacency()
-    reachable_nodes = {name: reachable(graph, name, adjacency) for name in graph.nodes}
-    closures = {root: reachable_nodes[root] for root in graph.targets}
+    targets = set(graph.targets)
+
+    def closure(name):
+        # A non-root in a build view is already in the runtime phase.
+        scope = "run" if graph.scope == "build" and name not in targets else graph.scope
+        return reachable(adjacency, name, scope)
+
+    closures = {root: closure(root) for root in targets}
     used = Counter(n for names in closures.values() for n in names)
     roots = [
         {"element": root, "closure": metrics(names), "exclusive": metrics(n for n in names if used[n] == 1)}
         for root, names in sorted(closures.items())
     ]
     rows = [
-        {"element": name, "own": metrics([name]), "closure": metrics(reachable_nodes[name])}
+        {
+            "element": name,
+            "own": metrics([name]),
+            "closure": metrics(closures[name] if name in closures else closure(name)),
+        }
         for name in sorted(graph.nodes)
     ]
     return {

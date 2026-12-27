@@ -487,3 +487,32 @@ def test_chains_long_path_without_recursion():
     names = [str(i) for i in range(1500)]
     g = Graph([names[0]], dict.fromkeys(names, {}), {(a, b): frozenset(["run"]) for a, b in zip(names, names[1:])}, {})
     assert dependency_chains(g, names[0], names[-1], 1) == ([names], False)
+
+
+def test_multi_root_build_keeps_root_and_runtime_occurrences_separate():
+    from bst_tree.semantic import SemanticDiff
+    from bst_tree.size import size_report
+
+    g = graph()
+    g.targets = ["app", "tool"]
+    view = g.scoped("build")
+    assert view.paths_to("bootstrap") == [["tool", "bootstrap"]]
+    assert view.paths_to("lib") == [["app", "tool", "lib"]]
+    model = SemanticDiff(g, g)
+    for name in ("bootstrap", "lib"):
+        paths = query_graph(g, "paths", scope="build", element=name)["paths"]
+        assert [p["nodes"] for p in paths] == [
+            path for root in g.targets if (path := model.path(0, root, name, "build"))
+        ]
+    reverse = query_graph(g, "rdeps", scope="build", element="bootstrap")
+    assert reverse["consumers"] == ["tool"]
+    assert query_graph(g, "rdeps", scope="build", element="lib")["consumers"] == ["app", "tool"]
+    assert query_graph(g, "tree", scope="build", match="bootstrap")["roots"] == ["tool"]
+    assert query_graph(g, "tree", scope="build", match="lib")["roots"] == ["app"]
+    lines = render_graph(query_graph(g, "tree", scope="build")).splitlines()
+    assert "    bootstrap [build]" not in lines
+    assert "  bootstrap [build]" in lines and "    lib [run]" in lines
+    sizes = {r["element"]: r for r in size_report(view, {})["roots"]}
+    assert sizes["app"]["closure"]["missing"] == ["app", "lib", "tool"]
+    assert sizes["tool"]["closure"]["missing"] == ["bootstrap", "tool"]
+    assert sizes["tool"]["exclusive"]["missing"] == ["bootstrap"]

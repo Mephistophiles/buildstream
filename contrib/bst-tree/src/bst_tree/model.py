@@ -13,14 +13,28 @@
 #
 """Portable graph model and versioned snapshots (no BuildStream imports)."""
 
-from collections import deque
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import json
 import os
 from pathlib import Path
 import tempfile
 
+from .traversal import path_to, walk
+
 DETAIL_FIELDS = ("config", "vars", "env", "public")
+
+
+def same_value(left, right):
+    """Compare snapshot values recursively, preserving scalar types even inside lists."""
+    if left is right:
+        return True
+    if type(left) is not type(right):
+        return False
+    if isinstance(left, dict):
+        return left.keys() == right.keys() and all(same_value(v, right[k]) for k, v in left.items())
+    if isinstance(left, (list, tuple)):
+        return len(left) == len(right) and all(same_value(a, b) for a, b in zip(left, right))
+    return left == right
 
 
 def validate_details(details, nodes):
@@ -53,6 +67,8 @@ class Graph:
     metadata: dict
     details: dict | None = None
     provenance: dict | None = None
+    # Query context only. Snapshots store declared edge types, never traversal phases.
+    scope: str = field(default="all", repr=False, compare=False, kw_only=True)
 
     @property
     def format_version(self):
@@ -69,27 +85,9 @@ class Graph:
     def scoped(self, scope):
         if scope == "all":
             return self
-        adjacency = self.adjacency()
         edges = {}
-        included = set(self.targets)
-        queue = deque()
-        for root in self.targets:
-            for child, kinds in adjacency[root]:
-                if ("build" if scope == "build" else "run") in kinds:
-                    edges[root, child] = kinds
-                    included.add(child)
-                    queue.append(child)
-        visited = set()
-        while queue:
-            parent = queue.popleft()
-            if parent in visited:
-                continue
-            visited.add(parent)
-            for child, kinds in adjacency[parent]:
-                if "run" in kinds:
-                    edges[parent, child] = kinds
-                    included.add(child)
-                    queue.append(child)
+        states = walk(self.adjacency(), self.targets, scope, edges=edges)
+        included = {name for name, _ in states}
         return Graph(
             self.targets,
             {n: self.nodes[n] for n in included},
@@ -97,28 +95,18 @@ class Graph:
             self.metadata,
             {n: self.details[n] for n in included} if self.details is not None else None,
             {n: self.provenance[n] for n in included} if self.provenance is not None else None,
+            scope=scope,
         )
 
     def paths_to(self, destination):
-        """One shortest path per root; linear traversal rather than path enumeration."""
+        """One shortest path per root, preserving its phase in a shared view."""
         adjacency = self.adjacency()
         paths = []
         for root in self.targets:
-            parents = {root: None}
-            queue = deque([root])
-            while queue and destination not in parents:
-                parent = queue.popleft()
-                for child, _ in adjacency[parent]:
-                    if child not in parents:
-                        parents[child] = parent
-                        queue.append(child)
-            if destination in parents:
-                path = []
-                current = destination
-                while current is not None:
-                    path.append(current)
-                    current = parents[current]
-                paths.append(list(reversed(path)))
+            parents = walk(adjacency, [root], self.scope, destination=destination)
+            path = path_to(parents, destination, self.scope)
+            if path:
+                paths.append(path)
         return paths
 
     def as_dict(self):

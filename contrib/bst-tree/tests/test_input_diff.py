@@ -226,3 +226,43 @@ def test_winning_only_list_member_sources_follow_variables():
     variable = next(e for e in new.provenance["app.bst"]["entries"] if e["path"] == "/vars/flags")
     variable["references"] = [{"variable": "flags", "path": "/vars/flags"}]
     assert len(input_changes(old, new, "app.bst")[0][0]["new"]["sources"]) == 2
+
+
+@pytest.mark.parametrize("before,after", [(False, 0), (1, True), (1, 1.0), ([{"x": False}], [{"x": 0}])])
+def test_typed_input_changes_reach_all_views(before, after, tmp_path, capsys):
+    from bst_tree.diff import compare, render_flat, render_tree
+    from bst_tree.explain import sections, unified
+
+    old, new = pair()
+    for graph, value in [(old, before), (new, after)]:
+        graph.provenance = None
+        graph.details["app.bst"] = {field: {} for field in DETAIL_FIELDS}
+        graph.details["app.bst"]["config"]["flag"] = value
+    delta = compare(old, new)
+    assert delta["summary"]["nodes_modified"] == 1
+    assert "config/flag" in render_flat(old, new, delta)
+    assert "details" in render_tree(old, new, delta)
+    assert sections(old, new, "app.bst") == ["config"]
+    assert "flag" in unified(old, new, "app.bst", "config")
+    record, = analyze(old, new)["records"]
+    assert record["evidence"] == ["config"]
+    assert [change["path"] for change in record["input_changes"]] == ["/config/flag"]
+    a, b = tmp_path / "a.json", tmp_path / "b.json"
+    write_snapshot(old, a)
+    write_snapshot(new, b)
+    assert main(["diff", str(a), str(b), "--check"]) == 1
+    assert "config/flag" in capsys.readouterr().out
+
+
+def test_typed_metadata_and_provenance():
+    from bst_tree.diff import compare
+
+    old, new = pair()
+    old.metadata["options"] = {"x": False}
+    new.metadata["options"] = {"x": 0}
+    assert "metadata" in compare(old, new)["metadata"]
+    old.details["app.bst"]["env"]["CFLAGS"] = False
+    entry = next(e for e in old.provenance["app.bst"]["entries"] if e["path"] == "/env/CFLAGS")
+    entry["value"] = 0
+    with pytest.raises(ValueError, match="disagrees"):
+        Graph.from_dict(old.as_dict())

@@ -78,7 +78,12 @@ output file. The legacy `bst-tree snapshot` form still requires `-o FILE` or
 Arrow keys or `hjkl` navigate; Enter/Space toggle a branch. `/` searches all element
 names, including collapsed branches; `n`/`N` visit matches. `Shift+S` cycles all/run/build
 scope. Build scope includes direct build dependencies and their runtime closure,
-with the target retained as a visual root. `r` shows reverse dependencies of the
+with the target retained as a visual root. Each requested target starts its own
+build traversal. For example, if both `image.bst` and `sdk.bst` are targets and
+`image.bst` build-depends on `sdk.bst`, the SDK's own build-only tools are
+visible under the SDK root. The image reaches only the SDK and its runtime
+dependencies through that edge. This rule also applies to paths, reverse
+queries, filtered trees and per-root sizes. `r` shows reverse dependencies of the
 selected element with its direct consumers expanded and the element selected.
 Deeper branches remain lazy; `r` again or Escape restores the previous tree, `w` shows one shortest path
 from each applicable target, and `q` exits (cancelling a pending load).
@@ -152,7 +157,9 @@ Each dependency change appears on the line for the element that declares it,
 with its build/run types. If several elements have the same old and new values
 for the same parameter path, their lines reference one shared entry such as `@1`.
 Resolved `config`, `vars`, `env`, and `public` changes are shown by parameter path
-when both snapshots contain details. `--all` includes unchanged elements.
+when both snapshots contain details. Comparisons preserve scalar types inside
+mappings and lists, so changing `false` to `0` or `1` to `1.0` counts as a change.
+`--all` includes unchanged elements.
 
 ```text
 Packages: +1 -1 ~2 | edges: +1 -1 ~0
@@ -231,15 +238,18 @@ bst-closure-diff before.json after.json --tui
 
 `--scope run` reports only changes to the runtime closure. `--scope build`
 reports only changes to the build closure. `--scope all` shows both roles.
-The report begins with **Snapshot-wide dependency changes**. For each role,
-it compares the union of that role's closures for every element in each snapshot.
+With an explicit `--target`, text output starts with **Selected-root closure
+changes**. Otherwise it starts with **Snapshot-wide dependency changes**.
+The snapshot-wide section compares the union of each role's closures across
+all elements in each snapshot, even when `--target` is set.
 A package is counted once per role. Removal means it is no longer used in that
 role by any element in the snapshot. For build, this includes packages reached
 through runtime edges below build dependencies.
 
-The snapshot-wide section covers all captured elements even when `--target`
-is set. It is followed by **Selected-root closure changes**, which includes
-**Still reachable** and drives `--check`. JSON exposes the snapshot-wide
+The selected-root section includes **Still reachable** and drives `--check`.
+For example, a library can disappear from one target while remaining in
+another. The selected target then reports one removal and the snapshot
+total reports none. JSON exposes the snapshot-wide
 section as `snapshot_totals`. Use `--all` or JSON for the complete list.
 For a package that moves from runtime to build-only use, the report can show
 the following totals and package rows.

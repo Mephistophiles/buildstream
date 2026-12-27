@@ -13,7 +13,6 @@
 #
 """Deterministic graph queries without a terminal or Textual."""
 
-from collections import deque
 from dataclasses import replace
 from functools import partial
 import json
@@ -24,6 +23,7 @@ from bst_tools_core.process import CliRunner
 from bst_tools_core.cli import positive_int
 from .cli_common import command, project_arguments
 from .model import Graph, read_snapshot
+from .traversal import reachable, steps, walk
 
 DESCRIPTIONS = {
     "tree": "Print a dependency tree from a project or snapshot",
@@ -92,19 +92,12 @@ def dependency_chains(graph, source, destination, limit):
         raise ValueError("max_chains must be positive")
     if destination not in graph.nodes:
         return [], False
-    reverse = graph.adjacency(reverse=True)
-    reachable = {destination}
-    queue = deque([destination])
-    while queue:
-        for parent, _ in reverse[queue.popleft()]:
-            if parent not in reachable:
-                reachable.add(parent)
-                queue.append(parent)
-    if source not in reachable:
+    candidates = reachable(graph.adjacency(reverse=True), destination)
+    if source not in candidates:
         return [], False
     adjacency = graph.adjacency()
     path, active, results = [source], {source}, []
-    stack = [iter(adjacency[source])]
+    stack = [steps(adjacency, (source, graph.scope))]
     while stack:
         if path[-1] == destination:
             if len(results) == limit:
@@ -116,10 +109,13 @@ def dependency_chains(graph, source, destination, limit):
         if child is None:
             stack.pop()
             active.remove(path.pop())
-        elif child[0] in reachable and child[0] not in active:
-            path.append(child[0])
-            active.add(child[0])
-            stack.append(iter(adjacency[child[0]]))
+        else:
+            state, _ = child
+            name, _ = state
+            if name in candidates and name not in active:
+                path.append(name)
+                active.add(name)
+                stack.append(steps(adjacency, state))
     return results, False
 
 
@@ -135,6 +131,7 @@ def subset(graph, names, roots, edges=None):
         graph.metadata,
         {n: graph.details[n] for n in sorted(names)} if graph.details is not None else None,
         {n: graph.provenance[n] for n in sorted(names)} if graph.provenance is not None else None,
+        scope=graph.scope,
     )
 
 
@@ -159,10 +156,11 @@ def query_graph(graph, command, *, scope="all", element=None, match=None, direct
         report.update(rebuild_report(view, source, element))
         return report
     if command in ("paths", "path", "chains"):
-        paths = view.paths_to(element)
         if command == "chains":
             paths, truncated = dependency_chains(view, source, element, max_chains)
             report.update(max_chains=max_chains, truncated=truncated)
+        else:
+            paths = view.paths_to(element)
         report["paths"] = [
             {
                 "target": path[0],
@@ -173,37 +171,26 @@ def query_graph(graph, command, *, scope="all", element=None, match=None, direct
         ]
         return report
     roots = list(view.targets)
-    if command == "rdeps":
-        report["direct"] = direct
-        names = {element} if element in view.nodes else set()
-        reverse = view.adjacency(reverse=True)
-        queue = deque(sorted(names))
-        while queue:
-            child = queue.popleft()
-            for parent, _ in reverse[child]:
-                if parent not in names:
-                    names.add(parent)
-                    if not direct:
-                        queue.append(parent)
-        report["consumers"] = sorted(names - {element})
-        roots = [element] if names else []
-        edges = {edge for edge in view.edges if edge[1] == element} if direct else None
+    if command == "rdeps" or match is not None:
+        reverse = command == "rdeps"
+        if reverse:
+            report["direct"] = direct
+            seeds = [element] if element in view.nodes else []
+        else:
+            seeds = sorted(n for n in view.nodes if match.casefold() in n.casefold())
+            report["match"], report["matches"] = match, seeds
+        edges = {}
+        states = walk(view.adjacency(reverse=True), seeds, scope, reverse=True, edges=edges, direct=direct)
+        names = {name for name, _ in states}
+        if reverse:
+            report["consumers"] = sorted(names - {element})
+            roots = seeds
+        else:
+            # A requested root may appear solely as a runtime dependency
+            # of another root. It must have a valid first step of its own.
+            starts = set(seeds) | {a for (a, _), kinds in edges.items() if scope == "all" or scope in kinds}
+            roots = [n for n in roots if n in starts]
         view = subset(view, names, roots, edges)
-    elif match is not None:
-        matches = sorted(n for n in view.nodes if match.casefold() in n.casefold())
-        report["match"], report["matches"] = match, matches
-        names, selected_edges = set(matches), set()
-        queue = deque(matches)
-        reverse = view.adjacency(reverse=True)
-        while queue:
-            child = queue.popleft()
-            for parent, _ in reverse[child]:
-                selected_edges.add((parent, child))
-                if parent not in names:
-                    names.add(parent)
-                    queue.append(parent)
-        roots = [n for n in roots if n in names]
-        view = subset(view, names, roots, selected_edges)
     report["roots"] = roots
     report["graph"] = view.as_dict()
     return report
@@ -226,21 +213,29 @@ def render_graph(report):
     if reverse and not report["consumers"] and adjacency:
         lines.append("No consumers in the loaded graph and selected scope.")
     expanded = set()
-    # Expand each subtree once, even for shared dependencies and cycles. The
+    # Expand each (element, phase) once, including shared dependencies and cycles. The
     # original directed edges remain in JSON, which never repeats subtrees.
-    for root in report["roots"] + sorted(adjacency):
-        if root in expanded:
+    phase = report["scope"]
+    if reverse and phase == "build":
+        phase = "run"
+    roots = report["roots"]
+    if phase == "all":
+        # Preserve disconnected snapshot elements in the unrestricted tree.
+        roots = roots + sorted(adjacency)
+    for root in roots:
+        if (root, phase) in expanded:
             continue
-        stack = [(root, 0, ())]
+        stack = [((root, phase), 0, ())]
         while stack:
-            name, depth, kinds = stack.pop()
+            state, depth, kinds = stack.pop()
+            name, _ = state
             label = "  " * depth + name + (" [" + "/".join(kinds) + "]" if kinds else "")
-            if name in expanded:
+            if state in expanded:
                 lines.append(label + " (already shown)")
                 continue
             lines.append(label)
-            expanded.add(name)
-            for child, types in reversed(sorted(adjacency[name])):
+            expanded.add(state)
+            for child, types in reversed(list(steps(adjacency, state, reverse=reverse))):
                 stack.append((child, depth + 1, types))
     return "\n".join(lines)
 

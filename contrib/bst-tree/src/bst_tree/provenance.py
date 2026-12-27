@@ -20,6 +20,8 @@ import re
 
 from bst_tools_core.project import command_base
 
+from .model import same_value
+
 
 def provenance_command(directory=None, options=()):
     """Use the private launcher when installed, otherwise the existing bst."""
@@ -132,14 +134,14 @@ def validate_snapshot_provenance(provenance, nodes, details):
     for name, element in provenance.items():
         if element["element"] != name or type(element.get("history_available")) is not bool:
             raise ValueError("Invalid snapshot provenance element/history coverage")
-        if "resolved_inputs" in element and element["resolved_inputs"] != details[name]:
+        if "resolved_inputs" in element and not same_value(element["resolved_inputs"], details[name]):
             raise ValueError("Snapshot provenance resolved_inputs disagrees with details")
         entries = {entry["path"]: entry for entry in element["entries"]}
         if not set(leaf_paths(details[name])) <= entries.keys():
             raise ValueError("Snapshot provenance does not cover resolved input leaves")
         for path, entry in entries.items():
             present, value = lookup(details[name], path)
-            if not present or not entry["value_available"] or value != entry["value"]:
+            if not present or not entry["value_available"] or not same_value(value, entry["value"]):
                 raise ValueError(f"Snapshot provenance disagrees with resolved inputs: {name} {path}")
             if element["history_available"] and "history" not in entry:
                 raise ValueError("Snapshot provenance lacks declared history")

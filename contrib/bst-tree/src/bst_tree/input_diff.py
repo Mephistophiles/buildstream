@@ -15,7 +15,7 @@
 
 import json
 
-from .model import DETAIL_FIELDS
+from .model import DETAIL_FIELDS, same_value
 from .provenance import lookup, pointer
 
 
@@ -29,7 +29,7 @@ def changed_paths(before, after, prefix=""):
                 yield path
             else:
                 yield from changed_paths(before[key], after[key], path)
-    elif before != after:
+    elif not same_value(before, after):
         yield prefix
 
 

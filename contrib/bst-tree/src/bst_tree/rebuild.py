@@ -13,31 +13,19 @@
 #
 """Structural rebuild candidates restricted to a target-to-change corridor."""
 
-from collections import deque
 from dataclasses import replace
 import heapq
 import json
 import shlex
 import sys
 
-
-def reachable(adjacency, start):
-    if start not in adjacency:
-        return set()
-    visited = {start}
-    queue = deque([start])
-    while queue:
-        for child, _ in adjacency[queue.popleft()]:
-            if child not in visited:
-                visited.add(child)
-                queue.append(child)
-    return visited
+from .traversal import reachable
 
 
 def rebuild_report(graph, target, changed):
     adjacency = graph.adjacency()
     reverse = graph.adjacency(reverse=True)
-    names = reachable(adjacency, target) & reachable(reverse, changed)
+    names = reachable(adjacency, target, graph.scope) & reachable(reverse, changed)
     # Kahn's algorithm, reversed: dependencies precede their consumers.
     pending = {name: sum(child in names for child, _ in adjacency[name]) for name in names}
     ready = [name for name in names if pending[name] == 0]

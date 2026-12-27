@@ -13,11 +13,13 @@
 #
 """Structural comparison and text rendering for dependency graphs."""
 
-from collections import Counter, defaultdict, deque
+from collections import Counter, defaultdict
 import json
 
 from .input_diff import changed_paths
+from .model import same_value
 from .provenance import lookup
+from .traversal import walk
 
 NODE_FIELDS = ("kind", "key", "source_info", "workspace")
 DIFF_FIELDS = (*NODE_FIELDS, "metadata", "details")
@@ -43,7 +45,7 @@ def compare(old, new, fields=None):
     nodes = []
     for name in sorted(old.nodes.keys() | new.nodes.keys()):
         before, after = selected(old, name), selected(new, name)
-        if before != after:
+        if not same_value(before, after):
             nodes.append(
                 {
                     "name": name,
@@ -67,7 +69,7 @@ def compare(old, new, fields=None):
             )
     metadata = {}
     for field, before, after in (("targets", old.targets, new.targets), ("metadata", old.metadata, new.metadata)):
-        if (field == "targets" or field in fields) and before != after:
+        if (field == "targets" or field in fields) and not same_value(before, after):
             metadata[field] = {"old": before, "new": after}
     summary = {
         f"{category}_{kind}": sum(item["change"] == kind for item in items)
@@ -165,21 +167,15 @@ def render_tree(old, new, delta, show_all=False, color=False, reverse=False):
     names = old.nodes.keys() | new.nodes.keys()
     parents = {n: [] for n in names}
     for parent, child in sorted(union):
-        parents[child].append(parent)
+        parents[child].append((parent, union[parent, child]))
 
     # An unchanged incoming edge to the child of a changed edge is NOT itself
     # context. Start at the changed edge's owner, not both endpoints.
     seeds = set(node_changes) | {parent for parent, _ in edge_changes}
-    context = set(seeds)
-    queue = deque(sorted(seeds))
-    visible_edges = set(union) if show_all else set(edge_changes)
-    while queue:
-        child = queue.popleft()
-        for parent in parents[child]:
-            visible_edges.add((parent, child))
-            if parent not in context:
-                context.add(parent)
-                queue.append(parent)
+    context_edges = {}
+    states = walk(parents, sorted(seeds), reverse=True, edges=context_edges)
+    context = {name for name, _ in states}
+    visible_edges = set(union) if show_all else set(edge_changes) | context_edges.keys()
     included = set(names) if show_all else context | {child for _, child in edge_changes}
     adjacency = {n: [] for n in included}
     incoming = set()
@@ -234,7 +230,10 @@ def render_tree(old, new, delta, show_all=False, color=False, reverse=False):
                     kinds = _paint(f"{edge_mark} {before} -> {after}", edge_mark, color)
                 label += f" [{kinds}]"
             if change and change["change"] == "modified":
-                fields = [field for field in sorted(change["old"]) if change["old"][field] != change["new"][field]]
+                fields = [
+                    field for field in sorted(change["old"])
+                    if not same_value(change["old"][field], change["new"][field])
+                ]
                 label += (
                     " {"
                     + ", ".join(

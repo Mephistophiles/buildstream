@@ -22,7 +22,7 @@ from ruamel.yaml import YAML
 from ruamel.yaml.error import YAMLError
 
 from .provenance import provenance_command
-from .model import DETAIL_FIELDS, Graph
+from .model import DETAIL_FIELDS, Graph, same_value
 from bst_tools_core.project import command_base, parse_records, report_template
 from bst_tools_core.process import CliRunner
 
@@ -153,7 +153,7 @@ def capture(
             raise ValueError("Snapshot history requires this fork's rebuilt native node extension")
         # Reject project drift between the graph/details and provenance queries.
         repeated = execute(["show", "--deps", "all", "--order", "alpha", "--format", format_string, "--", *targets])
-        if parse_report(repeated, marker, detailed=True) != parsed:
+        if not same_value(parse_report(repeated, marker, detailed=True), parsed):
             raise ValueError("Project changed during provenance capture; retry the snapshot")
         if any(not isinstance(e.get("resolved_inputs"), dict) for e in data["elements"]):
             raise ValueError("Snapshot provenance requires this fork's lossless resolved_inputs JSON export")

@@ -1,4 +1,8 @@
-# Migration from bst-tree
+# BuildStream dependency analysis roadmap
+
+The first priority is consistent answers across commands. A dependency path,
+its role in a target, and its contribution to that target's size should agree.
+Later milestones use these answers to explain changes and estimate their impact.
 
 Keep the existing `bst-tree` CLI and TUI available during the migration. Develop
 new workflows in the standalone commands. Retire the `bst-tree` executable
@@ -16,36 +20,56 @@ path. The standalone commands can share Python code and snapshot formats.
 | Inspect inputs, sources, artifacts and sizes | `bst-inputs`, `bst-source-files`, `bst-artifact-files`, `bst-du` | Available. Validate live project behavior and existing integrations. |
 | Browse and print a dependency tree | Replacement to be designed | Still served by `bst-tree browse` and `bst-tree tree`. |
 
-## 1. Stabilize standalone closure comparison
+## P0 — Graph correctness and compatibility
 
-- [x] Install `bst-closure-diff` as an independent executable.
-- [x] Launch a dedicated TUI from `bst-closure-diff --tui` with target, scope,
-  search, closure effects and exact declared edge changes.
-- [x] Keep the legacy TUI and the existing headless text/JSON comparison paths.
-- [x] Cover transitions between `build/run` and `build` in both directions,
-  replaced dependencies and targets present on only one side.
-- [ ] Try both views on real project captures with many targets and changes.
-  Check narrow terminals, long element names and latency when searching or
-  switching targets.
+- [x] Share phase-aware traversal across graph views, paths, reverse queries,
+  tree search, rebuild selection, size accounting and diff witnesses. Keep
+  the compact `KeyGraph` index for bulk closure and key analysis.
+- [x] Treat each requested build root independently. Follow a single build
+  edge and then runtime edges. Keep the two occurrences distinct when a
+  dependency is also a requested root. Preserve declared types in JSON.
+- [x] Check mixed build/runtime edges, cycles, nested targets, alternative
+  routes and overlapping roots against an independent reference traversal.
+- [x] Preserve scalar types in structural diffs, input explanations and
+  provenance checks, including mappings nested in lists.
+- [x] Show the selected target first in text comparisons with `--target`.
+  Preserve global totals, existing JSON formats and `--check` semantics.
 
-## 2. Replace the remaining interactive workflows
+## P1 — Explain impact
 
-- [ ] Define standalone workflows for printing a tree and browsing a live
-  project or a snapshot. Cover dependency navigation, reverse dependencies,
-  paths and links to element inspection.
-- [ ] Give graph diff and key explanation dedicated TUI entry paths. Preserve
-  section diffs, root-target context, provenance and YAML history where available.
-- [ ] Review shared graph semantics before switching callers. Cover build scope
-  for multi-root paths and distinguish typed values such as `false` and `0` in
-  structural comparisons.
-- [ ] Document the mapping from legacy invocations and formats to standalone
-  commands. Verify each replacement through both pipx and normal Python
-  installation.
+- [ ] Add `bst-impact` to identify direct and transitive consumers per target
+  and role. Report observed cache key changes separately from graph
+  reachability and actual build decisions.
+- [ ] Simulate removing an element or one edge in memory. Report lost
+  dependencies and show an alternative path for each retained package.
+  Check simulations against snapshots of equivalent project edits.
+- [ ] Add `bst-why` to explain a package's role, shortest paths, introducing
+  edges and YAML origins where captured. Support stock BuildStream snapshots.
+- [ ] Group changes by observed input and candidate causes. Preserve multiple
+  explanations and unexplained key changes. Link to evidence in the diff.
 
-## 3. Retire the compatibility entry point
+## P2 — Interactive review, CI checks and scale
 
-- [ ] Verify scripts and CI consumers have switched. Exercise live projects,
-  old snapshots, headless pipelines, and the TUI replacements.
-- [ ] Announce a transition period with examples for the remaining legacy calls.
-- [ ] Remove the `bst-tree` executable and legacy-only dispatch after the
-  transition. Review the Python package name separately from CLI removal.
+- [ ] Test the existing closure views on large project snapshots. Measure search
+  and target switching in narrow terminals with long element names.
+- [ ] Provide standalone tree printing and browsing. Preserve reverse navigation,
+  path search and links to inputs, sources and artifacts.
+- [ ] Build a shared keyboard-driven review UI for dependencies, resolved inputs,
+  cache keys and artifacts. Preserve section diffs, target context, optional
+  provenance and YAML history. Keep headless commands usable without Textual.
+- [ ] Add `bst-lint` with configurable CI rules for forbidden dependencies,
+  unexpected runtime tools and cycles. Flag potentially redundant declarations
+  for review because direct dependencies may carry additional configuration.
+- [ ] Benchmark graphs of 1k, 10k and 50k elements before choosing persistent
+  indexes, lazy detail loading or compressed snapshots. Keep old snapshots readable.
+
+## P3 — Build history and migration
+
+- [ ] Estimate rebuild time from measured build history with explicit coverage
+  and uncertainty. Distinguish missing history from zero cost.
+- [ ] Document legacy command and output mappings. Verify pipx and regular
+  Python installations, live projects, old snapshots, CI and interactive use.
+- [ ] Verify remaining script consumers have migrated and announce a transition
+  period with examples before retiring the legacy CLI.
+- [ ] Remove the compatibility dispatcher once replacement workflows are
+  available. Review the Python package name independently.
