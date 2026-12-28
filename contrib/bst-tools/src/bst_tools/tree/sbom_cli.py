@@ -31,7 +31,7 @@ from .sbom_spdx import export_spdx
 
 
 def configure(parser):
-    parser.description = "Inventory a final image and explain archive and ELF dependency evidence offline."
+    parser.description = "Inventory images, explain dependencies and verify portable releases offline."
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument("--image", action="append", metavar="TAR", help="Final archive, repeat for cross-image search")
     source.add_argument(
@@ -41,6 +41,39 @@ def configure(parser):
         metavar=("NAME", "JSON"),
         help="Search a named bst-sbom JSON inventory (repeatable)",
     )
+    source.add_argument(
+        "--export-release",
+        nargs=2,
+        metavar=("SPEC", "DIR"),
+        help="Publish a new offline release directory from a producer JSON spec",
+    )
+    source.add_argument("--validate-release", metavar="DIR", help="Check a portable release and its native reports")
+    release = parser.add_argument_group("Release bindings")
+    release.add_argument(
+        "--artifact",
+        nargs=2,
+        metavar=("OUTPUT", "TAR"),
+        action="append",
+        default=[],
+        help="Capture or recheck one output archive (repeat for every output on export)",
+    )
+    release.add_argument(
+        "--attach-report",
+        nargs=2,
+        metavar=("OUTPUT", "JSON"),
+        action="append",
+        default=[],
+        help="Bind or recheck an external native report by digest without publishing its contents",
+    )
+    release.add_argument(
+        "--verify-input",
+        nargs=2,
+        metavar=("INPUT", "FILE"),
+        action="append",
+        default=[],
+        help="Check the bytes of a declared import (repeatable)",
+    )
+    release.add_argument("--expect-manifest", metavar="SHA256", help="Require a trusted manifest digest on validation")
     parser.add_argument(
         "--elf",
         action="append",
@@ -293,7 +326,68 @@ def _inventories(args, budget):
         yield image, report
 
 
+def _release(args):
+    from .release import encode_record, export_release, validate_release
+
+    allowed = {
+        "export_release",
+        "validate_release",
+        "artifact",
+        "attach_report",
+        "verify_input",
+        "expect_manifest",
+        "format",
+        "hints",
+    }
+    if args.format == "spdx-json" or any(
+        v is not None and v is not False and v != [] for k, v in vars(args).items() if k not in allowed
+    ):
+        raise ValueError("Release commands only accept release bindings and text or JSON output")
+    options = dict(artifacts=args.artifact, attachments=args.attach_report, inputs=args.verify_input)
+    if args.export_release:
+        if args.expect_manifest is not None:
+            raise ValueError("--expect-manifest requires --validate-release")
+        manifest, digest = export_release(*args.export_release, **options)
+    else:
+        manifest, digest = validate_release(args.validate_release, expected=args.expect_manifest, **options)
+    if args.format == "json":
+        sys.stdout.write(encode_record(manifest).decode("ascii"))
+    else:
+        print(f"Release {manifest['release']}   manifest SHA-256 {digest}")
+        print("Producer metadata and CAS identities are manual assertions.")
+        builds = {b["id"]: b for b in manifest["builds"]}
+        for output in manifest["outputs"]:
+            build = builds[output["build"]]
+            print(f"  {output['id']}  {build['repository']}  {build['architecture']}  {output['slot']}")
+            print(f"    archive {output['transport']['sha256']} ({output['transport']['size']} bytes)")
+            print(f"    report  {output['report']['sha256']}.json")
+            if "attachment" in output:
+                print(f"    external report  {output['attachment']['binding']}")
+        for row in manifest["inputs"]:
+            print(f"  input {row['id']}  {row['status']} at publication")
+    if hints.enabled(args):
+        if args.export_release:
+            hints.suggest(
+                "Recheck the release against this digest",
+                "bst-sbom",
+                "--validate-release",
+                hints.filename(args.export_release[1]),
+                "--expect-manifest",
+                digest,
+            )
+        else:
+            print(
+                "Release validation checks bundled reports. Supply --artifact OUTPUT TAR to rescan a local archive.",
+                file=sys.stderr,
+            )
+    return 0
+
+
 def run(args):
+    if args.export_release or args.validate_release is not None:
+        return _release(args)
+    if args.artifact or args.attach_report or args.verify_input or args.expect_manifest is not None:
+        raise ValueError("Release bindings require --export-release or --validate-release")
     if args.analyze_elf and (args.elf or args.report):
         raise ValueError("--analyze-elf requires --image and cannot be combined with --elf or --report")
     if not args.analyze_elf and any(

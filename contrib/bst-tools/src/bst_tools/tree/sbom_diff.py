@@ -19,6 +19,7 @@ from collections import Counter, defaultdict
 from bst_tools.core.json_input import document
 from bst_tools.core.paths import normalize_path
 
+from .release_records import digest_size
 from .sbom import check_elf_header, check_provider, inventory_digest, inventory_entry
 from .sbom_evidence import validate_links
 
@@ -37,6 +38,8 @@ def _identity(row):
 
 def _validate_baseline(report):
     _require(type(report["format_version"]) is int and report["format_version"] == 1 and report["query"] == "sbom")
+    if "transport" in report:
+        digest_size(report["transport"])
     for field in ("files", "requirements", "members", "transforms"):
         _require(isinstance(report[field], list))
     files = {}

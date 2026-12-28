@@ -65,7 +65,7 @@ report the extra or external analyzer they need when invoked.
 | [`bst-optimize`](#finding-expensive-dependencies) | Rank rebuild costs for one graph or a [snapshot series](#recurring-rebuild-costs) and simulate dependency edits |
 | [`bst-trace`](#tracing-local-builds) | Record build attempts, staged providers and optional local syscall observations, or replay a saved trace |
 | [`bst-usage`](#reviewing-build-dependency-usage) | Find unobserved build inputs and trace files to providers and consumers |
-| [`bst-sbom`](#following-libraries-into-an-image) | Search shipped images and link evidence, export SPDX and check for new unresolved providers |
+| [`bst-sbom`](#following-libraries-into-an-image) | Search shipped images and link evidence, publish [release manifests](docs/releases.md), export SPDX and check for new unresolved providers |
 | [`bst-plan`](#planning-local-builds) | Estimate pending work and [analyze build time across runs](#analyzing-build-time-across-runs) |
 | [`bst-cache-audit`](#auditing-cache-efficiency) | Measure pre-build availability, successful pulls and repeated builds across runs |
 | [`bst-build-history`](#estimating-rebuild-time) | Collect successful job timings for rebuild and impact estimates |
@@ -1848,6 +1848,11 @@ inputs, explicit removals and `--check` in this mode exit 2. Verify a
 proposed change in a disposable build before editing the project.
 
 ## Following libraries into an image
+
+For release CI, [publish a portable manifest](docs/releases.md) with
+`bst-sbom --export-release producer.json published --artifact base image.tar`.
+Check it offline using `bst-sbom --validate-release published`. The catalog
+preserves each producer and output even when archive bytes match.
 
 `bst-sbom` builds an offline evidence report for **one final image**. Supply
 a tar checkout with the bytes you intend to ship. The command scans the

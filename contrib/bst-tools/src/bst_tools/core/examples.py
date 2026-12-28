@@ -47,6 +47,8 @@ EXAMPLES = {
         ("Review missing witnesses against a matching graph", "../files.jsonl --snapshot graph.json --only-unobserved"),
     ],
     "bst-sbom": [
+        ("Publish a portable release", "--export-release producer.json release --artifact base image.tar"),
+        ("Check saved inventories offline", "--validate-release release --json"),
         ("Inventory a saved image and resolve ELF requirements", "--image image.tar --analyze-elf --json"),
         ("Explain a shipped executable offline", "--report release image.json --file /usr/bin/app"),
         ("Find a requirement in two releases", "--report old old.json --report new new.json --needed libcodec.so"),

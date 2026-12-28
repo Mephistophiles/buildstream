@@ -15,7 +15,7 @@ Start with the actual released tar, ideally retained by release CI. A fresh
 can inventory an artifact. Packaging, integration, overlays and signing
 after checkout can change what users receive. Label the stage you captured.
 
-| Question | P24 command or input | What it establishes |
+| Question | Command or input | What it establishes |
 | --- | --- | --- |
 | Why is a dependency reachable? | `bst-why image1.bst codec.bst --snapshot graph.json` | Declared dependency paths and roles in one snapshot |
 | Who provided a path? | `bst-blame --cas /usr/lib/libcodec.so image1.bst` | Candidate local artifact owners, including overlaps |
@@ -23,6 +23,7 @@ after checkout can change what users receive. Label the stage you captured.
 | Which static members contributed? | `bst-sbom --image image1.tar --link player player.map --archive /usr/lib/libcodec.a libcodec.a --json` | Map evidence bound to supplied inputs. Preserve matching outputs, maps and transforms. |
 | Which roots require a shared library? | `bst-sbom --image image1.tar --analyze-elf --needed libcodec.so.1` | Modeled resolution per ELF root and loader profile, including failures |
 | Which images have these bytes or a link witness? | `bst-sbom --report base base.json --report sdk sdk.json --provider "$sha"` | Independent matches and possible paths in the named inventories |
+| Which builds published the same archive? | [Portable release manifests](releases.md) and `bst-sbom --validate-release published --json` | Compare transport digests while preserving distinct producers |
 | Which repository imported that particular release? | Release record plus a consumer's resolved input record | Requires evidence outside the current image report |
 
 Save native reports **before** querying. The following commands use the ELF extra.
@@ -160,8 +161,9 @@ the assembly operation.
 
 ## Proposed tracking model
 
-The remaining sections describe planned work. P24 has no repository
-catalog, recursive package scanner or cross-report traversal.
+[Release manifests](releases.md) preserve producer records, file and tar
+identities, and explicit input checks. Repository discovery, recursive
+package scanning and cross-report traversal remain planned work.
 
 ### What each producer should keep
 

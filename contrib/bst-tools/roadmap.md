@@ -88,18 +88,20 @@ codes with hints on and off, including JSON and redirected output.
 [Findings A9 and A10](ARCHITECTURE.md#findings-and-priorities) ·
 [Record fields](docs/sbom.md#what-each-producer-should-keep)
 
-- [ ] Define a versioned release manifest referencing immutable reports by
+- [x] Define a versioned release manifest referencing immutable reports by
   digest and size. Keep repository, revision, source location, configuration,
   architecture, build attempt, output slot, element and full key separate.
   Let non-BuildStream producers supply explicit records.
-- [ ] Record transport bytes, inventory, native report, CAS tree and
+- [x] Record transport bytes, inventory, native report, CAS tree and
   individual file identities in separate fields. Define exactly which
   bytes are hashed. Bind a native report to the archive it analyzed.
   Label manual assertions and unverified imports.
-- [ ] Export and validate a portable directory offline. Resolve only explicit
+- [x] Export and validate a portable directory offline. Resolve only explicit
   local inputs. Reject escaping paths, stale references, conflicting IDs
   and partial writes. Keep credentials, raw environments and arbitrary
   command text out of distributable records.
+
+[Portable release guide](docs/releases.md) · [Release tests](tests/tree/test_release.py)
 
 **Exit test.** Two repositories publish the same bytes under the same
 element name, and one publishes two architectures. Preserve all occurrences.

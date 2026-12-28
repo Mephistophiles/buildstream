@@ -96,6 +96,19 @@ with tempfile.TemporaryDirectory() as temporary:
     inventory = run_tool("bst-sbom", "--image", archives[0], "--format", "json")
     assert inventory.returncode == 0, inventory.stderr
     assert json.loads(inventory.stdout)["files"][0]["path"] == "/config"
+    spec, bundle = root / "producer.json", root / "portable"
+    spec.write_text(json.dumps({
+        "format_version": 1, "release": "demo",
+        "builds": [{"id": "job", "producer": "make", "repository": "sdk/demo", "source": ".",
+                    "source_state": "unknown", "revision": None, "architecture": "arm64",
+                    "configuration": "debug", "run": "ci-1", "attempt": 1}],
+        "outputs": [{"id": "base", "build": "job", "slot": "image"}],
+    }))
+    published = run_tool("bst-sbom", "--export-release", str(spec), str(bundle), "--artifact", "base", archives[0], "--json")
+    assert published.returncode == 0, published.stderr
+    verified = run_tool("bst-sbom", "--validate-release", str(bundle), "--json")
+    assert verified.returncode == 0 and verified.stdout == published.stdout, verified
+    assert json.loads(verified.stdout)["query"] == "sbom-release"
     direct = run_tool("bst-sbom", "--image", archives[0], "--analyze-elf")
     assert direct.returncode == 2 and "bst-tools[elf]" in direct.stderr, direct
     assert artifact_diff([*archives, "--archives", "--format", "json", "--check"]) == 1
