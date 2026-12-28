@@ -56,6 +56,7 @@ EXAMPLES = {
         ("Check saved inventories offline", "--validate-release release --json"),
         ("Pin local releases", "--make-scope --bundle base base-dir --bundle sdk sdk-dir"),
         ("Find downstream consumers", "--release-scope scope.json --bundle base base-dir --bundle sdk sdk-dir --from-release base"),
+        ("Trace packaged files", "--release-scope scope.json --bundle base base-dir --bundle sdk sdk-dir --assembly plan.json --output base:img"),
         ("Find archives that ship the base image", "--containment release --containers-of base"),
         ("Trace the SDK back to base", "--containment release --contents-of sdk --to-output base --json"),
         ("Inventory a saved image and resolve ELF requirements", "--image image.tar --analyze-elf --json"),

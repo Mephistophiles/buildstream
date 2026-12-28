@@ -163,17 +163,24 @@ a branch head after export does not change replay.
 
 [Joining evidence](docs/sbom.md#joining-static-analysis-and-traces)
 
-- [ ] Accept packaging manifests recording source and destination digests,
+- [x] Accept packaging manifests recording source and destination digests,
   paths, exclusions, renames, order and replacements. Preserve both the
   history and final winner for overlays. Report a partial match when only
   some files survive. Keep heuristic content overlap out of confirmed paths.
-- [ ] Join build attempts and staged owners to explicitly captured outputs.
+- [x] Join build attempts and staged owners to explicitly captured outputs.
   Handle cache hits, retries, failed attempts, overlapping owners, remote
   actions and dropped events. Preserve v1 replay. Prototype optional
   worker evidence only where its overhead and coverage can be measured.
-- [ ] Connect existing map, ar member, LTO, script, strip and objcopy
+- [x] Connect existing map, ar member, LTO, script, strip and objcopy
   evidence to release outputs. Retain archive-member ambiguity and loader
   scope. Compare an uninstrumented build against the observed build.
+
+[Packaging and linking guide](docs/assembly.md) · [Replay tests](tests/tree/test_assembly.py) ·
+[Observed and ordinary builds](benchmarks/assembly_live.py)
+
+The implementation reuses the local v1 file observer. The packaging
+manifest provides explicit output mappings. Remote actions remain gaps.
+No additional worker instrumentation is enabled.
 
 **Exit test.** Unpack image1, rename one file, overwrite another and drop
 a third. Recover only surviving destinations. Follow an archive member

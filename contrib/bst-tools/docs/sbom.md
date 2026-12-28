@@ -165,8 +165,8 @@ the assembly operation.
 [Release manifests](releases.md) preserve producer records, file and tar
 identities, and explicit input checks. [Archive queries](containment.md)
 follow intact tar files within a release. [Release scopes](release-scope.md)
-connect those queries across explicitly collected repositories. Assembly
-tracking for unpacked layouts remains planned work.
+connect those queries across explicitly collected repositories. [Packaging manifests](assembly.md)
+record file-level transitions across unpacked layouts and linked outputs.
 
 ### What each producer should keep
 
@@ -217,6 +217,10 @@ unresolved. Never turn a sequence of different relations into a stronger
 claim than the individual steps support.
 
 ### Joining static analysis and traces
+
+The [assembly exercise](assembly.md) follows an archive member through a
+real link, strip and two copies. A scoped plan provides the action-to-output
+mapping when correlating a file-access journal.
 
 1. Index final contents and retained archives by typed digest. Match intact
    embedded outputs first. If an inner report is missing, show the exact

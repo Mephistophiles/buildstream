@@ -73,7 +73,8 @@ The verified query returns `sdk:img` directly and `product:img` through the
 SDK. The last query starts in the product and follows `/recovery/sdk.tar`
 then `/vendor/base.tar`. Both hops identify a native inventory by its digest
 and file index. A loose file such as `/opt/codec.dat` needs separate copy
-evidence to establish its origin.
+evidence to establish its origin. Use an [assembly plan](assembly.md)
+for renamed, overwritten, transformed or linked files.
 
 Keep the original `scope.json` in trusted release metadata. The pins include
 each alias, manifest SHA-256, release, expected output IDs, repositories,
@@ -94,7 +95,8 @@ Choose one starting point with `--from-release ALIAS`, `--output ALIAS:ID`,
 `--digest TRANSPORT_SHA256`. The digest selects all matching outputs.
 Add `--upstream` to follow dependencies in reverse. A `--destination PATH`
 search implies upstream containment and can also run without a selector.
-It filters the first hop inside each selected image.
+It filters the first hop inside each selected image. With `--assembly` it
+selects a final file and follows surviving packaging steps instead.
 
 | Relation | Evidence required on every hop |
 | --- | --- |
@@ -102,6 +104,7 @@ It filters the first hop inside each selected image.
 | `verified` | The consumer also checked its actual input bytes at publication. |
 | `build-use` | A verified input has a matching [trace witness](releases.md#record-inputs-and-build-use) for this consuming output. |
 | `contained` | A regular archive member has exactly the transport digest and length of an output. |
+| `assembled` | A verified input and a surviving file-level packaging record. Selected separately with `--assembly PLAN`. |
 | `all` (default) | Show import routes and containment routes separately. Each import hop lists its own evidence. |
 
 In `sbom-release-search` v1, `matches` groups paths by repository, revision,

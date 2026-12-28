@@ -78,7 +78,7 @@ def _capture(path):
     }, raw
 
 
-def _attachment(path, output, budget):
+def read_attachment(path, output, budget):
     # Keep private analysis local. Record the original wire bytes before
     # read_baseline normalizes any optional legacy fields.
     with _open(path) as stream:
@@ -89,7 +89,7 @@ def _attachment(path, output, budget):
     if "transport" in data:
         require(data["transport"] == output["transport"], "attachment transport mismatch")
         binding = "declared-transport"
-    return {**_identity(raw), "format_version": 1, "binding": binding}
+    return {**_identity(raw), "format_version": 1, "binding": binding}, data
 
 
 def _paths(pairs, rows, label, *, required=False):
@@ -260,7 +260,10 @@ def validate_release(directory, *, artifacts=(), attachments=(), inputs=(), trac
             capture, _ = _capture(archives[name])
             require(all(output[k] == v for k, v in capture.items()), "archive no longer matches release")
         if name in reports:
-            require(output.get("attachment") == _attachment(reports[name], output, budget), "stale report attachment")
+            require(
+                output.get("attachment") == read_attachment(reports[name], output, budget)[0],
+                "stale report attachment",
+            )
     for row in manifest["inputs"]:
         if row["id"] in supplied:
             require(_bytes(supplied[row["id"]]) == row["expected"], "input digest or size mismatch")
@@ -301,7 +304,7 @@ def export_release(spec, destination, *, artifacts, attachments=(), inputs=(), t
             capture, raw = _capture(archives[name])
             output.update(capture)
             if name in reports:
-                output["attachment"] = _attachment(reports[name], output, budget)
+                output["attachment"] = read_attachment(reports[name], output, budget)[0]
             digest = capture["report"]["sha256"]
             if digest not in written:
                 budget.charge(len(raw))

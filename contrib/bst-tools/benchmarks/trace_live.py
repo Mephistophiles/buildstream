@@ -23,6 +23,7 @@ import tempfile
 import time
 from pathlib import Path
 
+from assembly_live import check_assembly
 from trace_build import fixture, write
 
 
@@ -203,6 +204,8 @@ def check(root):
     assert "integration-command" in access["integration.bst"]["reasons"]
     assert "metadata-probe" in access["unused.bst"]["reasons"]
     assert any(e["operation"] in ("read", "pread64") for e in access["used.bst"]["file_events"])
+
+    check_assembly(root, run, trace, identity)
 
     # Reuse the same cached inputs but give a second consumer a very small journal.
     write(project / "elements/small.bst", (project / "elements" / target).read_text())

@@ -118,7 +118,7 @@ class Collection:
             self.omitted += 1
 
     def load(self, path, bundles):
-        budget = Budget()
+        self.budget = budget = Budget()
         expected, self.digest = _read_scope(path, budget)
         supplied = _paths(bundles, expected, "bundle")
         seen = set()

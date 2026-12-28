@@ -1876,6 +1876,8 @@ Use `bst-sbom --containment published --containers-of base` to
 For several repositories, [freeze a release scope](docs/release-scope.md)
 with `bst-sbom --make-scope` and use `--release-scope` to find downstream
 builds, verified imports or shipped copies by revision, output or path.
+For unpacked files and linked libraries, add [`--assembly plan.json`](docs/assembly.md)
+to follow renames, overlays, archive members and strip or objcopy steps.
 
 `bst-sbom` builds an offline evidence report for **one final image**. Supply
 a tar checkout with the bytes you intend to ship. The command scans the

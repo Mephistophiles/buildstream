@@ -1330,30 +1330,83 @@
         "bundles": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/scopeBundle", "unevaluatedProperties": false}}
       }
     },
+    "assemblyFile": {
+      "type": "object", "required": ["path", "size", "sha256"],
+      "properties": {"sha256": {"$ref": "#/$defs/sha256"}, "size": {"type": "integer", "minimum": 0}, "path": {"type": "string", "pattern": "^/"}}
+    },
+    "assemblyReplay": {
+      "type": "object", "additionalProperties": false,
+      "required": ["manifest", "source_path", "member", "history", "survival", "controls"],
+      "properties": {
+        "manifest": {"$ref": "#/$defs/releaseBytes"},
+        "source_path": {"type": ["string", "null"]}, "member": {"type": ["string", "null"]},
+        "history": {"type": "array", "items": {
+          "type": "object", "required": ["step", "operation", "source", "consumer", "from", "to", "status", "replaced_by"],
+          "properties": {
+            "step": {"type": "integer", "minimum": 0},
+            "operation": {"enum": ["copy", "exclude", "link", "transform"]},
+            "source": {"anyOf": [{"$ref": "#/$defs/scopeId"}, {"type": "null"}]},
+            "consumer": {"$ref": "#/$defs/scopeId"},
+            "from": {"$ref": "#/$defs/assemblyFile", "required": ["input"], "properties": {"input": {"$ref": "#/$defs/scopeId"}}},
+            "to": {"anyOf": [{"$ref": "#/$defs/assemblyFile"}, {"type": "null"}]},
+            "status": {"type": "string"}, "replaced_by": {"type": ["integer", "null"], "minimum": 0},
+            "linked_sha256": {"$ref": "#/$defs/sha256"}, "report_sha256": {"$ref": "#/$defs/sha256"},
+            "trace": {"type": "object", "required": ["journal", "operation", "action", "tree"], "properties": {
+              "journal": {"$ref": "#/$defs/releaseBytes"}, "action": {"type": "integer", "minimum": 1},
+              "operation": {"enum": ["read", "pread64"]}, "tree": {"type": ["string", "null"]}
+            }},
+            "members": {"type": "array", "items": {"type": "object", "required": ["ref", "member", "map_sha256", "sections", "status", "scripts", "lto", "lto_symbols"]}},
+            "transforms": {"type": "array", "items": {"type": "object", "required": ["ref", "kind", "before", "after"]}},
+            "requirements": {"type": "array", "items": {"type": "object", "required": ["ref", "root", "consumer", "needed"]}}
+          }
+        }},
+        "survival": {"type": "array", "items": {
+          "type": "object", "required": ["source", "consumer", "total", "delivered", "status"],
+          "properties": {
+            "source": {"$ref": "#/$defs/scopeId"}, "consumer": {"$ref": "#/$defs/scopeId"},
+            "total": {"type": "integer", "minimum": 0}, "delivered": {"type": "integer", "minimum": 0},
+            "status": {"enum": ["none-confirmed", "partial", "all"]}
+          }
+        }},
+        "controls": {"type": "object", "propertyNames": {"$ref": "#/$defs/scopeId"}, "additionalProperties": {
+          "type": "object", "required": ["transport", "inventory_sha256", "same_transport", "same_inventory"],
+          "properties": {
+            "transport": {"$ref": "#/$defs/releaseBytes"}, "inventory_sha256": {"$ref": "#/$defs/sha256"},
+            "same_transport": {"type": "boolean"}, "same_inventory": {"type": "boolean"}
+          }
+        }}
+      }
+    },
     "scopeHop": {
       "type": "object", "required": ["source", "consumer", "relations"], "additionalProperties": false,
       "properties": {
         "source": {"$ref": "#/$defs/scopeId"},
         "consumer": {"$ref": "#/$defs/scopeId"},
-        "relations": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"enum": ["declared", "verified", "build-use", "contained"]}},
+        "record": {"type": "integer", "minimum": 0},
+        "relations": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"enum": ["declared", "verified", "build-use", "contained", "assembled"]}},
         "input": {"$ref": "#/$defs/scopeId"},
         "verified_input": {"anyOf": [{"type": "null"}, {"$ref": "#/$defs/scopeId"}]},
         "path": {"type": "string", "pattern": "^/"},
         "evidence": {"$ref": "#/$defs/archiveHop/properties/evidence"}
       },
       "oneOf": [
+        {"required": ["record"], "properties": {"relations": {"const": ["assembled"]}}},
         {"required": ["input"], "properties": {"relations": {"contains": {"const": "declared"}}}},
         {"required": ["path", "evidence", "verified_input"], "properties": {"relations": {"const": ["contained"]}}}
       ]
     },
     "sbomReleaseSearch": {
+      "if": {"properties": {"relation": {"const": "assembled"}}},
+      "then": {"required": ["assembly"]},
+      "else": {"not": {"required": ["assembly"]}},
       "type": "object", "additionalProperties": false,
       "required": ["query", "format_version", "scope_sha256", "provenance", "bundles", "direction", "relation", "destination", "starts", "outputs", "inputs", "alternatives", "matches", "coverage", "result"],
       "properties": {
+        "assembly": {"$ref": "#/$defs/assemblyReplay"},
         "query": {"const": "sbom-release-search"}, "format_version": {"const": 1},
         "scope_sha256": {"$ref": "#/$defs/sha256"}, "provenance": {"const": "manual"},
         "direction": {"enum": ["upstream", "downstream"]},
-        "relation": {"enum": ["all", "declared", "verified", "build-use", "contained"]},
+        "relation": {"enum": ["all", "declared", "verified", "build-use", "contained", "assembled"]},
         "destination": {"type": ["string", "null"]},
         "result": {"enum": ["found", "no-match-in-scope", "unknown"]},
         "starts": {"type": "array", "items": {"$ref": "#/$defs/scopeId"}},

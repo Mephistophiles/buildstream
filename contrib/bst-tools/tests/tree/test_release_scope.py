@@ -38,7 +38,20 @@ def witness(root, operation="read", **changes):
     return path
 
 
-def publish(root, name, repo, data, *, inputs=(), files=(), traces=(), variant="arm64", rev="a", release_id=None):
+def publish(
+    root,
+    name,
+    repo,
+    data,
+    *,
+    inputs=(),
+    files=(),
+    traces=(),
+    attachments=(),
+    variant="arm64",
+    rev="a",
+    release_id=None,
+):
     image = root / (name + ".tar")
     image.write_bytes(data)
     job = dict(build("job-img", repo, variant), revision=rev * 40, run="example", attempt=1)
@@ -54,7 +67,9 @@ def publish(root, name, repo, data, *, inputs=(), files=(), traces=(), variant="
         },
     )
     dest = root / name
-    manifest, digest = release.export_release(spec, dest, artifacts=[("img", image)], inputs=files, traces=traces)
+    manifest, digest = release.export_release(
+        spec, dest, artifacts=[("img", image)], inputs=files, traces=traces, attachments=attachments
+    )
     check("bst-sbom", manifest)
     return digest
 

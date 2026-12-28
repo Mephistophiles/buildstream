@@ -64,11 +64,23 @@ def configure(parser):
     start.add_argument("--element", metavar="NAME", help="Select an exact qualified element")
     start.add_argument("--digest", metavar="SHA256", help="Select all producers of these archive bytes")
     scope.add_argument(
-        "--destination", metavar="PATH", help="Trace a shipped archive path upstream, optionally within --output"
+        "--destination", metavar="PATH", help="Trace a shipped path upstream, optionally within --output"
     )
     scope.add_argument("--upstream", action="store_true", help="Follow inputs toward producers")
     scope.add_argument(
-        "--relation", choices=("all", "declared", "verified", "build-use", "contained"), help="Limit release evidence"
+        "--relation",
+        choices=("all", "declared", "verified", "build-use", "contained", "assembled"),
+        help="Limit release evidence",
+    )
+    scope.add_argument("--assembly", metavar="JSON", help="Replay an ordered packaging manifest bound to this scope")
+    scope.add_argument("--source-path", metavar="PATH", help="Start at this file inside the selected source output")
+    scope.add_argument("--member", metavar="NAME", help="Require a matched ar member in an assembly route")
+    scope.add_argument(
+        "--control-artifact",
+        nargs=2,
+        action="append",
+        metavar=("ID:OUTPUT", "TAR"),
+        help="Compare an uninstrumented archive with this assembly output",
     )
     trace = parser.add_argument_group("Archive containment")
     direction = trace.add_mutually_exclusive_group()
@@ -437,6 +449,10 @@ def _limits(args):
 
 _SCOPE = {
     "bundle",
+    "assembly",
+    "source_path",
+    "member",
+    "control_artifact",
     "from_release",
     "output",
     "source_revision",
@@ -459,7 +475,12 @@ def _scope(args):
         _only(args, allowed | {"make_scope"})
         sys.stdout.write(encode_record(make_scope(args.bundle)).decode("ascii"))
         return 0
-    _only(args, allowed | _SCOPE | {"release_scope", "max_entries", "max_depth", "max_paths", "timeout"})
+    _only(
+        args,
+        allowed
+        | _SCOPE
+        | {"release_scope", "attach_report", "input_trace", "max_entries", "max_depth", "max_paths", "timeout"},
+    )
     if not any(
         v is not None
         for v in (args.from_release, args.output, args.source_revision, args.element, args.digest, args.destination)
@@ -469,6 +490,12 @@ def _scope(args):
         args.release_scope,
         args.bundle or (),
         from_release=args.from_release,
+        assembly=args.assembly,
+        source_path=args.source_path,
+        member=args.member,
+        attachments=args.attach_report,
+        traces=args.input_trace,
+        controls=args.control_artifact or (),
         output=args.output,
         source_revision=args.source_revision,
         element=args.element,

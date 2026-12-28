@@ -54,7 +54,8 @@ def _select(scope, output, source_revision, element, digest, from_release):
 
 
 class Routes:
-    def __init__(self, scope, upstream, relation):
+    def __init__(self, scope, upstream, relation, assembly):
+        self.assembly = assembly
         self.scope = scope
         self.graph = scope.graph
         self.limits = self.graph.limits
@@ -74,7 +75,7 @@ class Routes:
             for stop in self.graph.stops:
                 scope.gap(stop["reason"], stop["node"], stop["path"])
             scope.omitted += self.graph.omitted
-        if relation != "contained":
+        if relation not in ("contained", "assembled"):
             for key, row in scope.inputs.items():
                 if not row["source"]:
                     continue
@@ -148,14 +149,17 @@ class Routes:
                 key = trail[-1]
                 self.limits.check()
                 if hops:
-                    self.matches.setdefault(key, []).append(hops)
+                    if not self.assembly or self.assembly.selected(hops):
+                        self.matches.setdefault(key, []).append(hops)
                     self.count += 1
-                for kind in ("import", "archive") if lane is None else (lane,):
-                    links = (
-                        self._declarations(key)
-                        if kind == "import"
-                        else self._archives(key, destination if not hops else None)
-                    )
+                lanes = ("assembly",) if self.assembly else ("import", "archive")
+                for kind in lanes if lane is None else (lane,):
+                    if kind == "assembly":
+                        links = self.assembly.edges(key, hops, destination)
+                    elif kind == "import":
+                        links = self._declarations(key)
+                    else:
+                        links = self._archives(key, destination if not hops else None)
                     for end, hop in links:
                         self.limits.check()
                         if len(hops) >= self.limits.depth:
@@ -185,13 +189,50 @@ def query(
     upstream=False,
     limits=None,
     from_release=None,
+    assembly=None,
+    attachments=(),
+    traces=(),
+    controls=(),
+    source_path=None,
+    member=None,
 ):
     scope = Collection(limits or Limits()).load(path, bundles)
     starts = _select(scope, output, source_revision, element, digest, from_release)
+    if assembly is None:
+        require(
+            relation != "assembled"
+            and not (attachments or traces or controls)
+            and source_path is None
+            and member is None,
+            "assembly options require --assembly",
+        )
     if destination is not None:
-        require(relation in (None, "contained"), "destination requires containment")
         destination = normalize_path(destination)
-        upstream, relation = True, "contained"
+        upstream = True
+    if assembly is not None:
+        from .assembly import Assembly
+
+        require(relation in (None, "assembled"), "assembly requires the assembled relation")
+        relation = "assembled"
+        if source_path is not None:
+            require(not upstream, "use --destination for reverse assembly search")
+            source_path = normalize_path(source_path)
+        require(member is None or member, "empty member")
+        assembly = Assembly(
+            scope,
+            assembly,
+            attachments=attachments,
+            traces=traces,
+            controls=controls,
+            upstream=upstream,
+            source_path=source_path,
+            member=member,
+        )
+        if destination is not None:
+            starts = assembly.destinations(starts, destination)
+    elif destination is not None:
+        require(relation in (None, "contained"), "destination requires containment")
+        relation = "contained"
         members = {
             parent: child
             for parent, (_, rows) in scope.graph.members.items()
@@ -203,13 +244,14 @@ def query(
             if members[scope.graph.outputs[key]] not in scope.graph.nodes:
                 scope.gap("no-output-for-member", key, destination)
     relation = relation or "all"
-    routes = Routes(scope, upstream, relation)
+    routes = Routes(scope, upstream, relation, assembly)
     routes.search(starts, destination)
     coverage = scope.coverage()
     return {
         "format_version": 1,
         "query": "sbom-release-search",
         "provenance": "manual",
+        **({"assembly": assembly.report} if assembly else {}),
         "scope_sha256": scope.digest,
         "bundles": scope.bundles,
         "direction": "upstream" if upstream else "downstream",
@@ -250,6 +292,30 @@ def render(report):
     for start in report["starts"]:
         row = report["outputs"][start]
         lines.append(f"Start   {start}   {row['repository']}   {row['revision'] or 'unknown'}")
+    assembly = report.get("assembly")
+    if assembly:
+        starts = set(report["starts"])
+        if assembly["member"]:
+            lines.append(f"Archive member   {assembly['member']!r}")
+        if assembly["source_path"] or report["destination"]:
+            lines.append(f"File   {assembly['source_path'] or report['destination']!r}")
+        filtered = assembly["member"] or assembly["source_path"] or report["destination"]
+        for pair in assembly["survival"] if not filtered else ():
+            if not {pair["source"], pair["consumer"]}.intersection(starts):
+                continue
+            lines.append(
+                f"  {pair['source']} in {pair['consumer']}   {pair['delivered']}/{pair['total']} source files   {pair['status']}"
+            )
+        for key, control in assembly["controls"].items():
+            lines.append(
+                f"  Control {key}   same inventory {control['same_inventory']}   same archive {control['same_transport']}"
+            )
+        for row in assembly["history"] if not filtered else ():
+            if row["status"] != "delivered" and (row["source"] in starts or row["consumer"] in starts):
+                target = f" by step {row['replaced_by']}" if row["replaced_by"] is not None else ""
+                lines.append(
+                    f"  Step {row['step']}   {row['consumer']}   {row['from']['path']!r}   {row['status']}{target}"
+                )
     for match in report["matches"]:
         lines.append(
             f"{match['repository']}   {match['revision'] or 'unknown'}   {match['release']}   "
@@ -258,7 +324,19 @@ def render(report):
         for n, path in enumerate(match["paths"], 1):
             lines.append(f"  Route {n}")
             for hop in path:
-                if "input" in hop:
+                if "record" in hop:
+                    record = assembly["history"][hop["record"]]
+                    detail = f"step {record['step']} {record['operation']} {record['from']['path']!r} -> {record['to']['path']!r}"
+                    for item in record.get("members", ()):
+                        if not assembly["member"] or assembly["member"] == item["member"]:
+                            detail += f"  {item['member']!r} ({item['status']})"
+                    for item in record.get("transforms", ()):
+                        detail += "  " + item["kind"]
+                    if "trace" in record:
+                        detail += f"  read in action {record['trace']['action']}"
+                    for item in record.get("requirements", ()):
+                        detail += f"  required by {item['consumer']!r} under {item['root']!r}"
+                elif "input" in hop:
                     row = report["inputs"][hop["input"]]
                     location = row["declaration"] + (f":{row['line']}" if "line" in row else "")
                     detail = f"{row.get('kind', 'input')} {location}   {', '.join(hop['relations'])}"
@@ -276,5 +354,10 @@ def render(report):
         lines.append(
             f"Partial coverage. Missing routes remain unknown. Additional gaps omitted: {coverage['omitted']}"
         )
-    lines.append("Imports refer to builds. Containment identifies bytes. Producer and staging mappings are manual.")
+    if assembly:
+        lines.append("Assembly paths rely on the supplied packaging plan and verified inputs.")
+    else:
+        lines.append(
+            "Imports refer to builds. Containment identifies bytes. Producer and staging mappings are manual."
+        )
     return "\n".join(lines)
