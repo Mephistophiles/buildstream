@@ -36,6 +36,8 @@ def configure_parser(parser, *, legacy=False):
         help="Output file, replaced atomically. Use - for stdout" + ("" if legacy else " (default)"),
     )
     capture_limits(parser)
+    if not legacy:
+        parser.add_argument("--cache-state", action="store_true", help="Save current bst show states for bst-plan")
     parser.add_argument(
         "--details", action="store_true", help="Capture resolved configuration, variables and environment"
     )
@@ -51,6 +53,7 @@ def run_snapshot(args):
         args.directory,
         args.option,
         detailed=args.details,
+        cache_state=getattr(args, "cache_state", False),
         provenance=args.provenance,
         output_limit=args.output_limit,
         history=args.history,

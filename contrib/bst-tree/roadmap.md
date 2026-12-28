@@ -20,6 +20,7 @@ path. The standalone commands can share Python code and snapshot formats.
 | Compare graph structure and explain key changes | `bst-graph-diff`, `bst-key-explain` | [Group changes by cause](README.md#group-changes-by-candidate-cause) in text, JSON and the diff inspector. |
 | Explain dependency membership | [`bst-why`](README.md#why-a-dependency-is-present) | Per-target roles, shortest paths, introducing edges and optional YAML locations. |
 | Analyze consumers and simulate removals | [`bst-impact`](README.md#impact-analysis-and-removal-simulation) | Live and offline queries, in-memory edits, snapshot comparisons, text and JSON available. |
+| [Plan local builds](README.md#planning-local-builds) | `bst-plan`, `bst-build-history` | Live and saved cache states, cold simulation, critical path and parallel estimates. |
 | Inspect graph paths and select rebuild candidates | `bst-rdeps`, `bst-path`, `bst-paths`, `bst-chains`, `bst-rebuild-select` | Available. Rebuild selection reports candidates and does not execute a build. |
 | Inspect inputs, sources, artifacts and sizes | `bst-inputs`, `bst-source-files`, `bst-artifact-files`, `bst-du` | Available. Validate live project behavior and existing integrations. |
 | Browse and print a dependency tree | [`bst-browse`](README.md#navigation), [`bst-print`](README.md#headless-queries-and-inspection) | Interactive browser, text and JSON available. Legacy subcommands remain supported. |
@@ -83,3 +84,21 @@ path. The standalone commands can share Python code and snapshot formats.
   and Python namespace for installs and imports.
 - [ ] After the transition period, check downstream users, announce removal
   and retire the compatibility dispatcher in a separate change.
+
+## P4 — Local build planning
+
+- [x] Record optional cache states alongside strict keys with `bst-snapshot --cache-state`.
+  Preserve old snapshots and keep local cache changes out of graph diffs.
+- [x] Plan local artifact requirements with `bst-plan` across multiple targets
+  and all four dependency selections. Preserve runtime staging for cache hits.
+- [x] Expose blocked and unknown jobs, retry and cold-cache scenarios, JSON
+  reports and a CI check. Verify the prediction before and after a real build.
+- [x] Use measured timings for the critical path and a bounded parallel schedule.
+  Withhold totals for incomplete plans and missing measurements.
+
+### Next validation
+
+- [ ] Compare predictions with observed jobs on mixed projects. Report unexpected
+  builds and skipped candidates separately, including remote pulls when logged.
+- [ ] Add plan comparison to interactive review with links to key changes and
+  recorded build inputs.

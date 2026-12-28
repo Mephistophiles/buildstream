@@ -137,6 +137,7 @@ def subset(graph, names, roots, edges=None):
         graph.metadata,
         {n: graph.details[n] for n in sorted(names)} if graph.details is not None else None,
         {n: graph.provenance[n] for n in sorted(names)} if graph.provenance is not None else None,
+        cache_state={n: graph.cache_state[n] for n in names} if graph.cache_state is not None else None,
         scope=graph.scope,
     )
 

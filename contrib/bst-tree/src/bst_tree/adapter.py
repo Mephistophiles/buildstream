@@ -29,7 +29,11 @@ from bst_tools_core.process import CliRunner
 FIELDS = ("name", "kind", "full-key", "source-info", "workspaced", "build-deps", "runtime-deps")
 
 
-def parse_report(report, marker, *, detailed=False):
+def _fields(detailed, cache_state):
+    return FIELDS + (DETAIL_FIELDS if detailed else ()) + (("state",) if cache_state else ())
+
+
+def parse_report(report, marker, *, detailed=False, cache_state=False):
     yaml = YAML(typ="safe")
 
     def load_yaml(value):
@@ -39,7 +43,8 @@ def parse_report(report, marker, *, detailed=False):
             raise ValueError(f"Malformed YAML in bst show output: {error}") from error
 
     nodes, edges, details = {}, {}, {}
-    fields = FIELDS + DETAIL_FIELDS if detailed else FIELDS
+    states = {}
+    fields = _fields(detailed, cache_state)
     for record in parse_records(report, fields, marker):
         values = {
             field: value if field in ("source-info", "build-deps", "runtime-deps") else value.strip()
@@ -51,6 +56,8 @@ def parse_report(report, marker, *, detailed=False):
         source_info = load_yaml(values["source-info"])
         if not isinstance(source_info, list):
             raise ValueError("Expected source-info list from bst show")
+        if cache_state:
+            states[name] = values["state"]
         key = values["full-key"]
         nodes[name] = {
             "kind": values["kind"],
@@ -73,7 +80,9 @@ def parse_report(report, marker, *, detailed=False):
             for dependency in dependencies:
                 edges.setdefault((name, dependency), set()).add(kind)
     result = nodes, {edge: frozenset(kinds) for edge, kinds in edges.items()}
-    return (*result, details) if detailed else result
+    if detailed:
+        result += (details,)
+    return (*result, states) if cache_state else result
 
 
 def capture(
@@ -83,6 +92,7 @@ def capture(
     run=None,
     *,
     detailed=False,
+    cache_state=False,
     provenance=False,
     history=False,
     output_limit=None,
@@ -104,9 +114,9 @@ def capture(
 
     version = execute(["--version"]).strip()
     marker = "BST_TREE_" + uuid.uuid4().hex + "_"
-    format_string = report_template(FIELDS + DETAIL_FIELDS if detailed else FIELDS, marker)
+    format_string = report_template(_fields(detailed, cache_state), marker)
     report = execute(["show", "--deps", "all", "--order", "alpha", "--format", format_string, "--", *targets])
-    parsed = parse_report(report, marker, detailed=detailed)
+    parsed = parse_report(report, marker, detailed=detailed, cache_state=cache_state)
     nodes, edges = parsed[:2]
     # Resolve links/normalized target names using the same public interface.
     roots_report = execute(["show", "--deps", "none", "--format", "%{name}", "--", *targets])
@@ -117,6 +127,7 @@ def capture(
         edges,
         {"bst_version": version, "options": dict(options), "strict": True},
         parsed[2] if detailed else None,
+        cache_state=parsed[-1] if cache_state else None,
     )
     if provenance:
         from .provenance import validate_report
@@ -153,7 +164,7 @@ def capture(
             raise ValueError("Snapshot history requires this fork's rebuilt native node extension")
         # Reject project drift between the graph/details and provenance queries.
         repeated = execute(["show", "--deps", "all", "--order", "alpha", "--format", format_string, "--", *targets])
-        if not same_value(parse_report(repeated, marker, detailed=True), parsed):
+        if not same_value(parse_report(repeated, marker, detailed=True, cache_state=cache_state), parsed):
             raise ValueError("Project changed during provenance capture; retry the snapshot")
         if any(not isinstance(e.get("resolved_inputs"), dict) for e in data["elements"]):
             raise ValueError("Snapshot provenance requires this fork's lossless resolved_inputs JSON export")

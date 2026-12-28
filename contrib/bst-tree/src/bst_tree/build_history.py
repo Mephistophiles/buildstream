@@ -146,6 +146,8 @@ def render_estimate(result):
         )
     if "critical_path_seconds" in result:
         lines.append("Critical path   " + duration(result["critical_path_seconds"]))
+    if "scheduled_seconds" in result:
+        lines.append(f"With {result['jobs']} worker(s)   " + duration(result["scheduled_seconds"]))
     if result["missing"]:
         lines.append("No history      " + ", ".join(result["missing"]))
     lines.append("Based on past job times. Cache hits, scheduling and work outside the selection are excluded.")

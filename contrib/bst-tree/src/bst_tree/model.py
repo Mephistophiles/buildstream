@@ -67,6 +67,8 @@ class Graph:
     metadata: dict
     details: dict | None = None
     provenance: dict | None = None
+    # Optional observation from the same show report as the keys. Never part of graph identity.
+    cache_state: dict[str, str] | None = field(default=None, kw_only=True, compare=False)
     # Query context only. Snapshots store declared edge types, never traversal phases.
     scope: str = field(default="all", repr=False, compare=False, kw_only=True)
 
@@ -95,6 +97,7 @@ class Graph:
             self.metadata,
             {n: self.details[n] for n in included} if self.details is not None else None,
             {n: self.provenance[n] for n in included} if self.provenance is not None else None,
+            cache_state={n: self.cache_state[n] for n in included} if self.cache_state is not None else None,
             scope=scope,
         )
 
@@ -120,6 +123,8 @@ class Graph:
                 for (parent, child), kinds in sorted(self.edges.items())
             ],
         }
+        if self.cache_state is not None:
+            result["cache_state"] = self.cache_state
         if self.details is not None:
             result["details"] = self.details
         if self.provenance is not None:
@@ -179,7 +184,14 @@ class Graph:
             validate_snapshot_provenance(provenance, nodes, details)
         elif "provenance" in data:
             raise ValueError("Snapshot provenance requires format version 3")
-        return cls(sorted(set(targets)), nodes, edges, data["metadata"], details, provenance)
+        states = data.get("cache_state")
+        if "cache_state" in data and (
+            not isinstance(states, dict)
+            or states.keys() != nodes.keys()
+            or any(not isinstance(value, str) or not value.strip() for value in states.values())
+        ):
+            raise ValueError("Snapshot cache_state must contain one state per element")
+        return cls(sorted(set(targets)), nodes, edges, data["metadata"], details, provenance, cache_state=states)
 
 
 def read_snapshot(path):

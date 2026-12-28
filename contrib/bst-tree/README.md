@@ -49,6 +49,7 @@ Installing the `bst-tree` package puts these executables on PATH.
 | `bst-chains` | Enumerate simple dependency chains between two elements |
 | [`bst-why`](#why-a-dependency-is-present) | Show roles, shortest paths, introducing edges and captured YAML locations |
 | [`bst-impact`](#impact-analysis-and-removal-simulation) | Find consumers, simulate removals and compare reachability and keys |
+| [`bst-plan`](#planning-local-builds) | Estimate pending work and parallel build time from live or saved cache states |
 | [`bst-build-history`](#estimating-rebuild-time) | Collect successful job timings for rebuild and impact estimates |
 | `bst-rebuild-select` | Select and order elements on paths from a target to a changed element |
 | `bst-inputs` | Print effective configuration, variables, environment and public data |
@@ -1149,6 +1150,71 @@ listed in `bst build`. Pasting this list into that command therefore does not
 force rebuilding the selected elements. The command does not delete artifacts,
 modify dependency strictness or launch builds. Missing dependencies outside the
 selection can still require building when BuildStream executes a build.
+
+### Planning local builds
+
+Use `bst-plan` to estimate work for the current project or for a saved
+cache state. It reads `bst --strict show` and never runs a build, removes
+artifacts or requests an artifact pull. Use `bst-rebuild-select` to answer
+the separate structural question of which elements connect a target to a
+changed dependency.
+
+```sh
+bst-plan image.bst sdk.bst -C /project -o arch aarch64
+bst-snapshot image.bst sdk.bst -C /project --option arch aarch64 --cache-state -o local.json
+
+# Compare the observed cache with a hypothetical empty artifact cache.
+bst-plan --snapshot local.json --build-history timings.json -j 4
+bst-plan --snapshot local.json --build-history timings.json -j 4 --cold
+
+# Check just the SDK with the saved observations.
+bst-plan sdk.bst --snapshot local.json --check --format json
+```
+
+With a snapshot, positional names select exact roots within that graph.
+Omit the names to plan all saved targets. Use `--snapshot -` to read stdin.
+`bst-snapshot --cache-state` records a top-level `cache_state` map alongside
+the keys in the same graph query. It works with basic, detailed and
+provenance snapshots. These observations can go stale. They are excluded
+from structural diffs and discarded by simulated removals. A snapshot
+without states requires explicit `--cold`, which assumes all buildable
+artifacts are absent. This simulation cannot discover unresolved sources
+that were never recorded.
+
+`--deps` selects the initial requirements as in `bst build`. The default
+here is always `run`, independent of user configuration.
+
+| Selection | Initial requirements |
+| --- | --- |
+| `run` | Targets and their runtime closures |
+| `none` | Just the target artifacts |
+| `build` | Direct build dependencies of each target and their runtime closures |
+| `all` | Entire reachable graph, including tools behind cached artifacts |
+
+Every selected cache miss also requires its direct build dependencies and
+their runtime closures, recursively. Cached artifacts skip their own build
+requirements. A cached compiler may still need a missing runtime library
+before another job can use it. Shared work is counted once across targets.
+
+The report lists `build`, `cached`, `blocked` and `unknown` elements.
+Each entry in `elements` gives the original state and one reason for inclusion
+(`via` and `required_by`). The local model counts `buildable`, `fetch needed`
+and `waiting` with a known key as candidates. A failed artifact blocks the
+plan unless `--retry-failed` or `--cold` is set. Junctions and unresolved
+references block the plan. Unrecognized states and `waiting` without a key
+remain unknown. Blocked and unknown jobs make `complete` false and can
+hide additional build requirements. With `--check`, exit 1 means pending
+builds or an incomplete plan, 0 means no local work, and 2 means invalid
+input or a command error.
+
+Pass [build history](#estimating-rebuild-time) to estimate the candidate
+jobs. The serial sum, critical path and optional `--jobs N` schedule are
+reported only for complete plans with full timing coverage. Runtime
+dependencies can build in parallel with their owner. Staging waits for
+both. `--jobs` limits concurrent element builds, independently of compiler
+threads per element. The simulation dispatches ready jobs by name and
+uses their historical medians. Actual elapsed time depends on BuildStream
+scheduling, resource contention, source downloads and remote artifact hits.
 
 ### Estimating rebuild time
 

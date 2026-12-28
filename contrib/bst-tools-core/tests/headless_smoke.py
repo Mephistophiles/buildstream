@@ -133,6 +133,15 @@ with tempfile.TemporaryDirectory() as temporary:
     estimate = json.loads(timed.stdout)["estimate"]
     assert estimate["known_seconds"] == 12 and estimate["missing"] == [app] and estimate["serial_seconds"] is None
 
+    observed = json.loads(updated.read_text())
+    observed["cache_state"] = {app: "cached", library: "buildable"}
+    warm = run_tool("bst-plan", "--snapshot", "-", "--check", "--format", "json", input=json.dumps(observed))
+    assert warm.returncode == 0, warm.stderr
+    assert json.loads(warm.stdout)["cached"] == [app]
+    cold = run_tool("bst-plan", "--snapshot", str(updated), "--cold", "--check", "--format", "json")
+    assert cold.returncode == 1, cold.stderr
+    assert json.loads(cold.stdout)["build"] == [library, app]
+
     size = run_tool("bst-du", "--archive", app, archives[0], "--format", "json")
     assert size.returncode == 0, size.stderr
     assert json.loads(size.stdout)["total"]["file_bytes"] == len(b"before\n")

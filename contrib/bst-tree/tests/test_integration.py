@@ -79,11 +79,21 @@ def test_live_buildstream(tmp_path, monkeypatch):
     (elements / "import.bst").write_text("kind: import\nsources:\n- kind: local\n  path: source\n")
     from bst_tree.build_history import main as collect, read_history
 
+    from bst_tree.plan import plan
+
+    before_build = capture(["import.bst"], project, cache_state=True)
+    predicted = plan(before_build)
+    assert predicted["complete"] and predicted["build"] == ["import.bst"], predicted
     log = tmp_path / "build.log"
     timings = tmp_path / "timings.json"
     inspector.execute(["--log-file", str(log), "build", "--", "import.bst"])
     assert collect([str(log), "-o", str(timings)]) == 0
     assert [row["element"] for row in read_history(timings)] == ["import.bst"], log.read_text()
+    after_build = capture(["import.bst"], project, cache_state=True)
+    warm = plan(after_build, history=read_history(timings))
+    assert warm["cached"] == ["import.bst"] and warm["estimate"]["serial_seconds"] == 0
+    assert plan(after_build, cold=True)["build"] == predicted["build"]
+    assert plan(before_build)["build"] == predicted["build"]
     contents = inspector.load("import.bst", "artifacts")
     assert "main.c" in contents.text
     assert [entry.path for entry in contents.artifacts] == ["main.c"]

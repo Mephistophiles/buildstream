@@ -126,6 +126,8 @@ def simulate(graph, *, targets=None, remove=(), remove_edges=(), remove_roles=()
         edges=edges,
         details=keep(graph.details),
         provenance=keep(graph.provenance),
+        # Simulated edge changes can invalidate observed cache hits even for surviving nodes.
+        cache_state=None,
     )
 
 
