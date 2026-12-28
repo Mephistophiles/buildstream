@@ -41,7 +41,10 @@ bst-browse -C /path/to/project app.bst
 
 ## Commands
 
-Each command accepts `--help` in the base environment. Optional features
+Each command includes examples in `--help` in the base environment.
+See [next steps](docs/cli.md#finding-the-next-command) for contextual
+hints after recording, replay, usage analysis, snapshot capture and SBOM queries.
+Optional features
 report the extra or external analyzer they need when invoked.
 
 | Executable | Purpose |
@@ -1713,6 +1716,46 @@ unmatched syscall paths are excluded. The optional snapshot check requires
 strict keys matching each selected attempt and its staged providers.
 It cannot verify file contents or unrecorded work. Read the
 [format and coverage notes](BUILD_TRACE.md#trace-v1) before using reports in CI.
+
+### Diagnosing a failed build
+
+Recording runs the project's configured commands, including installation.
+Replay reads the saved journal offline. A successful replay can describe a
+failed build. Check the original `exit_code` and each attempt's status.
+A trace stores neither raw shell commands nor the task log.
+
+```sh
+# Start with the journal. This does not rebuild anything.
+bst-trace --replay ../run.jsonl --hints always
+# Use the failed element from the report and the original project options.
+bst --strict artifact log docs.bst
+bst-inputs docs.bst
+```
+
+Look for the first error in the task log. For example, `make install docs`
+requests two goals. If `install` succeeds and `make` reports
+`No rule to make target 'docs'`, check the configured install commands,
+working directory and generated Makefile. A printed command alone cannot
+identify the failed goal. A log is available only if the matching artifact
+and its logs are cached. Use the same project, configuration and options
+when looking it up. Hints omit project option values.
+
+| Recorded gap | What to check |
+| --- | --- |
+| `cached-failure` | BuildStream reused a failed result. No new build command ran for this attempt. |
+| `missing-command` | Check whether the required executable is staged in the sandbox. |
+| `sandbox-command-failed` | Read the task log for the command error. If tracing used strace, compare with a fresh build without the observer. |
+
+If there is no recorded failed element, inspect the original stderr for
+startup or project errors. Older traces may only say `failed`. To deliberately
+run another build, use a **new output path** and request more task log lines.
+
+```sh
+bst-trace --retry-failed --error-lines 80 -o ../retry.jsonl image.bst
+```
+
+`--error-lines` is passed to BuildStream for live recording only. The log
+may contain private build details. Inspect it before sharing.
 
 ## Reviewing build dependency usage
 

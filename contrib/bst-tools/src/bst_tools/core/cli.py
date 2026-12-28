@@ -21,6 +21,8 @@ import os
 import sys
 import tarfile
 
+from .examples import examples
+
 
 def positive_float(value):
     number = float(value)
@@ -43,8 +45,17 @@ def require_tui(package):
         raise ValueError(f"Interactive mode requires the optional TUI dependencies; install {package}[tui]")
 
 
+class _HelpFormatter(argparse.HelpFormatter):
+    def _fill_text(self, text, width, indent):
+        if text.startswith("Examples\n"):
+            commands, separator, notes = text.partition("\n\n")
+            return commands + separator + super()._fill_text(notes, width, indent)
+        return super()._fill_text(text, width, indent)
+
+
 def argument_parser(prog, **kwargs):
-    parser = argparse.ArgumentParser(prog=prog, **kwargs)
+    parser = argparse.ArgumentParser(prog=prog, formatter_class=_HelpFormatter, **kwargs)
+    parser.epilog = examples(prog) + ("\n\n" + parser.epilog if parser.epilog else "")
     parser.add_argument("--version", action="version", version=f"%(prog)s {version('bst-tools')}")
     return parser
 

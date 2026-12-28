@@ -20,6 +20,7 @@ from contextlib import nullcontext
 from bst_tools.core import cli
 from bst_tools.core.cli import positive_int
 
+from . import hints
 from .cli_common import command
 from .model import read_snapshot
 from .trace import DEFAULT_LIMIT
@@ -38,6 +39,7 @@ def configure(parser):
         "--max-bytes", type=positive_int, default=DEFAULT_LIMIT, help="Journal byte limit (default 64 MiB)"
     )
     cli.output_options(parser)
+    hints.configure(parser)
 
 
 def run(args):
@@ -55,6 +57,7 @@ def run(args):
             limit=args.max_bytes,
         )
     print(json.dumps(report, indent=2, sort_keys=True) if args.format == "json" else render(report))
+    hints.usage(args, report)
     return 0
 
 

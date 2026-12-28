@@ -22,6 +22,7 @@ from bst_tools.core.cli import positive_int
 from bst_tools.core.json_input import Budget
 from bst_tools.elf.analysis import MAX_CONTEXTS, MAX_ELF_SIZE, load_profile
 
+from . import hints, sbom_hints
 from .cli_common import command
 from .sbom import analyze
 from .sbom_diff import compare, read_baseline
@@ -120,6 +121,7 @@ def configure(parser):
     query.add_argument("--baseline", metavar="JSON", help="Compare against a saved bst-sbom JSON report")
     cli.check_argument(parser, "new unresolved requirements (requires --baseline)")
     cli.output_options(parser, ("text", "json", "spdx-json"))
+    hints.configure(parser)
 
 
 def render_comparison(diff):
@@ -320,6 +322,9 @@ def run(args):
         with open(args.baseline, "rb") as stream:
             baseline = read_baseline(stream, budget)
     reports = _inventories(args, budget)
+    notes = []
+    if hints.enabled(args):
+        reports = sbom_hints.collect(args, reports, notes)
     if multi or args.needed is not None:
         report = search(reports, provider=args.provider, filename=args.file, needed=args.needed)
     else:
@@ -332,6 +337,7 @@ def run(args):
     if spdx:
         report = export_spdx(report)
     print(render(report) if args.format == "text" else json.dumps(report, indent=2, sort_keys=True))
+    sbom_hints.show(notes)
     return status
 
 

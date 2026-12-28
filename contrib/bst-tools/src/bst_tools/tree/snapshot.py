@@ -15,6 +15,7 @@
 
 from bst_tools.core import cli
 
+from . import hints
 from .adapter import capture
 from .cli_common import capture_limits, command
 from .model import read_snapshot, write_snapshot
@@ -30,8 +31,12 @@ def configure_parser(parser):
     parser.add_argument(
         "--from-snapshot", metavar="FILE", help="Validate and convert a snapshot offline (- reads stdin)"
     )
-    cli.output_options(parser, FORMATS, default=None,
-                       help="Storage format (default: gzip for .gz, packed for .bstsnap, JSON otherwise)")
+    cli.output_options(
+        parser,
+        FORMATS,
+        default=None,
+        help="Storage format (default: gzip for .gz, packed for .bstsnap, JSON otherwise)",
+    )
     parser.add_argument(
         "-o",
         "--output",
@@ -39,6 +44,7 @@ def configure_parser(parser):
         metavar="FILE",
         help="Output file, replaced atomically. Use - for stdout (default)",
     )
+    hints.configure(parser)
     capture_limits(parser)
     parser.set_defaults(timeout=None)  # Distinguish an explicit capture limit during conversion.
     parser.add_argument("--cache-state", action="store_true", help="Save current bst show states for bst-plan")
@@ -81,6 +87,7 @@ def run_snapshot(args):
             timeout=args.timeout if args.timeout is not None else 300,
         )
     write_snapshot(graph, args.output, storage=args.format)
+    hints.snapshot(args, graph)
     return 0
 
 

@@ -100,7 +100,7 @@ def write(path, text):
 
 def tools(root):
     # Only use tools installed on the benchmark host, never files from a project.
-    for name in ("sh", "ninja", "clang", "ld.lld", "mkdir", "rm", "touch", "cat", "strace"):
+    for name in ("sh", "make", "ninja", "clang", "ld.lld", "mkdir", "rm", "touch", "cat", "strace"):
         binary = shutil.which(name, path="/usr/bin:/bin")
         if not binary:
             raise RuntimeError(f"Missing fixture tool {name}")

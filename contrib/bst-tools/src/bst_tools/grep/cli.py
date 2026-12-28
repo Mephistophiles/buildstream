@@ -38,8 +38,7 @@ def parser():
         prog="bst-grep",
         description="Search BuildStream sources, resolved configuration or CAS artifact files, retaining element ownership.",
         epilog="Exit status: 0 matches, 1 no matches, 2 error/incomplete search, 130 interrupted. "
-        "Source checkout may fetch missing sources; open workspaces are searched directly. "
-        "Example: bst-grep --deps all -g '*.{c,h}' pthread app.bst",
+        "Source checkout may fetch missing sources; open workspaces are searched directly.",
     )
     cli.project_options(result)
     result.add_argument(

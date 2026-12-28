@@ -24,8 +24,6 @@ def parser():
     sub = cli.argument_parser(
         prog="bst-diff",
         description="Compare artifact refs or two saved checkout tar archives, without builds or integration. Live checkout may fetch data.",
-        epilog="Examples: bst-diff PROJECT/ELEMENT/OLD_KEY app.bst -C /project --tui; "
-        "bst-diff before.tar after.tar --archives --abidiff --diffoscope --check.",
     )
     sub.add_argument("old", help="Old artifact ref / element name (or tar archive with --archives)")
     sub.add_argument("new", help="New artifact ref / element name (or tar archive with --archives)")

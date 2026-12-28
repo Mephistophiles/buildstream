@@ -65,15 +65,18 @@ and the minimal wheel on supported Python versions.
 
 [Finding A11](ARCHITECTURE.md#a11-observation-has-no-general-output-binding)
 
-- [ ] Give all executables tested, task-based help examples. Start contextual
+- [x] Give all executables tested, task-based help examples. Start contextual
   next steps with snapshot, trace and usage. Keep hints on stderr, support
   opt-out and forced display, quote paths and omit private option values.
-- [ ] Distinguish recording a real build from offline replay. Explain cache
+- [x] Distinguish recording a real build from offline replay. Explain cache
   hits, lost records, unavailable tracing, a cached failure and a fresh
   sandbox failure. Point to the affected element's task log.
-- [ ] Add SBOM hints for missing ELF analysis, unresolved roots, unbound
+- [x] Add SBOM hints for missing ELF analysis, unresolved roots, unbound
   archive members and recommended next queries. Never suggest removal
   based solely on absent evidence.
+
+[CLI guide](docs/cli.md#finding-the-next-command) · [Hint tests](tests/tree/test_hints.py) ·
+[Live build probe](benchmarks/trace_live.py)
 
 **Exit test.** Exercise `make install docs` with a missing goal, cached
 failure, forced retry and corrected Makefile on a disposable project.

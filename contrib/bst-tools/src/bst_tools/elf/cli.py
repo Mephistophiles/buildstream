@@ -31,8 +31,7 @@ def parser():
     p = cli.argument_parser(
         prog="bst-elf",
         description="Read ELF dependencies and BuildStream owners without executing target code.",
-        epilog="Example: bst-elf product.bst --path /usr/bin/app --json --check. "
-        "Checkout may retrieve missing data; no builds or integration commands run. "
+        epilog="Checkout may retrieve missing data; no builds or integration commands run. "
         "Resolution uses an explicit target-root model, not the host dynamic loader.",
     )
     p.add_argument("targets", nargs="*", metavar="TARGET")

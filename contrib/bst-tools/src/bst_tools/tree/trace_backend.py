@@ -145,10 +145,11 @@ def channel(attempt):
 
 def install(journal, syscalls, file_access=False):
     from buildstream import Element
+    from buildstream._exceptions import CachedFailure
     from buildstream._scheduler.queues import QueueStatus
     from buildstream._scheduler.queues.buildqueue import BuildQueue
     from buildstream._scheduler.queues.pullqueue import PullQueue
-    from buildstream.sandbox import Sandbox
+    from buildstream.sandbox import Sandbox, SandboxCommandError
     from buildstream.sandbox._sandboxbuildboxrun import SandboxBuildBoxRun
     from buildstream.sandbox._sandboxremote import SandboxRemote
 
@@ -201,7 +202,14 @@ def install(journal, syscalls, file_access=False):
         attempt = current.attempt = begin(self, "started")
         try:
             result = assemble(self)
-        except BaseException:
+        except BaseException as error:
+            # BuildStream can replay a failed artifact without running any commands.
+            # Only record fixed categories. Exception text can contain the shell script.
+            if isinstance(error, CachedFailure):
+                attempt.emit("gap", reason="cached-failure")
+            elif isinstance(error, SandboxCommandError):
+                reason = "missing-command" if error.reason == "missing-command" else "sandbox-command-failed"
+                attempt.emit("gap", reason=reason)
             attempt.emit("finish", status="failed")
             raise
         else:

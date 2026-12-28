@@ -4,6 +4,47 @@ All 32 commands come from the same `bst-tools` wheel. Use `--version` to
 identify that wheel and `--help` for the options supported by a command.
 Help and version queries work without BuildStream or optional extras.
 
+## Finding the next command
+
+Every `--help` includes task-based examples. For saved files, `bst-trace`,
+`bst-usage`, `bst-snapshot` and `bst-sbom` can also suggest commands with the actual
+filenames and element names. Suggestions are printed to stderr and never
+executed. They use POSIX shell quoting.
+
+| Mode | When to use it |
+| --- | --- |
+| `--hints auto` (default) | Terminal stderr with the default output or a text report |
+| `--hints always` | Redirected logs or a JSON report where you also want suggestions on stderr |
+| `--hints never` | Suppress suggestions and the recording reminder. BuildStream diagnostics still appear. |
+
+For example, after saving a trace, run `bst-usage ../run.jsonl` to see
+staged providers. With a matching strict snapshot, add `--snapshot graph.json`
+to distinguish direct build roles. When a direct build dependency lacks a
+witness, the command can suggest an offline `bst-impact` simulation. Evidence
+from a failed build or a truncated recording never prompts this simulation.
+[Diagnosing a failed build](../README.md#diagnosing-a-failed-build) explains
+how to find the original task log.
+
+### Following SBOM evidence
+
+```sh
+bst-sbom --image image.tar --json --hints always > image.json
+bst-sbom --image image.tar --analyze-elf --json > audited.json
+bst-sbom --report release audited.json --needed libcodec.so
+```
+
+The first command inventories the archive. If it contains ELF files,
+the hint shows how to add `--analyze-elf` using the ELF extra. Save that
+analysis before searching for library requirements. For an unresolved
+requirement, check the named root and consumer together. For an unbound
+member, supply the exact archive from the link with `--archive MAP_PATH FILE`.
+A missing binding alone says nothing about whether the code shipped.
+
+Hints cover the first three inventories separately. They use explicit input
+paths and omit custom loader settings. For those settings, save the native
+inventory first and search it with `--report`. A saved inventory cannot
+supply missing ELF evidence without the original tar.
+
 ## Project selection
 
 Use `-C DIR` or `--directory DIR` for live project queries. Repeat

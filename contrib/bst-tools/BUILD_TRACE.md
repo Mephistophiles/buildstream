@@ -27,7 +27,7 @@ within an attempt. Concurrent attempts may interleave.
 | `request` | Allowlisted executable name or `other`. Multiple requests can share one action. |
 | `action` | Attempt-local sequence, command digest and observation mode |
 | `input` | First positive witness for a staged path and operation in this action |
-| `gap` | Missing capability, unmatched observations or unresolved syscall lines |
+| `gap` | Missing capability, unresolved observations or a classified build failure |
 | `finish` | Outcome of a started attempt and optional CAS files digest. Cached and pulled attempts have no finish record. |
 | `stats`, `end` | Dropped journal record count and build exit status |
 
@@ -60,6 +60,12 @@ Other paths outside the stage inventory are omitted. These counters do
 not measure operations invisible to the tracer. A successful open does
 not prove a read, and a loader opening a library during compilation does
 not prove that the linked output contains it.
+
+On failure, the worker can write a fixed [failure
+category](README.md#diagnosing-a-failed-build) as a `gap` before `finish`.
+It preserves BuildStream's exception and exit status. Exception strings,
+command labels and task log lines stay outside the journal. Missing categories
+are inconclusive, including for earlier writers.
 
 The cap is 64 MiB by default, with a 64 KiB maximum per record. Set
 `--max-bytes N` on capture and replay to change the total. After the

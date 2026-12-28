@@ -25,13 +25,18 @@ from pathlib import Path
 from bst_tools.core import cli
 from bst_tools.core.cli import positive_int
 
+from . import hints
 from .cli_common import command
 from .model import read_snapshot
 from .trace import DEFAULT_LIMIT, RECORD_LIMIT, RESERVE, encode, render, replay
 
 
 def configure(parser):
-    parser.description = "Trace a BuildStream build, or replay a saved JSON Lines trace offline."
+    parser.description = "Record a real strict bst build (including install commands), or replay a journal offline."
+    parser.epilog += (
+        "\n\nReview staged providers offline with bst-usage ../run.jsonl. "
+        "For a cached failure, inspect bst --strict artifact log app.bst."
+    )
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument("-o", "--output", metavar="FILE", help="Build and save a new trace (never overwrite)")
     source.add_argument("--replay", metavar="FILE", help="Read a trace without building (- for stdin)")
@@ -39,7 +44,13 @@ def configure(parser):
     cli.project_options(parser, output_file=True)
     parser.add_argument("--config", help="BuildStream user configuration")
     cli.dependency_option(parser, None, help="Dependency selection for bst build")
-    parser.add_argument("--retry-failed", action="store_true")
+    parser.add_argument("--retry-failed", action="store_true", help="Retry cached build failures during recording")
+    parser.add_argument(
+        "--error-lines",
+        type=positive_int,
+        metavar="N",
+        help="Show the last N task log lines on build failure (stderr only)",
+    )
     parser.add_argument("--syscalls", action="store_true", help="Use staged strace for local BuildBox actions")
     parser.add_argument(
         "--file-access", action="store_true", help="Include local syscall tracing, reads and metadata checks"
@@ -50,10 +61,13 @@ def configure(parser):
         "--max-bytes", type=positive_int, default=DEFAULT_LIMIT, help="Trace size limit (default 64 MiB)"
     )
     cli.output_options(parser)
+    hints.configure(parser)
 
 
 def build_command(args):
     argv = ["--no-colors", "--no-interactive", "--strict"]
+    if args.error_lines:
+        argv.extend(["--error-lines", str(args.error_lines)])
     if args.directory:
         argv.extend(["-C", args.directory])
     if args.config:
@@ -104,6 +118,10 @@ def record(args):
             "file-access" if args.file_access else "syscalls" if args.syscalls else "hooks",
             *build_command(args),
         ]
+        if hints.enabled(args):
+            print(
+                "bst-trace: starting a strict bst build. Project build and install commands may run.", file=sys.stderr
+            )
         # The worker inherits the terminal and receives Ctrl-C in the foreground group.
         with subprocess.Popen(argv, pass_fds=(fd,), stdout=sys.stderr) as child:
             try:
@@ -130,6 +148,7 @@ def run(args):
             or args.option
             or args.config
             or args.deps
+            or args.error_lines
             or args.retry_failed
             or args.syscalls
             or args.file_access
@@ -147,6 +166,7 @@ def run(args):
     else:
         result = record(args)
     print(json.dumps(result, indent=2, sort_keys=True) if args.format == "json" else render(result))
+    hints.trace(args, result)
     return result["exit_code"] if args.output else 0
 
 

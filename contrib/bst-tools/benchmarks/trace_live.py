@@ -15,6 +15,7 @@
 
 import json
 import os
+import shlex
 import shutil
 import signal
 import subprocess
@@ -31,17 +32,18 @@ def check(root):
     shutil.copy2("/usr/bin/sleep", project / "tools/usr/bin/sleep")
     env = dict(os.environ, XDG_CONFIG_HOME=str(root / "config"), XDG_DATA_HOME=str(root / "data"))
 
-    def run(*args, cache="observed", success=True):
+    def run(*args, cache="observed", success=True, capture_errors=False):
         p = subprocess.run(
             args,
             env=dict(env, XDG_CACHE_HOME=str(root / cache)),
             cwd=project,
             stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE if capture_errors else None,
             text=True,
             timeout=180,
             check=False,
         )
-        assert (p.returncode == 0) == success, (args, p.returncode)
+        assert (p.returncode == 0) == success, (args, p.returncode, p.stderr)
         return p
 
     def identity(cache, element=target):
@@ -221,6 +223,54 @@ config:
     for label, flags in (("bad", []), ("retry", ["--retry-failed"])):
         failed = trace(label, "bad.bst", "--syscalls", *flags, success=False)
         assert failed["status"] == "failed"
+
+    # Compare an actual install failure with and without the observer. An old
+    # failure in the artifact cache must not be described as a new make run.
+    write(
+        project / "elements/docs.bst",
+        """kind: manual
+build-depends:
+- tools.bst
+environment:
+  LD_LIBRARY_PATH: /usr/lib
+sources:
+- kind: local
+  path: docs
+config:
+  install-commands:
+  - make install docs
+  strip-commands: []
+""",
+    )
+    makefile = project / "docs/Makefile"
+    install = ".PHONY: install\ninstall:\n\t@/bin/sh -c 'echo installed'\n"
+    write(makefile, install)
+    run("bst", "--strict", "build", "docs.bst", cache="plain", success=False)
+    failed = trace("docs", "docs.bst", "--error-lines", "40", "--hints", "always", success=False)
+    assert "sandbox-command-failed" in failed["gaps"]
+
+    # Follow the suggestions against this disposable project and its private caches.
+    argv = ("bst-trace", "--replay", str(root / "docs.jsonl"), "--json")
+    quiet = run(*argv, "--hints", "never", capture_errors=True)
+    guided = run(*argv, "--hints", "always", capture_errors=True)
+    assert quiet.stdout == guided.stdout and not quiet.stderr
+    assert "sandbox command failed" in guided.stderr, guided.stderr
+    log_cmd, inputs_cmd, detail = [shlex.split(line) for line in guided.stderr.splitlines() if line.startswith("    bst")]
+    assert log_cmd == ["bst", "--strict", "artifact", "log", "--", "docs.bst"]
+    assert inputs_cmd == ["bst-inputs", "--", "docs.bst"]
+    assert detail == [*argv[:-1], "--element=docs.bst", "--json"]
+    for cache in ("plain", "observed"):
+        log = run(*log_cmd, cache=cache).stdout
+        assert "No rule to make target" in log and "docs" in log, log[-1000:]
+    assert "make install docs" in run(inputs_cmd[0], "--json", *inputs_cmd[1:]).stdout
+    assert json.loads(run(*detail).stdout)["attempts"] == [failed]
+    cached = trace("docs-cached", "docs.bst", success=False)
+    assert "cached-failure" in cached["gaps"] and not cached["actions"]
+    retried = trace("docs-retry", "docs.bst", "--retry-failed", "--file-access", success=False)
+    assert "sandbox-command-failed" in retried["gaps"] and retried["actions"]
+    assert b"make install docs" not in (root / "docs.jsonl").read_bytes()
+    write(makefile, install + ".PHONY: docs\ndocs:\n\t@/bin/sh -c 'echo documented'\n")
+    assert trace("docs-fixed", "docs.bst", "--file-access")["status"] == "success"
 
     # Wait for the child inside the actual sandbox before interrupting the CLI.
     bad = (project / "elements/bad.bst").read_text()

@@ -51,6 +51,7 @@ def run_tool(name, *args, input=None):
 for command in sorted(scripts):
     help_result = run_tool(command, "--help")
     assert help_result.returncode == 0, (command, help_result.stderr)
+    assert "Examples\n" in help_result.stdout and f"\n  {command} " in help_result.stdout, command
     version_result = run_tool(command, "--version")
     assert version_result.returncode == 0, (command, version_result.stderr)
     assert version_result.stdout.strip() == f"{command} {distribution('bst-tools').version}", command

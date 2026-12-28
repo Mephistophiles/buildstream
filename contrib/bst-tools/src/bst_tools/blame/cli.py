@@ -29,8 +29,7 @@ def parser():
     result = cli.argument_parser(
         prog="bst-blame",
         description="Find which local BuildStream artifacts contain a path, with dependency paths to their owners.",
-        epilog="Example: bst-blame /usr/lib/libc++.so product.bst. "
-        "Exit status: 0 found, 1 no matches, 2 incomplete/error, 130 interrupted. "
+        epilog="Exit status: 0 found, 1 no matches, 2 incomplete/error, 130 interrupted. "
         "Default inspection does not pull artifacts or run builds. "
         "Optional content comparison exports artifacts and may retrieve missing data.",
     )
