@@ -108,4 +108,4 @@ def test_nesting_boundary(opening, closing):
     with pytest.raises(ValueError, match="nesting"):
         reader.document(BytesIO(opening + raw + closing))
     with pytest.raises(ValueError, match="nesting"):
-        reader.document(BytesIO(opening * 10000 + closing * 10000))
+        reader.document(BytesIO(opening * 10000 + b"null" + closing * 10000))
