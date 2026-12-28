@@ -16,6 +16,7 @@
 import json
 import subprocess
 import sys
+import tarfile
 from importlib.metadata import distribution
 from pathlib import Path
 
@@ -65,8 +66,13 @@ def test_published_versions_and_entry_points():
 
 
 @pytest.mark.parametrize("case", CASES, ids=lambda row: row["argv"][0])
-def test_external_consumer(case):
-    report = run(case["argv"], case["exit"])
+def test_external_consumer(case, tmp_path):
+    cwd = FIXTURES
+    if case["argv"][0] == "bst-sbom":
+        cwd = tmp_path
+        with tarfile.open(tmp_path / "image.tar", "w") as archive:
+            archive.addfile(tarfile.TarInfo("usr/share/empty"))
+    report = run(case["argv"], case["exit"], cwd=cwd)
     for pointer, expected in case["expect"].items():
         value = report
         for key in pointer.split("/")[1:]:

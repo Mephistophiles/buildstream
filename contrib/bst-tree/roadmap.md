@@ -14,7 +14,7 @@ contain or require a given library.
 | P15 · complete | Trust saved reports and detect incompatible CI evidence | Existing v1 contracts |
 | P16 · local v1 | Observe a real `bst build` and measure coverage | Standalone collector and offline replay |
 | P17 · advisory v1 | Explain use of each staged dependency | P15 identity checks and P16 traces |
-| P18 · SBOM | Follow static and shared libraries into an image | P16 identities and P17 file attribution |
+| P18 · link evidence v1 | Follow static and shared libraries into an image | P16 identities and P17 file attribution |
 | P19 · internal boundaries | Remove two import cycles | Independent, split out while touching affected modules |
 | P20 · resource limits | Bound offline reads and reduce repeated graph work | Independent, apply reader limits before large trace imports |
 
@@ -90,11 +90,14 @@ clean rebuild and tests. A second architecture that uses it stays protected.
 
 ## P18 — Link provenance and SBOM
 
-- [ ] Join archive member and linker evidence to [bst-elf](../bst-elf/README.md)
-  reports and the final image manifest. Track transformations and unresolved
-  edges as described in the [link design](BUILD_TRACE.md#p18-where-did-the-library-go).
-- [ ] Support queries in both directions. List affected binaries and images
-  for a provider digest and explain the origin of a shipped file.
+- [x] Join GNU ld and ELF LLD archive sections, staged archive opens and
+  [bst-elf](../bst-elf/README.md) contexts to one final tar inventory in
+  [bst-sbom](README.md#following-libraries-into-an-image). Keep explicit
+  strip/objcopy steps and unresolved requirements visible.
+- [x] List affected binaries by provider SHA-256 and explain the origin of
+  a shipped file within one image. Exercise the [Linux fixture](benchmarks/sbom_live.py).
+- [ ] Search across images and extend the [link evidence](BUILD_TRACE.md#p18-where-did-the-library-go)
+  to cover LTO, linker scripts and ambiguous transformations.
 - [ ] Export and validate SPDX 2.3 JSON alongside the evidence report.
   Compare images and surface newly unresolved providers with coverage.
 

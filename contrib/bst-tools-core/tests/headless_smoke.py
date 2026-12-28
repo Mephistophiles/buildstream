@@ -63,6 +63,9 @@ with tempfile.TemporaryDirectory() as temporary:
             member.size = len(data)
             archive.addfile(member, io.BytesIO(data))
         archives.append(str(path))
+    inventory = run_tool("bst-sbom", "--image", archives[0], "--format", "json")
+    assert inventory.returncode == 0, inventory.stderr
+    assert json.loads(inventory.stdout)["files"][0]["path"] == "/config"
     assert artifact_diff([*archives, "--archives", "--format", "json", "--check"]) == 1
     assert artifact_diff([archives[0], archives[0], "--archives", "--check"]) == 0
     graph = Graph(

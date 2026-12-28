@@ -218,8 +218,14 @@ options and targets. Never modify the user's YAML or fail CI on silence alone.
 
 ## P18. Where did the library go?
 
-The proposed `bst-sbom` command supports forward queries from a provider digest and
-reverse queries from a shipped binary. Keep build-tool use, link inputs,
+[`bst-sbom`](README.md#following-libraries-into-an-image) supports forward
+queries from a provider digest and reverse queries from a shipped binary.
+The [Linux fixture](benchmarks/sbom_live.py) builds a shared library in
+BuildStream, follows an archive through LLD and strip, then checks the
+final image with `bst-elf`. GNU ld and ELF LLD input-section rows are the
+first supported sources of static evidence. Unsupported map formats,
+thin archives and conflicting output bindings are rejected. LTO attribution,
+linker scripts and unusual section formats can leave missing evidence. Keep build-tool use, link inputs,
 dynamic requirements and final image membership as separate relationships.
 
 | Example | Evidence needed | Claim allowed |

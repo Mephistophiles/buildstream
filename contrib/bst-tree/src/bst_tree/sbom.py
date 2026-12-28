@@ -1,0 +1,332 @@
+#
+#  Licensed under the Apache License, Version 2.0 (the "License");
+#  you may not use this file except in compliance with the License.
+#  You may obtain a copy of the License at
+#
+#      http://www.apache.org/licenses/LICENSE-2.0
+#
+#  Unless required by applicable law or agreed to in writing, software
+#  distributed under the License is distributed on an "AS IS" BASIS,
+#  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+#  See the License for the specific language governing permissions and
+#  limitations under the License.
+#
+"""Offline final image inventory and evidence for static and dynamic dependencies."""
+
+import hashlib
+import json
+import posixpath
+import re
+import threading
+from collections import Counter, defaultdict, deque
+from graphlib import CycleError, TopologicalSorter
+
+from bst_tools_core.archive import Archive
+from bst_tools_core.paths import normalize_path
+
+from .link_map import bounded, contributions, digest
+from .trace import replay
+
+
+def inventory(image):
+    archive = Archive(image, threading.Event()).scan()
+    files = {}
+    for name, entry in sorted(archive.entries.items()):
+        if entry["type"] == "directory":
+            continue
+        path = normalize_path(name)
+        files[path] = {"path": path, **entry}
+    return files
+
+
+def _text(value):
+    if not isinstance(value, str) or not value or "\0" in value:
+        raise ValueError("Invalid bst-elf identifier")
+    return value
+
+
+def _rows(data, field):
+    values = data.get(field)
+    if not isinstance(values, list) or not all(isinstance(v, dict) for v in values):
+        raise ValueError(f"Invalid bst-elf {field}")
+    return values
+
+
+def _strings(values):
+    if not isinstance(values, list):
+        raise TypeError("Expected a bst-elf string list")
+    return [_text(value) for value in values]
+
+
+def _provider(candidate, index, files, searched):
+    record = index[_text(candidate["id"])]
+    if (candidate["owner"], candidate["path"]) != (record["owner"], record["path"]):
+        raise ValueError("Conflicting bst-elf candidate identity")
+    path = searched[-1]
+    links = []
+    for link in _strings(candidate["links"]):
+        owner, sep, name = link.rpartition("::")
+        entry = files.get(name, {})
+        if not sep or owner != record["owner"] or entry.get("type") not in ("symlink", "hardlink"):
+            raise ValueError("Missing or conflicting image link")
+        if path != name and not path.startswith(name + "/"):
+            raise ValueError("Broken bst-elf link chain")
+        target = entry["target"]
+        if entry["type"] == "symlink" and not target.startswith("/"):
+            target = name.rsplit("/", 1)[0] + "/" + target
+        # Resolve only in the virtual image, never on the host.
+        path = posixpath.normpath("/" + target.lstrip("/") + path[len(name) :])
+        links.append(name)
+    if path != record["path"]:
+        raise ValueError("bst-elf candidate no longer matches the image")
+    return {"path": path, "links": links}
+
+
+def elf_evidence(files, stream):
+    """Use one final image report. Keep resolution contexts scoped to their original roots."""
+    data = json.loads(bounded(stream))
+    if (
+        not isinstance(data, dict)
+        or type(data.get("format_version")) is not int
+        or data["format_version"] != 1
+        or data.get("query") != "elf-dependencies"
+        or not isinstance(data.get("profile"), dict)
+        or not isinstance(data.get("coverage"), dict)
+        or type(data["coverage"].get("complete")) is not bool
+    ):
+        raise ValueError("Expected a bst-elf v1 JSON report")
+
+    index = {}
+    owners = set()
+    for entry in _rows(data, "files"):
+        owner, path, key = (_text(entry[field]) for field in ("owner", "path", "id"))
+        actual = files.get(path)
+        if (
+            key in index
+            or key != owner + "::" + path
+            or not actual
+            or actual["type"] != "file"
+            or not actual.get("elf")
+            or actual["sha256"] != entry["sha256"]
+        ):
+            raise ValueError(f"Duplicate or mismatched bst-elf file: {path}")
+        meta = entry["elf"]
+        if not isinstance(meta, dict):
+            raise TypeError("Invalid bst-elf metadata")
+        _strings(meta["needed"])
+        actual["owner"] = owner
+        actual["metadata"] = meta
+        index[key] = entry
+        owners.add(owner)
+    if len(owners) > 1:
+        raise ValueError("Run bst-elf on a single final image archive")
+
+    if data["coverage"]["complete"] and any(
+        item.get("elf") and item["type"] == "file" and "metadata" not in item for item in files.values()
+    ):
+        raise ValueError("Complete bst-elf report omits ELF files from the image")
+
+    contexts = set()
+    roots = set()
+    requirements = []
+    for context in _rows(data, "contexts"):
+        root = index[_text(context["root"])]["path"]
+        record = index[_text(context["file"])]
+        path = record["path"]
+        inherited = _strings(context["inherited_rpath"])
+        identity = root, path, tuple(inherited)
+        if identity in contexts:
+            raise ValueError("Duplicate bst-elf context")
+        contexts.add(identity)
+        if root == path and not inherited:
+            roots.add(root)
+        expected = Counter(("needed", n) for n in record["elf"]["needed"])
+        interpreter = record["elf"].get("interpreter")
+        if interpreter:
+            expected["interpreter", _text(interpreter)] += 1
+        for dep in _rows(context, "dependencies"):
+            kind, name = _text(dep["kind"]), _text(dep["needed"])
+            status = dep["status"]
+            expected[kind, name] -= 1
+            if (
+                dep["from"] != record["id"]
+                or expected[kind, name] < 0
+                or status not in ("resolved", "ambiguous", "incompatible", "unsupported", "missing")
+            ):
+                raise ValueError("Invalid bst-elf requirement")
+            searched = _strings(dep["searched"])
+            candidates = _rows(dep, "candidates")
+            if status == "resolved" and (len(candidates) != 1 or not searched):
+                raise ValueError("Expected exactly one resolved ELF provider")
+            requirements.append(
+                {
+                    "root": root,
+                    "consumer": path,
+                    "inherited_rpath": inherited,
+                    "kind": kind,
+                    "needed": name,
+                    "status": status,
+                    "searched": searched,
+                    "candidates": [_provider(c, index, files, searched) for c in candidates],
+                }
+            )
+        if any(expected.values()) and data["coverage"]["complete"]:
+            raise ValueError("Incomplete bst-elf requirements for " + path)
+    if any(root not in roots for root, _, _ in contexts):
+        raise ValueError("Missing bst-elf root context")
+    return requirements, roots, data["profile"], data["coverage"]
+
+
+def _transforms(operations):
+    result = {}
+    for kind, source, destination in operations:
+        if kind not in ("strip", "objcopy"):
+            raise ValueError("Expected strip or objcopy transformation")
+        before, after = digest(source), digest(destination)
+        if before == after:
+            continue
+        if after in result:
+            raise ValueError("Ambiguous transformation output")
+        result[after] = {"kind": kind, "before": before, "after": after}
+    try:
+        TopologicalSorter({k: [row["before"]] for k, row in result.items()}).prepare()
+    except CycleError as exc:
+        raise ValueError("Transformation cycle") from exc
+    return [result[key] for key in sorted(result)]
+
+
+def _dependencies(requirements):
+    """Do not combine incompatible resolutions across roots or inherited search paths."""
+    grouped = defaultdict(list)
+    for row in requirements:
+        grouped[row["root"], row["consumer"], row["kind"], row["needed"]].append(row)
+    for rows in grouped.values():
+        paths = {r["candidates"][0]["path"] if r["status"] == "resolved" else None for r in rows}
+        if len(paths) > 1:
+            for row in rows:
+                if row["status"] == "resolved":
+                    row["status"] = "context-dependent"
+    return sorted(requirements, key=lambda r: (r["root"], r["consumer"], r["inherited_rpath"], r["kind"], r["needed"]))
+
+
+def _select(files, requirements, members, transforms, provider, filename):
+    """Walk backwards from each requested root. Only its own ELF contexts can supply hops."""
+    incoming = defaultdict(list)
+    for i, row in enumerate(members):
+        if row["status"] == "matched":
+            incoming[row["output_sha256"]].append(("member", i, row["archive_sha256"]))
+    for i, row in enumerate(transforms):
+        incoming[row["after"]].append(("transform", i, row["before"]))
+    dynamic = defaultdict(list)
+    for i, row in enumerate(requirements):
+        if row["status"] == "resolved":
+            dynamic[row["root"], row["consumer"]].append(("requirement", i, row["candidates"][0]["path"]))
+
+    if filename is not None and filename not in files:
+        raise ValueError("No such image file: " + filename)
+    matches = []
+    for root in [filename] if filename else files:
+        if "sha256" not in files[root]:
+            if filename:
+                matches.append({"path": root, "edges": []})
+            continue
+        queue = deque([root])
+        parents = {root: None}
+        edges = []
+        while queue:
+            current = queue.popleft()
+            if current == provider:
+                break
+            if current in files:
+                choices = [("image", current, files[current]["sha256"]), *dynamic.get((root, current), ())]
+            else:
+                choices = incoming.get(current, ())
+            for kind, ref, origin in choices:
+                edge = {"kind": kind, "ref": ref, "from": origin, "to": current}
+                edges.append(edge)
+                if origin not in parents:
+                    parents[origin] = edge
+                    queue.append(origin)
+        if provider:
+            if provider not in parents:
+                continue
+            edges = []
+            node = provider
+            while parents[node] is not None:
+                edges.append(parents[node])
+                node = parents[node]["to"]
+        matches.append({"path": root, "edges": edges})
+    return matches
+
+
+def _trace(stream, consumer, members):
+    # A path-level witness is separate from the caller's archive-to-digest binding.
+    trace = replay(stream, element=consumer)
+    archives = {member["archive"] for member in members}
+    attempts = []
+    for row in trace["attempts"]:
+        opens = [event for event in row["inputs"] if event["operation"] == "openat" and event["path"] in archives]
+        attempts.append(
+            {
+                **{k: row[k] for k in ("attempt", "key", "digest", "status", "gaps", "coverage")},
+                "opens": opens,
+            }
+        )
+    return {
+        "consumer": consumer,
+        "run_id": trace["run_id"],
+        "exit_code": trace["exit_code"],
+        "dropped": trace["dropped"],
+        "attempts": attempts,
+    }
+
+
+def analyze(
+    image, *, elf=None, links=(), archives=(), transforms=(), provider=None, filename=None, trace=None, consumer=None
+):
+    if (trace is not None) != bool(consumer) or (trace is not None and len(links) != 1):
+        raise ValueError("Trace witnesses require --trace, --consumer and exactly one --link")
+    if provider is not None and (not re.fullmatch("[0-9a-f]{64}", provider) or filename is not None):
+        raise ValueError("Supply one lowercase SHA-256 digest or one image path")
+    if filename is not None:
+        filename = normalize_path(filename)
+    files = inventory(image)
+    # Exclude annotations and tar ordering/timestamps from inventory identity.
+    manifest = hashlib.sha256()
+    for entry in files.values():
+        manifest.update(json.dumps(entry, sort_keys=True, separators=(",", ":")).encode() + b"\n")
+    requirements, roots, profile, coverage = [], set(), None, None
+    if elf is not None:
+        try:
+            requirements, roots, profile, coverage = elf_evidence(files, elf)
+        except (KeyError, TypeError, IndexError, RecursionError) as exc:
+            raise ValueError("Malformed bst-elf evidence") from exc
+    requirements = _dependencies(requirements)
+    members = contributions(links, archives)
+    transformations = _transforms(transforms)
+    missing = sorted(path for path, e in files.items() if e.get("elf") and e["type"] == "file" and path not in roots)
+    result = {
+        "format_version": 1,
+        "query": "sbom",
+        "inventory_sha256": manifest.hexdigest(),
+        "files": list(files.values()),
+        "profile": profile,
+        "requirements": requirements,
+        "members": members,
+        "transforms": transformations,
+        "coverage": {
+            "elf": coverage,
+            "unaudited": missing,
+            "unresolved": sum(r["status"] != "resolved" for r in requirements),
+            "unmatched_members": sum(m["status"] != "matched" for m in members),
+        },
+    }
+    if trace is not None:
+        result["trace"] = _trace(trace, consumer, members)
+    if provider is not None or filename is not None:
+        result["selection"] = {
+            "provider": provider,
+            "file": filename,
+            "matches": _select(files, requirements, members, transformations, provider, filename),
+        }
+    return result

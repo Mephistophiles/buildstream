@@ -22,6 +22,7 @@
     {"$ref": "#/$defs/bst-plan-v1"},
     {"$ref": "#/$defs/bst-trace-v1"},
     {"$ref": "#/$defs/bst-usage-v1"},
+    {"$ref": "#/$defs/bst-sbom-v1"},
     {"$ref": "#/$defs/bst-cache-audit-v1"},
     {"$ref": "#/$defs/bst-optimize-v1"},
     {"$ref": "#/$defs/bst-du-v1"},
@@ -983,6 +984,117 @@
         "exit_code": {"type": "integer", "minimum": 0},
         "dropped": {"type": ["integer", "null"], "minimum": 0},
         "attempts": {"type": "array", "items": {"$ref": "#/$defs/traceAttempt"}}
+      }
+    },
+    "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "bst-sbom-v1": {
+      "type": "object",
+      "required": ["format_version", "query", "inventory_sha256", "files", "profile", "requirements", "members", "transforms", "coverage"],
+      "properties": {
+        "format_version": {"const": 1},
+        "query": {"const": "sbom"},
+        "inventory_sha256": {"$ref": "#/$defs/sha256"},
+        "profile": {"type": ["object", "null"]},
+        "files": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["path", "type", "mode", "uid", "gid"],
+            "properties": {
+              "path": {"type": "string", "pattern": "^/"},
+              "type": {"type": "string"},
+              "sha256": {"$ref": "#/$defs/sha256"},
+              "size": {"type": "integer", "minimum": 0},
+              "elf": {"type": "boolean"},
+              "metadata": {"type": "object"}
+            }
+          }
+        },
+        "members": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["archive", "member", "sections", "archive_sha256", "output_sha256", "map_sha256", "status"],
+            "properties": {
+              "archive": {"type": "string"},
+              "member": {"type": "string"},
+              "sections": {"$ref": "#/$defs/names"},
+              "archive_sha256": {"anyOf": [{"type": "null"}, {"$ref": "#/$defs/sha256"}]},
+              "output_sha256": {"$ref": "#/$defs/sha256"},
+              "map_sha256": {"$ref": "#/$defs/sha256"},
+              "status": {"enum": ["matched", "ambiguous", "unbound"]}
+            }
+          }
+        },
+        "requirements": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["root", "consumer", "inherited_rpath", "kind", "needed", "status", "searched", "candidates"],
+            "properties": {
+              "root": {"type": "string"},
+              "consumer": {"type": "string"},
+              "kind": {"enum": ["needed", "interpreter"]},
+              "needed": {"type": "string"},
+              "status": {"enum": ["resolved", "ambiguous", "missing", "unsupported", "incompatible", "context-dependent"]},
+              "candidates": {"type": "array", "items": {"type": "object", "required": ["path", "links"]}}
+            }
+          }
+        },
+        "transforms": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["kind", "before", "after"],
+            "properties": {
+              "kind": {"enum": ["strip", "objcopy"]},
+              "before": {"$ref": "#/$defs/sha256"},
+              "after": {"$ref": "#/$defs/sha256"}
+            }
+          }
+        },
+        "trace": {"type": "object", "required": ["consumer", "run_id", "exit_code", "dropped", "attempts"]},
+        "coverage": {
+          "type": "object",
+          "required": ["elf", "unaudited", "unresolved", "unmatched_members"],
+          "properties": {
+            "elf": {"type": ["object", "null"]},
+            "unaudited": {"$ref": "#/$defs/names"},
+            "unresolved": {"type": "integer", "minimum": 0},
+            "unmatched_members": {"type": "integer", "minimum": 0}
+          }
+        },
+        "selection": {
+          "type": "object",
+          "required": ["file", "provider", "matches"],
+          "properties": {
+            "file": {"type": ["string", "null"]},
+            "provider": {"anyOf": [{"type": "null"}, {"$ref": "#/$defs/sha256"}]},
+            "matches": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": ["path", "edges"],
+                "properties": {
+                  "path": {"type": "string"},
+                  "edges": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "required": ["from", "to", "kind", "ref"],
+                      "properties": {
+                        "from": {"type": "string"},
+                        "to": {"type": "string"},
+                        "kind": {"enum": ["member", "transform", "image", "requirement"]},
+                        "ref": {"type": ["integer", "string"]}
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
       }
     },
     "bst-usage-v1": {

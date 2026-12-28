@@ -56,6 +56,7 @@ Installing the `bst-tree` package puts these executables on PATH.
 | [`bst-optimize`](#finding-expensive-dependencies) | Rank rebuild costs for one graph or a [snapshot series](#recurring-rebuild-costs) and simulate dependency edits |
 | [`bst-trace`](#tracing-local-builds) | Record build attempts, staged providers and optional local syscall observations, or replay a saved trace |
 | [`bst-usage`](#reviewing-build-dependency-usage) | Find unobserved build inputs and trace files to providers and consumers |
+| [`bst-sbom`](#following-libraries-into-an-image) | Inspect shipped files, linker maps, transformations and ELF provider paths |
 | [`bst-plan`](#planning-local-builds) | Estimate pending work and [analyze build time across runs](#analyzing-build-time-across-runs) |
 | [`bst-cache-audit`](#auditing-cache-efficiency) | Measure pre-build availability, successful pulls and repeated builds across runs |
 | [`bst-build-history`](#estimating-rebuild-time) | Collect successful job timings for rebuild and impact estimates |
@@ -1750,6 +1751,78 @@ is limited to 64 MiB. One input can be `-` for stdin.
 Trace review is advisory. Successful analysis exits 0. Incompatible
 inputs, explicit removals and `--check` in this mode exit 2. Verify a
 proposed change in a disposable build before editing the project.
+
+## Following libraries into an image
+
+`bst-sbom` builds an offline evidence report for **one final image**. Supply
+a tar checkout with the bytes you intend to ship. The command scans the
+archive without extracting or running any of its members. Only the image
+determines inventory membership. Toolchain files, link inputs and uninstalled
+archives stay out of `files` unless present there.
+
+```sh
+bst artifact checkout --deps none --no-integrate --tar image.tar image.bst
+bst-sbom --image image.tar
+
+# Use the separate bst-elf command to audit every ELF root in the same tar.
+bst-elf --archive image.bst image.tar --json > elf.json
+bst-sbom --image image.tar --elf elf.json --file /usr/bin/player
+```
+
+To follow a static archive, save the original link output and its map
+(`-Wl,-Map=media.map`), the exact archive used, and the post-strip file.
+For example, the following query lists shipped files reachable from the
+archive digest. Replace `--provider "$sha"` with `--file /usr/bin/player`
+to explain a file in the other direction.
+
+```sh
+sha=$(sha256sum libcodec.a | cut -d' ' -f1)
+bst-sbom --image image.tar --elf elf.json \
+    --link linked/libmedia.so media.map \
+    --archive /usr/lib/libcodec.a libcodec.a \
+    --transform strip linked/libmedia.so stripped/libmedia.so \
+    --provider "$sha" --format json
+```
+
+- Repeat `--link OUTPUT MAP` for different link outputs. The parser reads
+  nonempty input section rows in ELF LLD and GNU ld maps. A load list, a
+  zero-size section or a discarded input section alone supplies no edge.
+  A mapped section can be metadata. It does not prove executable code
+  survived optimization or stripping.
+- `--archive MAP_PATH FILE` binds the exact spelling from the map to a
+  regular ar archive. Its SHA-256 and member table are read together. A
+  missing binding or duplicate member name cannot supply a provider path.
+  An absent named member in a supplied archive is an input error.
+- `--transform strip BEFORE AFTER` and `--transform objcopy BEFORE AFTER`
+  connect file digests across transformations. Equal contents already
+  match by digest. Map/output pairs, archive bindings and transformations
+  are caller assertions. Retain the original build evidence for review.
+- With a single link, add `--trace media.jsonl --consumer media.bst` to
+  show which staged provider supplied each recorded archive open. The
+  journal records path observations. Byte identity and linkage require
+  separate evidence.
+- Use `--elf -` to read JSON on stdin. The report must come from a single
+  image owner. Paths and file digests are checked against the archive.
+  Resolution follows the recorded loader profile in each root's own
+  context. The command never infers a requirement from a basename or
+  command-line option. Plugins remain visible without assuming `dlopen`.
+
+JSON always retains the inventory and evidence tables. `inventory_sha256`
+identifies the sorted non-directory entries, including contents, link
+targets, modes and ownership. It excludes tar order, timestamps and
+optional provenance annotations. `selection.matches`
+lists one witness per matching shipped path for `--provider`. For `--file`
+it lists incoming evidence for that path. Edge references identify image
+paths or zero-based entries in `members`, `transforms` and `requirements`.
+Symlinks are inventory entries. Query the actual regular ELF path to inspect
+its dependencies. `coverage` shows unaudited ELF roots, unresolved
+requirements and unbound or ambiguous members. A partial report can have
+zero matches. Review coverage before using negative results.
+
+Each map and ELF report is limited to 64 MiB. The inventory is held in
+memory. Use trusted archive sizes. See the [link evidence design](BUILD_TRACE.md#p18-where-did-the-library-go)
+and the [Linux fixture](benchmarks/sbom_live.py). The current output is
+an evidence report. SPDX export and cross-image comparisons remain planned.
 
 ## Planning local builds
 
