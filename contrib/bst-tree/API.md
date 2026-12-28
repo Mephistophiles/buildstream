@@ -1,0 +1,197 @@
+# Python API and JSON contracts
+
+Use [`bst_tree.api`](src/bst_tree/api.py) from Python. From other languages,
+run an installed command and consume the [JSON schemas](src/bst_tree/report-schemas.json).
+The [executable examples](tests/contracts/cases.json) pair exact arguments
+and exit codes with expected values at JSON Pointers. Each example runs
+relative to [the fixtures directory](tests/contracts).
+
+## Version policy
+
+- `bst_tree.api.API_VERSION` is **1**. Within that major version, supported
+  imports, documented calls and their meaning remain available. New names
+  and optional arguments can be added. Import public names explicitly.
+  Implementation modules, private helpers and UI classes may change.
+- Choose the JSON contract by **executable name and integer `format_version`**.
+  Snapshot versions 1, 2 and 3 are supported. All other reports use version 1.
+  An API version, a distribution version and a packed snapshot's
+  `storage_version` are separate numbers.
+- Producers can add optional report fields. Consumers should read the fields
+  they use, tolerate additional report evidence and reject unknown versions.
+  Removing a documented field, changing its type, units or meaning, or
+  changing a required discriminator requires a new report version. Preserve
+  the old contract fixtures when adding a version.
+- Exact text, translated diagnostics, object key order, whitespace, example
+  filenames and measured timings are outside the contract. Array order
+  matters for dependency paths, ordered builds and chronological series.
+  Compare elements by full junction-qualified name. A group ID identifies
+  a cause within one report only.
+
+## Python interface
+
+The base installation works offline without BuildStream, Textual, CAS
+or a JSON Schema validator. Live capture runs the external `bst` command.
+Use Python 3.10 or later.
+
+```python
+from bst_tree import api
+
+if api.API_VERSION != 1:
+    raise RuntimeError("Unsupported bst_tree API")
+
+before = api.read_snapshot("before.json")
+after = api.read_snapshot("after.bstsnap")
+delta = api.compare(before, after)
+print(delta["summary"])
+
+closure = api.SemanticDiff(before, after).report("run")
+if api.has_semantic_changes(closure):
+    print(closure["targets"])
+
+result = api.lint(after, api.policy(), baseline=before, fail_on="warning")
+raise SystemExit(int(result["failed"]))
+```
+
+The following names are exported from `bst_tree.api`. Pass sequences of
+element names for `targets` and use keyword arguments for options. Omitted
+targets normally use the snapshot roots. Comparisons use common roots and
+report changes to the requested target set where applicable.
+
+| Public calls | Result and conventions |
+| --- | --- |
+| `capture(targets, directory=None, options=(), *, detailed=False, cache_state=False, provenance=False, history=False)` | Live strict `Graph`. Project options are name/value pairs. History requires provenance. `timeout` and `output_limit` bound each subprocess. |
+| `read_snapshot(path, *, level="full")`, `write_snapshot(graph, path, *, storage=None)` | Read a `Graph` or write it atomically. `"-"` uses standard streams. Levels are `graph`, `details` and `full`. Storage choices are `json`, `gzip` and `packed`. |
+| `Graph.from_dict(data)`, `graph.as_dict()`, `graph.format_version` | Validate a decoded snapshot, get its JSON representation, or inspect its loaded version. Use full reads for conversion. Writing a projection omits the unloaded evidence. |
+| `graph.scoped(scope)`, `graph.paths_to(element)`, `graph.edge_evidence(parent, child)` | Scoped graph, one shortest path per reaching root, or a declaration with roles and optional origin. |
+| `query_graph(graph, command, *, scope="all", ...)` | `tree` accepts `match`. `rdeps` accepts `direct`. All except `tree` require `element`. `path`, `chains` and `rebuild` also require `source`. `chains` accepts a positive `max_chains`. |
+| `compare(old, new, fields=None)`, `has_changes(delta)` | Declared graph difference and its CI predicate. |
+| `SemanticDiff(old, new, targets=None).report(scope="all")`, `has_semantic_changes(report)` | Closure comparison and its CI predicate. Optional `show_all` includes unchanged members. |
+| `explain_keys(old, new, *, history=False, grouped=False, ...)`, `explain_why(graph, element, *, targets=None, scope="all")` | Candidate key-change evidence or dependency paths and introducing declarations. |
+| `consumers(graph, element)`, `compare_impact(old, new)`, `removal_impact(graph, ...)`, `has_impact(report)` | Impact reports and their CI predicate. Pass `targets` and `scope` to select a view. |
+| `simulate(graph, *, targets=None, remove=(), remove_edges=(), remove_roles=())` | Graph with in-memory edits. Edges are pairs. Role edits are triples of consumer, dependency and `build` or `run`. The result clears cache observations. |
+| `policy(path=None)`, `lint(graph, rules, targets=None, fail_on="error", *, baseline=None, history=None, sizes=None)` | Load policy rules and evaluate them. `sizes` takes a pair of `read_sizes(path)` results, baseline first. Use `failed` for CI. |
+| `read_history(path)`, `estimate(elements, history)` | Validated measurement rows and estimates from successful job medians. Pass the rows as `history` to planners and optimizers. |
+| `plan(graph, targets=None, *, deps="run", cold=False, retry_failed=False, history=None, jobs=None)` | Predicted jobs and optional timing. Capture cache state or request a cold plan. A worker count requires history. |
+| `analyze_runs(pairs, ...)`, `audit(pairs, ...)` | Timing and cache reports. Supply chronological pairs of snapshot paths and distinct main log paths. |
+| `optimize(graph, targets=None, ...)`, `trends(paths, targets=(), ...)` | Single-graph rankings or trends across ordered strict snapshots. Both accept `history`, `limit`, `explain` and explicit removals. Single graphs support `suggest=True` or `suggest_build=consumer`. |
+| `report_schema(command, version=1)` | An independent JSON Schema document with local references. Unknown executable/version pairs raise `ValueError`. |
+
+A graph exposes `targets`, `metadata`, `nodes` and `edges`. Edges map
+`(consumer, dependency)` to a frozen set containing `build`, `run` or both.
+`details`, `provenance` and `cache_state` can be `None`. Treat graphs and
+their nested values as read-only. Scoped graphs and simulations may share
+unchanged data. Simulations retain nodes that can still serve other targets.
+They cannot predict new cache keys or prove that removing a dependency is safe.
+
+The scope `all` follows both roles. The scope `run` follows runtime edges.
+The scope `build` takes one build edge followed by zero or more runtime
+edges. Paths include both endpoints. For a filtered tree or reverse query,
+the embedded graph may be empty. A stored snapshot requires a nonempty
+graph and valid targets.
+
+Python calls return data. Catch `ValueError`
+for invalid data, unsupported versions and failed analyses, and `OSError`
+for file access failures. Keep programmer errors visible. Pass valid names,
+scopes and positive limits. Some analyses require an acyclic graph.
+
+## Validating reports
+
+The bundled document uses JSON Schema Draft 2020-12. Select an entry
+such as `#/$defs/bst-lint-v1` relative to the **whole** document to resolve
+references to shared definitions. The root accepts any published report.
+Use a command-specific entry for CI. The Python helper selects it for you.
+For this example install `jsonschema>=4.18,<5` separately or use the test extra.
+
+```python
+import json
+import subprocess
+
+from jsonschema import Draft202012Validator
+from bst_tree.api import report_schema
+
+result = subprocess.run(
+    ["bst-lint", "--snapshot", "after.json", "--baseline", "before.json",
+     "--fail-on", "warning", "--format", "json"],
+    text=True, capture_output=True,
+)
+if result.returncode not in (0, 1):
+    raise SystemExit(result.stderr or "bst-lint failed")
+report = json.loads(result.stdout)
+version = report["format_version"]
+if type(version) is not int or version != 1:
+    raise ValueError("Unsupported lint report version")
+Draft202012Validator(report_schema("bst-lint", 1)).validate(report)
+if int(report["failed"]) != result.returncode:
+    raise RuntimeError("Inconsistent lint result")
+raise SystemExit(result.returncode)
+```
+
+The schemas describe the wire format. Readers also check invariants such
+as valid edge endpoints, complete input coverage, cache-state identities
+and consistency between plan groups and job actions. JSON Schema treats
+`1.0` as integral. Python readers require the version token to decode as
+an integer. Validate it explicitly when consuming untrusted input.
+
+## Report families and exit status
+
+Use `--format json` for reports. `bst-snapshot` and `bst-build-history`
+already write JSON by default. For a compressed snapshot, first export it
+with `bst-snapshot --from-snapshot FILE --format json`. `bst-browse` and
+`bst-review` are terminal applications with no report schema.
+
+Success is **0**. Status **1** is a query or policy result described below.
+Status **2** indicates invalid arguments, invalid input, a failed operation or
+incomplete evidence where specified. A JSON document is not guaranteed on
+status 2. Status **3** indicates a truncated chain search. An interrupted
+command normally exits **130**. Keep diagnostics on stderr separate from stdout.
+For commands with `--check`, omit the flag for an informational report.
+
+| Executable | Identifying fields and primary data | Nonzero result beyond ordinary errors |
+| --- | --- | --- |
+| `bst-snapshot` | `targets`, `nodes`, `edges`, `metadata`. v2 adds `details`. v3 adds `provenance`. Optional `cache_state` at any version. | None |
+| `bst-print` / `bst-rdeps` | `query` is `tree` or `rdeps`. `roots` and `graph` describe the selected view. Reverse output also lists `consumers`. | Empty view succeeds |
+| `bst-path` / `bst-paths` | `path` or `paths` with `paths[].nodes` and typed `edges` | `bst-path` exits 1 for no path. An empty `bst-paths` result succeeds. |
+| `bst-chains` | `chains` with `paths`, `max_chains` and `truncated` | 1 for no path, 3 with partial paths when truncated |
+| `bst-rebuild-select` | `rebuild` with dependency-first `elements`, `edges` and optional `estimate` | 1 for no selection |
+| `bst-why` | `why` with per-target `reachable`, roles and scoped paths | 1 when no requested target reaches the element |
+| `bst-graph-diff` | `snapshot_versions`, `metadata`, `nodes`, `edges` and `summary` | `--check` exits 1 on selected fields, edges, nodes or targets changing |
+| `bst-closure-diff` | `comparison` is `semantic`. Check `scope`, `targets` and `summary`. | `--check` exits 1 on membership, role or target changes. A retained route alone succeeds. |
+| `bst-key-explain` | `records`, `warnings` and optional `groups`. Also embedded as `explanation` in diffs. | `--check` uses the selected declared graph changes |
+| `bst-impact` | `impact` with `mode` set to `consumers`, `compare` or `simulate` | `--check` exits 1 for affected targets, membership or observed key changes |
+| `bst-lint` | `lint` with `failed`, `findings`, optional `baseline` and `metrics` | 1 when the configured threshold is reached. With a baseline only new violations count. |
+| `bst-optimize` | `optimize` with rankings, optional `suggestions` and `scenario`, or `optimize-series` with `intervals` | `--check` exits 1 for redundant roles on the original single graph |
+| `bst-build-history` | `measurements` of successful build jobs | Empty history is valid and produces a warning for unrecognized input |
+| `bst-plan` | `plan` with job groups, `complete`, optional `estimate` and `actual`. `--run` emits `build-timing` with ordered `runs`. | `--check` exits 1 for pending or incomplete plans, inconsistent actuals or incomplete run evidence |
+| `bst-cache-audit` | `cache-audit` with `runs`, `ranking`, `issues` and `summary` | `--check` exits 1 for a nonempty `issues` array |
+| `bst-du` | `size` with `total`, per-element metrics and `coverage` | 1 for a complete total over `--check-max`, 2 for incomplete coverage even with partial JSON |
+| `bst-inputs` / `bst-source-files` / `bst-artifact-files` | `inspect` with `section` set to `build`, `sources` or `artifacts` | None |
+| `bst-origin` | `input-provenance` with selected `elements[].entries` and `unavailable_references` | 2 with partial JSON when referenced evidence is unavailable |
+
+## Unknown values and measurements
+
+- A missing optional section means it was not requested or captured.
+  `null` means the value is unavailable or inapplicable. A measured **0**
+  is valid. Empty lists can be complete. Never replace a missing duration
+  or byte count with zero to pass a gate.
+- Time is in seconds. `resolution_seconds` describes measurement precision.
+  `covered` counts timed jobs. `known_seconds` is the measured subtotal.
+  `serial_seconds` needs full coverage. An empty selection costs zero.
+  `critical_path_seconds` and `scheduled_seconds` can be unknown even
+  when a plan is complete. Signed savings compare before minus after.
+- `bst-plan --run` can have an observed path but no prediction or timeline.
+  Read `missing_history`, `issues` and `timeline_unavailable`. Cache
+  availability is a fraction from 0 to 1, or null without eligible entries.
+  A prefix match and a full key match carry different evidence.
+- Sizes are bytes. `known_file_bytes` can be zero when `file_bytes` is
+  unknown. Require `coverage.complete` for a size budget.
+- A null key cannot establish a key change. Simulation reports have no
+  observed key evidence. A null YAML origin means the location is unknown.
+  Missing paths use null for a singular path and an empty array for a list.
+  In graph diffs a missing side is null. In closure changes the absent
+  role set is an empty array.
+
+Run `python3 -m pytest -q tests/test_contracts.py` from `contrib/bst-tree`
+after the [development install](README.md#development). Keep the installed
+executables from that environment on PATH. The suite runs offline, including
+the history-to-plan and size-to-lint pipelines. Inspection tests use a
+controlled project inspector. Live BuildStream coverage runs separately in CI.

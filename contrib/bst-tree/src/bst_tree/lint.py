@@ -284,6 +284,8 @@ def _sort_key(item):
 
 
 def check(graph, rules, targets=None, fail_on="error", *, baseline=None, history=None, sizes=None):
+    if fail_on not in ("error", "warning", "never"):
+        raise ValueError(f"Unknown lint failure threshold: {fail_on}")
     roots = sorted(set(graph.targets if targets is None else targets))
     missing = set(roots) - graph.nodes.keys()
     if missing or not roots:

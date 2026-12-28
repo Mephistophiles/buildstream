@@ -1,0 +1,132 @@
+[
+  {
+    "argv": ["bst-snapshot", "--from-snapshot", "before.json"],
+    "exit": 0,
+    "expect": {"/nodes/app.bst/key": null, "/edges/0/types": ["build"]}
+  },
+  {
+    "argv": ["bst-print", "--snapshot", "after.json", "--match", "absent", "--format", "json"],
+    "exit": 0,
+    "expect": {"/matches": [], "/graph/nodes": {}, "/graph/targets": []}
+  },
+  {
+    "argv": ["bst-rdeps", "lib.bst", "--snapshot", "after.json", "--direct", "--format", "json"],
+    "exit": 0,
+    "expect": {"/consumers": ["app.bst", "tool.bst"]}
+  },
+  {
+    "argv": ["bst-path", "app.bst", "lib.bst", "--snapshot", "after.json", "--format", "json"],
+    "exit": 0,
+    "expect": {"/paths/0/nodes": ["app.bst", "lib.bst"], "/paths/0/edges/0/types": ["build", "run"]}
+  },
+  {
+    "argv": ["bst-path", "lib.bst", "app.bst", "--snapshot", "after.json", "--format", "json"],
+    "exit": 1,
+    "expect": {"/paths": []}
+  },
+  {
+    "argv": ["bst-paths", "tool.bst", "--snapshot", "after.json", "--scope", "run", "--format", "json"],
+    "exit": 0,
+    "expect": {"/in_scope": false, "/paths": []}
+  },
+  {
+    "argv": ["bst-chains", "app.bst", "lib.bst", "--snapshot", "after.json", "--max-chains", "1", "--format", "json"],
+    "exit": 3,
+    "expect": {"/truncated": true, "/max_chains": 1, "/paths/0/target": "app.bst"}
+  },
+  {
+    "argv": ["bst-why", "app.bst", "--target", "lib.bst", "--snapshot", "after.json", "--format", "json"],
+    "exit": 1,
+    "expect": {"/targets/0/reachable": false, "/targets/0/scopes/all/path": null}
+  },
+  {
+    "argv": ["bst-rebuild-select", "app.bst", "lib.bst", "--snapshot", "after.json", "--build-history", "history.json", "--format", "json"],
+    "exit": 0,
+    "expect": {"/elements": ["lib.bst", "tool.bst", "app.bst"], "/cache_checked": false, "/estimate/known_seconds": 2, "/estimate/serial_seconds": null}
+  },
+  {
+    "argv": ["bst-graph-diff", "before.json", "after.json", "--explain", "--check", "--format", "json"],
+    "exit": 1,
+    "expect": {"/summary/edges_added": 1, "/edges/0/old": null, "/explanation/records/0/keys_resolved": false}
+  },
+  {
+    "argv": ["bst-closure-diff", "before.json", "after.json", "--check", "--format", "json"],
+    "exit": 1,
+    "expect": {"/summary/role_changed": 1, "/targets/0/changes/0/old": ["build"], "/targets/0/changes/0/new": ["build", "run"]}
+  },
+  {
+    "argv": ["bst-closure-diff", "before.json", "after.json", "--scope", "build", "--check", "--format", "json"],
+    "exit": 0,
+    "expect": {"/summary/retained": 1, "/summary/added": 0}
+  },
+  {
+    "argv": ["bst-key-explain", "before.json", "after.json", "--group-by", "cause", "--check", "--format", "json"],
+    "exit": 1,
+    "expect": {"/groups/0/evidence/kind": "edge", "/records/0/group_ids": [1]}
+  },
+  {
+    "argv": ["bst-impact", "lib.bst", "--snapshot", "after.json", "--check", "--format", "json"],
+    "exit": 1,
+    "expect": {"/mode": "consumers", "/affected_targets": ["app.bst"]}
+  },
+  {
+    "argv": ["bst-impact", "--snapshot", "after.json", "--remove-role", "app.bst", "lib.bst", "build", "--check", "--format", "json"],
+    "exit": 0,
+    "expect": {"/mode": "simulate", "/targets/0/observed_keys": null, "/targets/0/scopes/build/removed": []}
+  },
+  {
+    "argv": ["bst-impact", "--compare", "before.json", "after.json", "--check", "--format", "json"],
+    "exit": 1,
+    "expect": {"/targets/0/observed_keys/unknown": ["app.bst"], "/targets/0/scopes/run/added": ["lib.bst"]}
+  },
+  {
+    "argv": ["bst-lint", "--baseline", "before.json", "--snapshot", "after.json", "--fail-on", "warning", "--format", "json"],
+    "exit": 1,
+    "expect": {"/failed": true, "/baseline/new": 1, "/findings/0/type": "redundant-dependency", "/findings/0/scope": "build"}
+  },
+  {
+    "argv": ["bst-lint", "--baseline", "after.json", "--snapshot", "after.json", "--fail-on", "warning", "--format", "json"],
+    "exit": 0,
+    "expect": {"/failed": false, "/baseline/new": 0, "/baseline/existing/0/id": "redundant", "/findings": []}
+  },
+  {
+    "argv": ["bst-optimize", "--snapshot", "after.json", "--suggest", "--check", "--build-history", "history.json", "--format", "json"],
+    "exit": 1,
+    "expect": {"/suggestions/edits/0/remaining": ["run"], "/scenario/avoided/serial_seconds": 0, "/scenario/critical_path_saved_seconds": null}
+  },
+  {
+    "argv": ["bst-optimize", "--series", "before.json", "after.json", "--format", "json"],
+    "exit": 0,
+    "expect": {"/query": "optimize-series", "/intervals/0/unresolved": 1, "/span_days": null}
+  },
+  {
+    "argv": ["bst-build-history", "build.log"],
+    "exit": 0,
+    "expect": {"/measurements/0/element": "lib.bst", "/measurements/0/seconds": 0, "/measurements/0/resolution_seconds": 1}
+  },
+  {
+    "argv": ["bst-plan", "--snapshot", "after.json", "--build-history", "history.json", "--check", "--format", "json"],
+    "exit": 1,
+    "expect": {"/complete": true, "/estimate/covered": 2, "/estimate/missing": ["app.bst"], "/estimate/elements/lib.bst/median_seconds": 0, "/estimate/serial_seconds": null}
+  },
+  {
+    "argv": ["bst-plan", "--run", "after.json", "build.log", "--check", "--format", "json"],
+    "exit": 0,
+    "expect": {"/query": "build-timing", "/complete": true, "/runs/0/predicted": null, "/runs/0/observed/seconds": 5, "/runs/0/timeline": null}
+  },
+  {
+    "argv": ["bst-cache-audit", "--run", "after.json", "build.log", "--check", "--format", "json"],
+    "exit": 0,
+    "expect": {"/issues": [], "/summary/local_availability": 0, "/summary/builds": 3, "/summary/build_seconds": 5}
+  },
+  {
+    "argv": ["bst-origin", "--from-report", "provenance.json", "--format", "json"],
+    "exit": 2,
+    "expect": {"/elements/0/unavailable_references/0/path": "/vars/flags"}
+  },
+  {
+    "argv": ["bst-du", "--snapshot", "after.json", "--archive", "app.bst", "missing.tar", "--format", "json"],
+    "exit": 2,
+    "expect": {"/coverage/complete": false, "/total/file_bytes": null, "/total/known_file_bytes": 0}
+  }
+]

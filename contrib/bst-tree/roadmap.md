@@ -202,6 +202,9 @@ They share the `bst_tree` Python package and snapshot formats. See the
 
 ## P14 — Public API and JSON stability
 
-- [ ] Define the supported Python interfaces and document versioned report
-  schemas, exit statuses and conventions for unknown measurements.
-- [ ] Add contract fixtures for independent tools and their CI consumers.
+- [x] Publish [Python API v1](API.md#python-interface) and
+  [versioned JSON schemas](src/bst_tree/report-schemas.json) for all 22
+  headless tools. Document exit statuses, partial reports and unknown measurements.
+- [x] Run [contract fixtures](tests/contracts/cases.json) against installed
+  commands and test independent Python imports, saved plan comparisons and
+  size budgets. Verify that headless wheels include the schemas.

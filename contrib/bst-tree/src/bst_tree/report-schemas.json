@@ -1,0 +1,1697 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "BuildStream dependency analysis reports",
+  "anyOf": [
+    {"$ref": "#/$defs/bst-snapshot-v1"},
+    {"$ref": "#/$defs/bst-snapshot-v2"},
+    {"$ref": "#/$defs/bst-snapshot-v3"},
+    {"$ref": "#/$defs/bst-build-history-v1"},
+    {"$ref": "#/$defs/bst-print-v1"},
+    {"$ref": "#/$defs/bst-rdeps-v1"},
+    {"$ref": "#/$defs/bst-paths-v1"},
+    {"$ref": "#/$defs/bst-path-v1"},
+    {"$ref": "#/$defs/bst-chains-v1"},
+    {"$ref": "#/$defs/bst-rebuild-select-v1"},
+    {"$ref": "#/$defs/bst-why-v1"},
+    {"$ref": "#/$defs/bst-impact-v1"},
+    {"$ref": "#/$defs/bst-key-explain-v1"},
+    {"$ref": "#/$defs/bst-graph-diff-v1"},
+    {"$ref": "#/$defs/bst-closure-diff-v1"},
+    {"$ref": "#/$defs/bst-lint-v1"},
+    {"$ref": "#/$defs/bst-plan-v1"},
+    {"$ref": "#/$defs/bst-cache-audit-v1"},
+    {"$ref": "#/$defs/bst-optimize-v1"},
+    {"$ref": "#/$defs/bst-du-v1"},
+    {"$ref": "#/$defs/bst-inputs-v1"},
+    {"$ref": "#/$defs/bst-source-files-v1"},
+    {"$ref": "#/$defs/bst-artifact-files-v1"},
+    {"$ref": "#/$defs/bst-origin-v1"}
+  ],
+  "$defs": {
+    "seconds": {"type": ["number", "null"], "minimum": 0},
+    "elementName": {"type": "string", "minLength": 1},
+    "names": {"type": "array", "items": {"$ref": "#/$defs/elementName"}},
+    "scope": {"enum": ["all", "run", "build"]},
+    "selection": {"enum": ["all", "run", "build", "none"]},
+    "roles": {"type": "array", "items": {"enum": ["build", "run"]}, "uniqueItems": true},
+    "edgeTypes": {"type": "array", "items": {"enum": ["build", "run"]}, "uniqueItems": true, "minItems": 1},
+    "edge": {
+      "type": "object",
+      "required": ["from", "to", "types"],
+      "properties": {
+        "from": {"$ref": "#/$defs/elementName"},
+        "to": {"$ref": "#/$defs/elementName"},
+        "types": {"$ref": "#/$defs/edgeTypes"}
+      }
+    },
+    "edgeEvidence": {
+      "type": "object",
+      "required": ["from", "to", "types", "origin"],
+      "properties": {
+        "from": {"$ref": "#/$defs/elementName"},
+        "to": {"$ref": "#/$defs/elementName"},
+        "types": {"$ref": "#/$defs/edgeTypes"},
+        "origin": {"anyOf": [{"type": "object"}, {"type": "null"}]}
+      }
+    },
+    "node": {
+      "type": "object",
+      "required": ["kind", "key", "source_info", "workspace"],
+      "properties": {
+        "kind": {"type": "string"},
+        "key": {"type": ["string", "null"]},
+        "source_info": {"type": ["array", "null"]},
+        "workspace": {"type": "boolean"}
+      },
+      "additionalProperties": false
+    },
+    "details": {
+      "type": "object",
+      "required": ["config", "vars", "env", "public"],
+      "properties": {
+        "config": {"type": "object"},
+        "vars": {"type": "object"},
+        "env": {"type": "object"},
+        "public": {"type": "object"}
+      },
+      "additionalProperties": false
+    },
+    "variableReference": {
+      "type": "object",
+      "required": ["path", "variable"],
+      "properties": {"path": {"type": "string"}, "variable": {"type": "string"}}
+    },
+    "historyStep": {
+      "type": "object",
+      "required": ["raw", "origin", "operation", "state"],
+      "properties": {
+        "raw": {},
+        "origin": {"type": "object"},
+        "operation": {"enum": ["define", "generated", "compose-list"]},
+        "state": {"enum": ["effective", "overridden", "contributes"]},
+        "conditions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["expression", "origin"],
+            "properties": {"expression": {"type": "string"}, "origin": {"type": "object"}}
+          }
+        }
+      }
+    },
+    "inputEntry": {
+      "type": "object",
+      "required": ["path", "raw", "value", "origin", "value_available", "references"],
+      "properties": {
+        "path": {"type": "string"},
+        "raw": {},
+        "value": {},
+        "origin": {"type": "object"},
+        "value_available": {"type": "boolean"},
+        "references": {"type": "array", "items": {"$ref": "#/$defs/variableReference"}},
+        "history": {"type": "array", "items": {"$ref": "#/$defs/historyStep"}, "minItems": 1},
+        "selected": {"type": "boolean"}
+      }
+    },
+    "provenance": {
+      "type": "object",
+      "required": ["element", "entries", "history_available"],
+      "properties": {
+        "element": {"$ref": "#/$defs/elementName"},
+        "entries": {"type": "array", "items": {"$ref": "#/$defs/inputEntry"}},
+        "history_available": {"type": "boolean"},
+        "dependency_origins": {"type": "object", "additionalProperties": {"type": "object"}}
+      }
+    },
+    "graph-v1": {
+      "type": "object",
+      "required": ["format_version", "metadata", "targets", "nodes", "edges"],
+      "properties": {
+        "format_version": {"const": 1},
+        "metadata": {"type": "object"},
+        "targets": {"$ref": "#/$defs/names"},
+        "nodes": {"type": "object", "additionalProperties": {"$ref": "#/$defs/node"}},
+        "edges": {"type": "array", "items": {"$ref": "#/$defs/edge"}},
+        "cache_state": {"type": "object", "additionalProperties": {"$ref": "#/$defs/elementName"}},
+        "details": false,
+        "provenance": false
+      }
+    },
+    "bst-snapshot-v1": {
+      "allOf": [{"$ref": "#/$defs/graph-v1"}, {"properties": {"targets": {"minItems": 1}, "nodes": {"minProperties": 1}}}]
+    },
+    "graph-v2": {
+      "type": "object",
+      "required": ["format_version", "metadata", "targets", "nodes", "edges", "details"],
+      "properties": {
+        "format_version": {"const": 2},
+        "metadata": {"type": "object"},
+        "targets": {"$ref": "#/$defs/names"},
+        "nodes": {"type": "object", "additionalProperties": {"$ref": "#/$defs/node"}},
+        "edges": {"type": "array", "items": {"$ref": "#/$defs/edge"}},
+        "details": {"type": "object", "additionalProperties": {"$ref": "#/$defs/details"}},
+        "cache_state": {"type": "object", "additionalProperties": {"$ref": "#/$defs/elementName"}},
+        "provenance": false
+      }
+    },
+    "bst-snapshot-v2": {
+      "allOf": [{"$ref": "#/$defs/graph-v2"}, {"properties": {"targets": {"minItems": 1}, "nodes": {"minProperties": 1}}}]
+    },
+    "graph-v3": {
+      "type": "object",
+      "required": ["format_version", "metadata", "targets", "nodes", "edges", "details", "provenance"],
+      "properties": {
+        "format_version": {"const": 3},
+        "metadata": {"type": "object"},
+        "targets": {"$ref": "#/$defs/names"},
+        "nodes": {"type": "object", "additionalProperties": {"$ref": "#/$defs/node"}},
+        "edges": {"type": "array", "items": {"$ref": "#/$defs/edge"}},
+        "details": {"type": "object", "additionalProperties": {"$ref": "#/$defs/details"}},
+        "provenance": {"type": "object", "additionalProperties": {"$ref": "#/$defs/provenance"}},
+        "cache_state": {"type": "object", "additionalProperties": {"$ref": "#/$defs/elementName"}}
+      }
+    },
+    "bst-snapshot-v3": {
+      "allOf": [{"$ref": "#/$defs/graph-v3"}, {"properties": {"targets": {"minItems": 1}, "nodes": {"minProperties": 1}}}]
+    },
+    "graphView": {"oneOf": [{"$ref": "#/$defs/graph-v1"}, {"$ref": "#/$defs/graph-v2"}, {"$ref": "#/$defs/graph-v3"}]},
+    "measurement": {
+      "type": "object",
+      "required": ["element", "seconds"],
+      "properties": {
+        "element": {"$ref": "#/$defs/elementName"},
+        "seconds": {"type": "number", "minimum": 0},
+        "resolution_seconds": {"type": "number", "minimum": 0}
+      },
+      "additionalProperties": false
+    },
+    "bst-build-history-v1": {
+      "type": "object",
+      "required": ["format_version", "measurements"],
+      "properties": {"format_version": {"const": 1}, "measurements": {"type": "array", "items": {"$ref": "#/$defs/measurement"}}}
+    },
+    "estimate": {
+      "type": "object",
+      "required": [
+        "selected",
+        "covered",
+        "missing",
+        "single_sample",
+        "elements",
+        "known_seconds",
+        "known_min_seconds",
+        "known_max_seconds",
+        "serial_seconds"
+      ],
+      "properties": {
+        "selected": {"type": "integer", "minimum": 0},
+        "covered": {"type": "integer", "minimum": 0},
+        "missing": {"$ref": "#/$defs/names"},
+        "single_sample": {"$ref": "#/$defs/names"},
+        "elements": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "required": ["samples", "median_seconds", "min_seconds", "max_seconds"],
+            "properties": {
+              "samples": {"type": "integer", "minimum": 1},
+              "median_seconds": {"type": "number"},
+              "min_seconds": {"type": "number"},
+              "max_seconds": {"type": "number"}
+            }
+          }
+        },
+        "known_seconds": {"$ref": "#/$defs/seconds"},
+        "known_min_seconds": {"$ref": "#/$defs/seconds"},
+        "known_max_seconds": {"$ref": "#/$defs/seconds"},
+        "serial_seconds": {"$ref": "#/$defs/seconds"},
+        "critical_path_seconds": {"$ref": "#/$defs/seconds"},
+        "scheduled_seconds": {"$ref": "#/$defs/seconds"},
+        "jobs": {"type": "integer", "minimum": 1}
+      }
+    },
+    "bst-print-v1": {
+      "type": "object",
+      "required": ["format_version", "query", "scope", "requested_targets", "roots", "graph"],
+      "properties": {
+        "format_version": {"const": 1},
+        "query": {"const": "tree"},
+        "scope": {"$ref": "#/$defs/scope"},
+        "requested_targets": {"$ref": "#/$defs/names"},
+        "roots": {"$ref": "#/$defs/names"},
+        "graph": {"$ref": "#/$defs/graphView"},
+        "match": {"type": "string"},
+        "matches": {"$ref": "#/$defs/names"}
+      }
+    },
+    "bst-rdeps-v1": {
+      "type": "object",
+      "required": [
+        "format_version",
+        "query",
+        "scope",
+        "requested_targets",
+        "roots",
+        "graph",
+        "element",
+        "in_scope",
+        "direct",
+        "consumers"
+      ],
+      "properties": {
+        "format_version": {"const": 1},
+        "query": {"const": "rdeps"},
+        "scope": {"$ref": "#/$defs/scope"},
+        "requested_targets": {"$ref": "#/$defs/names"},
+        "roots": {"$ref": "#/$defs/names"},
+        "graph": {"$ref": "#/$defs/graphView"},
+        "element": {"$ref": "#/$defs/elementName"},
+        "in_scope": {"type": "boolean"},
+        "direct": {"type": "boolean"},
+        "consumers": {"$ref": "#/$defs/names"}
+      }
+    },
+    "route": {
+      "type": "object",
+      "required": ["target", "nodes", "edges"],
+      "properties": {
+        "target": {"$ref": "#/$defs/elementName"},
+        "nodes": {"$ref": "#/$defs/names"},
+        "edges": {"type": "array", "items": {"$ref": "#/$defs/edge"}}
+      }
+    },
+    "bst-paths-v1": {
+      "type": "object",
+      "required": ["format_version", "query", "scope", "requested_targets", "paths", "element", "in_scope"],
+      "properties": {
+        "format_version": {"const": 1},
+        "query": {"const": "paths"},
+        "scope": {"$ref": "#/$defs/scope"},
+        "requested_targets": {"$ref": "#/$defs/names"},
+        "paths": {"type": "array", "items": {"$ref": "#/$defs/route"}},
+        "element": {"$ref": "#/$defs/elementName"},
+        "in_scope": {"type": "boolean"}
+      }
+    },
+    "bst-path-v1": {
+      "type": "object",
+      "required": ["format_version", "query", "scope", "requested_targets", "paths", "element", "in_scope", "source"],
+      "properties": {
+        "format_version": {"const": 1},
+        "query": {"const": "path"},
+        "scope": {"$ref": "#/$defs/scope"},
+        "requested_targets": {"$ref": "#/$defs/names"},
+        "paths": {"type": "array", "items": {"$ref": "#/$defs/route"}},
+        "element": {"$ref": "#/$defs/elementName"},
+        "in_scope": {"type": "boolean"},
+        "source": {"$ref": "#/$defs/elementName"}
+      }
+    },
+    "bst-chains-v1": {
+      "type": "object",
+      "required": [
+        "format_version",
+        "query",
+        "scope",
+        "requested_targets",
+        "paths",
+        "element",
+        "in_scope",
+        "source",
+        "max_chains",
+        "truncated"
+      ],
+      "properties": {
+        "format_version": {"const": 1},
+        "query": {"const": "chains"},
+        "scope": {"$ref": "#/$defs/scope"},
+        "requested_targets": {"$ref": "#/$defs/names"},
+        "paths": {"type": "array", "items": {"$ref": "#/$defs/route"}},
+        "element": {"$ref": "#/$defs/elementName"},
+        "in_scope": {"type": "boolean"},
+        "source": {"$ref": "#/$defs/elementName"},
+        "max_chains": {"type": "integer", "minimum": 1},
+        "truncated": {"type": "boolean"}
+      }
+    },
+    "bst-rebuild-select-v1": {
+      "type": "object",
+      "required": [
+        "format_version",
+        "query",
+        "scope",
+        "requested_targets",
+        "source",
+        "element",
+        "in_scope",
+        "target",
+        "changed",
+        "elements",
+        "edges",
+        "selection",
+        "cache_checked"
+      ],
+      "properties": {
+        "format_version": {"const": 1},
+        "query": {"const": "rebuild"},
+        "scope": {"$ref": "#/$defs/scope"},
+        "requested_targets": {"$ref": "#/$defs/names"},
+        "source": {"$ref": "#/$defs/elementName"},
+        "element": {"$ref": "#/$defs/elementName"},
+        "in_scope": {"type": "boolean"},
+        "target": {"$ref": "#/$defs/elementName"},
+        "changed": {"$ref": "#/$defs/elementName"},
+        "elements": {"$ref": "#/$defs/names"},
+        "edges": {"type": "array", "items": {"$ref": "#/$defs/edge"}},
+        "selection": {"const": "all-paths"},
+        "cache_checked": {"const": false},
+        "estimate": {"$ref": "#/$defs/estimate"}
+      }
+    },
+    "whyScope": {
+      "type": "object",
+      "required": ["path", "edges", "introducers"],
+      "properties": {
+        "path": {"anyOf": [{"$ref": "#/$defs/names"}, {"type": "null"}]},
+        "edges": {"type": "array", "items": {"$ref": "#/$defs/edgeEvidence"}},
+        "introducers": {"type": "array", "items": {"$ref": "#/$defs/edgeEvidence"}}
+      }
+    },
+    "bst-why-v1": {
+      "type": "object",
+      "required": ["format_version", "query", "element", "scope", "targets"],
+      "properties": {
+        "format_version": {"const": 1},
+        "query": {"const": "why"},
+        "element": {"$ref": "#/$defs/elementName"},
+        "scope": {"$ref": "#/$defs/scope"},
+        "targets": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["target", "is_target", "reachable", "roles", "scopes"],
+            "properties": {
+              "target": {"$ref": "#/$defs/elementName"},
+              "is_target": {"type": "boolean"},
+              "reachable": {"type": "boolean"},
+              "roles": {"$ref": "#/$defs/roles"},
+              "scopes": {"type": "object", "additionalProperties": {"$ref": "#/$defs/whyScope"}}
+            }
+          }
+        }
+      }
+    },
+    "consumerScope": {
+      "type": "object",
+      "required": ["path", "direct", "transitive"],
+      "properties": {
+        "path": {"anyOf": [{"$ref": "#/$defs/names"}, {"type": "null"}]},
+        "direct": {"$ref": "#/$defs/names"},
+        "transitive": {"$ref": "#/$defs/names"}
+      }
+    },
+    "impactScope": {
+      "type": "object",
+      "required": ["before", "after", "added", "removed", "retained"],
+      "properties": {
+        "before": {"type": "integer", "minimum": 0},
+        "after": {"type": "integer", "minimum": 0},
+        "added": {"$ref": "#/$defs/names"},
+        "removed": {"$ref": "#/$defs/names"},
+        "retained": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["name", "path"],
+            "properties": {"name": {"$ref": "#/$defs/elementName"}, "path": {"$ref": "#/$defs/names"}}
+          }
+        }
+      }
+    },
+    "observedKeys": {
+      "type": "object",
+      "required": ["changed", "unknown"],
+      "properties": {
+        "changed": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["name", "old", "new"],
+            "properties": {"name": {"$ref": "#/$defs/elementName"}, "old": {"type": "string"}, "new": {"type": "string"}}
+          }
+        },
+        "unknown": {"$ref": "#/$defs/names"}
+      }
+    },
+    "removedEdge": {
+      "type": "object",
+      "required": ["from", "to", "roles"],
+      "properties": {
+        "from": {"$ref": "#/$defs/elementName"},
+        "to": {"$ref": "#/$defs/elementName"},
+        "roles": {"$ref": "#/$defs/edgeTypes"}
+      }
+    },
+    "impact-consumers": {
+      "type": "object",
+      "required": [
+        "format_version",
+        "query",
+        "mode",
+        "scope",
+        "cache_checked",
+        "element",
+        "affected_targets",
+        "observed_keys",
+        "targets"
+      ],
+      "properties": {
+        "format_version": {"const": 1},
+        "query": {"const": "impact"},
+        "mode": {"const": "consumers"},
+        "scope": {"$ref": "#/$defs/scope"},
+        "cache_checked": {"const": false},
+        "element": {"$ref": "#/$defs/elementName"},
+        "affected_targets": {"$ref": "#/$defs/names"},
+        "observed_keys": {"type": "null"},
+        "targets": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["target", "scopes"],
+            "properties": {
+              "target": {"$ref": "#/$defs/elementName"},
+              "scopes": {"type": "object", "additionalProperties": {"$ref": "#/$defs/consumerScope"}}
+            }
+          }
+        },
+        "estimate": {"$ref": "#/$defs/estimate"}
+      }
+    },
+    "impact-simulate": {
+      "type": "object",
+      "required": [
+        "format_version",
+        "query",
+        "mode",
+        "scope",
+        "cache_checked",
+        "targets_added",
+        "targets_removed",
+        "targets",
+        "removals"
+      ],
+      "properties": {
+        "format_version": {"const": 1},
+        "query": {"const": "impact"},
+        "mode": {"const": "simulate"},
+        "scope": {"$ref": "#/$defs/scope"},
+        "cache_checked": {"const": false},
+        "targets_added": {"$ref": "#/$defs/names"},
+        "targets_removed": {"$ref": "#/$defs/names"},
+        "targets": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["target", "scopes", "observed_keys"],
+            "properties": {
+              "target": {"$ref": "#/$defs/elementName"},
+              "scopes": {"type": "object", "additionalProperties": {"$ref": "#/$defs/impactScope"}},
+              "observed_keys": {"type": "null"}
+            }
+          }
+        },
+        "removals": {
+          "type": "object",
+          "required": ["elements", "edges"],
+          "properties": {
+            "elements": {"$ref": "#/$defs/names"},
+            "edges": {"type": "array", "items": {"$ref": "#/$defs/removedEdge"}}
+          }
+        },
+        "estimate": {"$ref": "#/$defs/estimate"}
+      }
+    },
+    "impact-compare": {
+      "type": "object",
+      "required": ["format_version", "query", "mode", "scope", "cache_checked", "targets_added", "targets_removed", "targets"],
+      "properties": {
+        "format_version": {"const": 1},
+        "query": {"const": "impact"},
+        "mode": {"const": "compare"},
+        "scope": {"$ref": "#/$defs/scope"},
+        "cache_checked": {"const": false},
+        "targets_added": {"$ref": "#/$defs/names"},
+        "targets_removed": {"$ref": "#/$defs/names"},
+        "targets": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["target", "scopes", "observed_keys"],
+            "properties": {
+              "target": {"$ref": "#/$defs/elementName"},
+              "scopes": {"type": "object", "additionalProperties": {"$ref": "#/$defs/impactScope"}},
+              "observed_keys": {"$ref": "#/$defs/observedKeys"}
+            }
+          }
+        },
+        "estimate": {"$ref": "#/$defs/estimate"}
+      }
+    },
+    "bst-impact-v1": {
+      "oneOf": [
+        {"$ref": "#/$defs/impact-consumers"},
+        {"$ref": "#/$defs/impact-simulate"},
+        {"$ref": "#/$defs/impact-compare"}
+      ]
+    },
+    "edgeChange": {
+      "type": "object",
+      "required": ["from", "to", "change", "old", "new"],
+      "properties": {
+        "from": {"$ref": "#/$defs/elementName"},
+        "to": {"$ref": "#/$defs/elementName"},
+        "change": {"enum": ["added", "removed", "modified"]},
+        "old": {"anyOf": [{"$ref": "#/$defs/edgeTypes"}, {"type": "null"}]},
+        "new": {"anyOf": [{"$ref": "#/$defs/edgeTypes"}, {"type": "null"}]}
+      }
+    },
+    "nodeChange": {
+      "type": "object",
+      "required": ["name", "change", "old", "new"],
+      "properties": {
+        "name": {"$ref": "#/$defs/elementName"},
+        "change": {"enum": ["added", "removed", "modified"]},
+        "old": {"anyOf": [{"type": "object"}, {"type": "null"}]},
+        "new": {"anyOf": [{"type": "object"}, {"type": "null"}]}
+      }
+    },
+    "explanation": {
+      "type": "object",
+      "required": [
+        "name",
+        "category",
+        "change",
+        "evidence",
+        "key_changed",
+        "keys_resolved",
+        "candidates",
+        "candidate_count",
+        "edges",
+        "consumers",
+        "consumer_count"
+      ],
+      "properties": {
+        "name": {"$ref": "#/$defs/elementName"},
+        "category": {"enum": ["structural", "local", "dependency", "unknown"]},
+        "change": {"enum": ["added", "removed", "modified"]},
+        "evidence": {"type": "array", "items": {"type": "string"}},
+        "key_changed": {"type": "boolean"},
+        "keys_resolved": {"type": "boolean"},
+        "candidates": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["name", "reason"],
+            "properties": {"name": {"$ref": "#/$defs/elementName"}, "reason": {"type": "string"}}
+          }
+        },
+        "candidate_count": {"type": "integer", "minimum": 0},
+        "edges": {"type": "array", "items": {"$ref": "#/$defs/edgeChange"}},
+        "consumers": {"$ref": "#/$defs/names"},
+        "consumer_count": {"type": "integer", "minimum": 0},
+        "group_ids": {"type": "array", "items": {"type": "integer", "minimum": 1}},
+        "input_changes": {"type": "array", "items": {"type": "object"}}
+      }
+    },
+    "causeGroup": {
+      "type": "object",
+      "required": ["id", "evidence", "elements", "consumers", "targets", "count"],
+      "properties": {
+        "id": {"type": "integer", "minimum": 1},
+        "evidence": {"type": "object"},
+        "elements": {"$ref": "#/$defs/names"},
+        "consumers": {"$ref": "#/$defs/names"},
+        "targets": {"$ref": "#/$defs/names"},
+        "count": {"type": "integer", "minimum": 0}
+      }
+    },
+    "bst-key-explain-v1": {
+      "type": "object",
+      "required": ["format_version", "summary", "records", "warnings", "related_limit", "history_requested"],
+      "properties": {
+        "format_version": {"const": 1},
+        "summary": {"type": "object", "additionalProperties": {"type": "integer", "minimum": 0}},
+        "records": {"type": "array", "items": {"$ref": "#/$defs/explanation"}},
+        "warnings": {"type": "array", "items": {"type": "string"}},
+        "related_limit": {"type": ["integer", "null"], "minimum": 0},
+        "history_requested": {"type": "boolean"},
+        "groups": {"type": "array", "items": {"$ref": "#/$defs/causeGroup"}},
+        "unexplained": {"$ref": "#/$defs/names"},
+        "multiple": {"$ref": "#/$defs/names"},
+        "context_changes": {"type": "object"}
+      }
+    },
+    "bst-graph-diff-v1": {
+      "type": "object",
+      "required": ["format_version", "snapshot_versions", "summary", "nodes", "edges", "metadata"],
+      "properties": {
+        "format_version": {"const": 1},
+        "snapshot_versions": {
+          "type": "object",
+          "required": ["old", "new"],
+          "properties": {"old": {"enum": [1, 2, 3]}, "new": {"enum": [1, 2, 3]}}
+        },
+        "summary": {
+          "type": "object",
+          "required": ["nodes_added", "nodes_removed", "nodes_modified", "edges_added", "edges_removed", "edges_modified"],
+          "properties": {
+            "nodes_added": {"type": "integer", "minimum": 0},
+            "nodes_removed": {"type": "integer", "minimum": 0},
+            "nodes_modified": {"type": "integer", "minimum": 0},
+            "edges_added": {"type": "integer", "minimum": 0},
+            "edges_removed": {"type": "integer", "minimum": 0},
+            "edges_modified": {"type": "integer", "minimum": 0}
+          }
+        },
+        "nodes": {"type": "array", "items": {"$ref": "#/$defs/nodeChange"}},
+        "edges": {"type": "array", "items": {"$ref": "#/$defs/edgeChange"}},
+        "metadata": {"type": "object"},
+        "explanation": {"$ref": "#/$defs/bst-key-explain-v1"}
+      }
+    },
+    "closureSummary": {
+      "type": "object",
+      "required": ["added", "removed", "retained", "role_changed", "unchanged"],
+      "properties": {
+        "added": {"type": "integer", "minimum": 0},
+        "removed": {"type": "integer", "minimum": 0},
+        "retained": {"type": "integer", "minimum": 0},
+        "role_changed": {"type": "integer", "minimum": 0},
+        "unchanged": {"type": "integer", "minimum": 0}
+      }
+    },
+    "closureChange": {
+      "type": "object",
+      "required": ["name", "change", "old", "new"],
+      "properties": {
+        "name": {"$ref": "#/$defs/elementName"},
+        "change": {"enum": ["added", "removed", "retained", "role_changed", "unchanged"]},
+        "old": {"$ref": "#/$defs/roles"},
+        "new": {"$ref": "#/$defs/roles"}
+      }
+    },
+    "closureTarget": {
+      "type": "object",
+      "required": ["target", "summary", "changes"],
+      "properties": {
+        "target": {"$ref": "#/$defs/elementName"},
+        "summary": {"$ref": "#/$defs/closureSummary"},
+        "changes": {"type": "array", "items": {"$ref": "#/$defs/closureChange"}},
+        "by_role": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "required": ["summary", "changes"],
+            "properties": {
+              "summary": {"$ref": "#/$defs/closureSummary"},
+              "changes": {"type": "array", "items": {"$ref": "#/$defs/closureChange"}}
+            }
+          }
+        }
+      }
+    },
+    "bst-closure-diff-v1": {
+      "type": "object",
+      "required": [
+        "format_version",
+        "comparison",
+        "scope",
+        "summary",
+        "targets_added",
+        "targets_removed",
+        "targets",
+        "related_limit",
+        "snapshot_totals",
+        "declared_edge_count",
+        "declared_edges",
+        "notes"
+      ],
+      "properties": {
+        "format_version": {"const": 1},
+        "comparison": {"const": "semantic"},
+        "scope": {"$ref": "#/$defs/scope"},
+        "summary": {"$ref": "#/$defs/closureSummary"},
+        "targets_added": {"$ref": "#/$defs/names"},
+        "targets_removed": {"$ref": "#/$defs/names"},
+        "targets": {"type": "array", "items": {"$ref": "#/$defs/closureTarget"}},
+        "related_limit": {"type": ["integer", "null"], "minimum": 0},
+        "snapshot_totals": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "required": ["summary", "changes"],
+            "properties": {
+              "summary": {
+                "type": "object",
+                "required": ["added", "removed"],
+                "properties": {"added": {"type": "integer", "minimum": 0}, "removed": {"type": "integer", "minimum": 0}}
+              },
+              "changes": {"type": "array", "items": {"$ref": "#/$defs/closureChange"}}
+            }
+          }
+        },
+        "declared_edge_count": {"type": "integer", "minimum": 0},
+        "declared_edges": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["from", "to", "old", "new"],
+            "properties": {
+              "from": {"$ref": "#/$defs/elementName"},
+              "to": {"$ref": "#/$defs/elementName"},
+              "old": {"$ref": "#/$defs/roles"},
+              "new": {"$ref": "#/$defs/roles"}
+            }
+          }
+        },
+        "notes": {"type": "array", "items": {"type": "string"}},
+        "summary_by_role": {"type": "object", "additionalProperties": {"$ref": "#/$defs/closureSummary"}},
+        "nested_closure_count": {"type": "integer", "minimum": 0},
+        "nested_closures": {"type": "array", "items": {"type": "object"}},
+        "explanation": {"$ref": "#/$defs/bst-key-explain-v1"}
+      }
+    },
+    "growthMetric": {
+      "type": "object",
+      "required": [
+        "id",
+        "type",
+        "severity",
+        "target",
+        "scope",
+        "unit",
+        "before",
+        "after",
+        "delta",
+        "relative",
+        "limit",
+        "exceeded"
+      ],
+      "properties": {
+        "id": {"type": "string"},
+        "type": {"type": "string"},
+        "severity": {"enum": ["warning", "error"]},
+        "target": {"$ref": "#/$defs/elementName"},
+        "scope": {"$ref": "#/$defs/scope"},
+        "unit": {"type": "string"},
+        "before": {"type": "number"},
+        "after": {"type": "number"},
+        "delta": {"type": "number"},
+        "relative": {"type": "boolean"},
+        "limit": {"type": "number"},
+        "exceeded": {"type": "boolean"}
+      }
+    },
+    "finding": {
+      "oneOf": [
+        {"$ref": "#/$defs/growthMetric"},
+        {
+          "type": "object",
+          "required": ["id", "type", "severity", "target", "scope", "from", "to", "path", "types", "origin"],
+          "properties": {
+            "id": {"type": "string"},
+            "type": {"type": "string"},
+            "severity": {"enum": ["warning", "error"]},
+            "target": {"$ref": "#/$defs/elementName"},
+            "scope": {"$ref": "#/$defs/scope"},
+            "from": {"$ref": "#/$defs/elementName"},
+            "to": {"$ref": "#/$defs/elementName"},
+            "path": {"$ref": "#/$defs/names"},
+            "types": {"$ref": "#/$defs/edgeTypes"},
+            "origin": {"anyOf": [{"type": "object"}, {"type": "null"}]},
+            "changed_edge": {"anyOf": [{"$ref": "#/$defs/edgeEvidence"}, {"type": "null"}]}
+          }
+        }
+      ]
+    },
+    "bst-lint-v1": {
+      "type": "object",
+      "required": ["format_version", "query", "targets", "applied", "fail_on", "failed", "summary", "findings"],
+      "properties": {
+        "format_version": {"const": 1},
+        "query": {"const": "lint"},
+        "targets": {"$ref": "#/$defs/names"},
+        "applied": {"type": "object", "additionalProperties": {"$ref": "#/$defs/names"}},
+        "fail_on": {"enum": ["error", "warning", "never"]},
+        "failed": {"type": "boolean"},
+        "summary": {
+          "type": "object",
+          "required": ["error", "warning"],
+          "properties": {"error": {"type": "integer", "minimum": 0}, "warning": {"type": "integer", "minimum": 0}}
+        },
+        "findings": {"type": "array", "items": {"$ref": "#/$defs/finding"}},
+        "baseline": {
+          "type": "object",
+          "required": ["new", "existing", "resolved"],
+          "properties": {
+            "new": {"type": "integer", "minimum": 0},
+            "existing": {"type": "array", "items": {"$ref": "#/$defs/finding"}},
+            "resolved": {"type": "array", "items": {"$ref": "#/$defs/finding"}}
+          }
+        },
+        "metrics": {"type": "array", "items": {"$ref": "#/$defs/growthMetric"}}
+      }
+    },
+    "planElement": {
+      "type": "object",
+      "required": ["key", "state", "action", "required_by", "via"],
+      "properties": {
+        "key": {"type": ["string", "null"]},
+        "state": {"type": ["string", "null"]},
+        "action": {"enum": ["build", "blocked", "unknown", "cached"]},
+        "required_by": {"type": ["string", "null"]},
+        "via": {"type": "string"}
+      }
+    },
+    "actualJob": {
+      "type": "object",
+      "required": [
+        "outcome",
+        "predicted",
+        "key_mismatch",
+        "observed_key",
+        "build_count",
+        "build_seconds",
+        "pull_count",
+        "pull_seconds",
+        "last_status"
+      ],
+      "properties": {
+        "outcome": {"enum": ["matched", "unexpected", "key_mismatch", "pulled", "failed", "skipped", "unobserved"]},
+        "predicted": {"type": "string"},
+        "key_mismatch": {"type": "boolean"},
+        "observed_key": {"type": ["string", "null"]},
+        "build_count": {"type": "integer", "minimum": 0},
+        "build_seconds": {"$ref": "#/$defs/seconds"},
+        "pull_count": {"type": "integer", "minimum": 0},
+        "pull_seconds": {"$ref": "#/$defs/seconds"},
+        "last_status": {"type": ["string", "null"]}
+      }
+    },
+    "actual": {
+      "type": "object",
+      "required": [
+        "session",
+        "plan_complete",
+        "elapsed_seconds",
+        "consistent",
+        "elements",
+        "matched",
+        "key_mismatch",
+        "unexpected",
+        "failed",
+        "skipped",
+        "unobserved",
+        "pulled"
+      ],
+      "properties": {
+        "session": {"enum": ["success", "partial", "failed"]},
+        "plan_complete": {"type": "boolean"},
+        "elapsed_seconds": {"$ref": "#/$defs/seconds"},
+        "consistent": {"type": "boolean"},
+        "elements": {"type": "object", "additionalProperties": {"$ref": "#/$defs/actualJob"}},
+        "matched": {"$ref": "#/$defs/names"},
+        "key_mismatch": {"$ref": "#/$defs/names"},
+        "unexpected": {"$ref": "#/$defs/names"},
+        "failed": {"$ref": "#/$defs/names"},
+        "skipped": {"$ref": "#/$defs/names"},
+        "unobserved": {"$ref": "#/$defs/names"},
+        "pulled": {"$ref": "#/$defs/names"}
+      }
+    },
+    "plan": {
+      "type": "object",
+      "required": [
+        "format_version",
+        "query",
+        "cache_source",
+        "targets",
+        "deps",
+        "cold",
+        "retry_failed",
+        "complete",
+        "elements",
+        "build",
+        "cached",
+        "blocked",
+        "unknown"
+      ],
+      "properties": {
+        "format_version": {"const": 1},
+        "query": {"const": "plan"},
+        "cache_source": {"enum": ["live", "snapshot", "cold"]},
+        "targets": {"$ref": "#/$defs/names"},
+        "deps": {"$ref": "#/$defs/selection"},
+        "cold": {"type": "boolean"},
+        "retry_failed": {"type": "boolean"},
+        "complete": {"type": "boolean"},
+        "elements": {"type": "object", "additionalProperties": {"$ref": "#/$defs/planElement"}},
+        "build": {"$ref": "#/$defs/names"},
+        "cached": {"$ref": "#/$defs/names"},
+        "blocked": {"$ref": "#/$defs/names"},
+        "unknown": {"$ref": "#/$defs/names"},
+        "estimate": {"$ref": "#/$defs/estimate"},
+        "actual": {"$ref": "#/$defs/actual"}
+      }
+    },
+    "potential": {
+      "type": "object",
+      "required": ["action", "element", "seconds", "potential_seconds"],
+      "properties": {
+        "action": {"enum": ["build", "pull"]},
+        "element": {"$ref": "#/$defs/elementName"},
+        "seconds": {"type": "number"},
+        "potential_seconds": {"type": "number"}
+      }
+    },
+    "jobInterval": {
+      "type": "object",
+      "required": [
+        "action",
+        "start_seconds",
+        "end_seconds",
+        "dependency_ready_seconds",
+        "ready_wait_seconds",
+        "at_capacity_seconds",
+        "unknown_wait_seconds"
+      ],
+      "properties": {
+        "action": {"enum": ["build", "pull"]},
+        "start_seconds": {"type": "number"},
+        "end_seconds": {"type": "number"},
+        "dependency_ready_seconds": {"type": "number"},
+        "ready_wait_seconds": {"type": "number"},
+        "at_capacity_seconds": {"$ref": "#/$defs/seconds"},
+        "unknown_wait_seconds": {"type": "number"}
+      }
+    },
+    "timeline": {
+      "type": "object",
+      "required": [
+        "elapsed_seconds",
+        "peak_builders",
+        "builder_seconds",
+        "unused_slot_seconds",
+        "at_capacity_seconds",
+        "unknown_seconds",
+        "build_only_seconds",
+        "pull_only_seconds",
+        "overlap_seconds",
+        "elements"
+      ],
+      "properties": {
+        "elapsed_seconds": {"type": "number"},
+        "peak_builders": {"type": "integer", "minimum": 0},
+        "builder_seconds": {"type": "number"},
+        "unused_slot_seconds": {"$ref": "#/$defs/seconds"},
+        "at_capacity_seconds": {"$ref": "#/$defs/seconds"},
+        "unknown_seconds": {"type": "number"},
+        "build_only_seconds": {"type": "number"},
+        "pull_only_seconds": {"type": "number"},
+        "overlap_seconds": {"type": "number"},
+        "elements": {"type": "object", "additionalProperties": {"$ref": "#/$defs/jobInterval"}}
+      }
+    },
+    "rerun": {
+      "type": "object",
+      "required": ["previous_run", "critical_path_seconds_saved", "elapsed_seconds_saved", "recommendations"],
+      "properties": {
+        "previous_run": {"type": "integer", "minimum": 1},
+        "critical_path_seconds_saved": {"type": "number"},
+        "elapsed_seconds_saved": {"type": "number"},
+        "recommendations": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["element", "action", "job_seconds_saved", "prior_potential_seconds", "isolated_path_seconds_saved"],
+            "properties": {
+              "element": {"$ref": "#/$defs/elementName"},
+              "action": {"enum": ["build", "pull"]},
+              "job_seconds_saved": {"type": "number"},
+              "prior_potential_seconds": {"type": "number"},
+              "isolated_path_seconds_saved": {"type": "number"}
+            }
+          }
+        }
+      }
+    },
+    "criticalPath": {
+      "type": "object",
+      "required": ["path", "seconds"],
+      "properties": {
+        "path": {"$ref": "#/$defs/names"},
+        "seconds": {"type": "number"},
+        "ranking": {"type": "array", "items": {"$ref": "#/$defs/potential"}}
+      }
+    },
+    "timingRun": {
+      "type": "object",
+      "required": [
+        "run",
+        "snapshot",
+        "log",
+        "session",
+        "targets",
+        "elapsed_seconds",
+        "predicted",
+        "observed",
+        "missing_history",
+        "prediction_error_seconds",
+        "builds",
+        "pulls",
+        "pull_job_seconds",
+        "issues",
+        "timeline",
+        "timeline_unavailable",
+        "rerun"
+      ],
+      "properties": {
+        "run": {"type": "integer", "minimum": 1},
+        "snapshot": {"type": "string"},
+        "log": {"type": "string"},
+        "session": {"enum": ["success", "partial", "failed"]},
+        "targets": {"$ref": "#/$defs/names"},
+        "elapsed_seconds": {"$ref": "#/$defs/seconds"},
+        "predicted": {"anyOf": [{"$ref": "#/$defs/criticalPath"}, {"type": "null"}]},
+        "observed": {"anyOf": [{"$ref": "#/$defs/criticalPath"}, {"type": "null"}]},
+        "missing_history": {"$ref": "#/$defs/names"},
+        "prediction_error_seconds": {"type": ["number", "null"]},
+        "builds": {"type": "integer", "minimum": 0},
+        "pulls": {"type": "integer", "minimum": 0},
+        "pull_job_seconds": {"type": "number"},
+        "issues": {"type": "array", "items": {"type": "string"}},
+        "timeline": {"anyOf": [{"$ref": "#/$defs/timeline"}, {"type": "null"}]},
+        "timeline_unavailable": {"type": ["string", "null"]},
+        "rerun": {"anyOf": [{"$ref": "#/$defs/rerun"}, {"type": "null"}]}
+      }
+    },
+    "buildTiming": {
+      "type": "object",
+      "required": ["format_version", "query", "deps", "cold", "retry_failed", "jobs", "complete", "runs"],
+      "properties": {
+        "format_version": {"const": 1},
+        "query": {"const": "build-timing"},
+        "deps": {"$ref": "#/$defs/selection"},
+        "cold": {"type": "boolean"},
+        "retry_failed": {"type": "boolean"},
+        "jobs": {"type": ["integer", "null"], "minimum": 0},
+        "complete": {"type": "boolean"},
+        "runs": {"type": "array", "items": {"$ref": "#/$defs/timingRun"}}
+      }
+    },
+    "bst-plan-v1": {"oneOf": [{"$ref": "#/$defs/plan"}, {"$ref": "#/$defs/buildTiming"}]},
+    "cacheJob": {
+      "type": "object",
+      "required": [
+        "element",
+        "action",
+        "key",
+        "logged_key",
+        "seconds",
+        "resolution_seconds",
+        "state",
+        "previous_state",
+        "prediction",
+        "transition",
+        "prior_pull_status",
+        "evidence"
+      ],
+      "properties": {
+        "element": {"$ref": "#/$defs/elementName"},
+        "action": {"enum": ["build", "pull"]},
+        "key": {"type": ["string", "null"]},
+        "logged_key": {"type": ["string", "null"]},
+        "seconds": {"type": "number"},
+        "resolution_seconds": {"type": "number"},
+        "state": {"type": ["string", "null"]},
+        "previous_state": {"type": ["string", "null"]},
+        "prediction": {"type": ["string", "null"]},
+        "transition": {"enum": ["absent", "first_seen", "unresolved", "changed", "unchanged"]},
+        "prior_pull_status": {"type": ["string", "null"]},
+        "evidence": {"enum": ["full", "prefix", "ambiguous", "missing", "mismatch"]},
+        "repeat": {"enum": ["full", "prefix"]},
+        "prior_build_run": {"type": "integer", "minimum": 1},
+        "last_pull_run": {"type": "integer", "minimum": 1}
+      }
+    },
+    "cacheRun": {
+      "type": "object",
+      "required": ["snapshot", "log", "session", "elapsed_seconds", "targets", "jobs", "counts", "has_cache_state"],
+      "properties": {
+        "snapshot": {"type": "string"},
+        "log": {"type": "string"},
+        "session": {"enum": ["success", "partial", "failed"]},
+        "elapsed_seconds": {"$ref": "#/$defs/seconds"},
+        "targets": {"$ref": "#/$defs/names"},
+        "jobs": {"type": "array", "items": {"$ref": "#/$defs/cacheJob"}},
+        "counts": {"type": "object", "additionalProperties": {"type": "number"}},
+        "has_cache_state": {"type": "boolean"},
+        "explanation": {"type": "object"}
+      }
+    },
+    "bst-cache-audit-v1": {
+      "type": "object",
+      "required": [
+        "format_version",
+        "query",
+        "deps",
+        "requested_days",
+        "span_days",
+        "explain",
+        "runs",
+        "issues",
+        "summary",
+        "ranking"
+      ],
+      "properties": {
+        "format_version": {"const": 1},
+        "query": {"const": "cache-audit"},
+        "deps": {"$ref": "#/$defs/selection"},
+        "requested_days": {"type": ["integer", "null"], "minimum": 0},
+        "span_days": {"type": ["integer", "null"], "minimum": 0},
+        "explain": {"type": ["string", "null"]},
+        "runs": {"type": "array", "items": {"$ref": "#/$defs/cacheRun"}},
+        "issues": {"type": "array", "items": {"type": "string"}},
+        "summary": {
+          "type": "object",
+          "required": [
+            "runs",
+            "repeats",
+            "repeated_keys",
+            "builds",
+            "pulls",
+            "local_availability",
+            "build_seconds",
+            "pull_seconds",
+            "repeat_seconds"
+          ],
+          "properties": {
+            "runs": {"type": "integer", "minimum": 0},
+            "repeats": {"type": "integer", "minimum": 0},
+            "repeated_keys": {"type": "integer", "minimum": 0},
+            "builds": {"type": "integer", "minimum": 0},
+            "pulls": {"type": "integer", "minimum": 0},
+            "local_availability": {"type": ["number", "null"], "minimum": 0, "maximum": 1},
+            "build_seconds": {"type": "number"},
+            "pull_seconds": {"type": "number"},
+            "repeat_seconds": {"type": "number"}
+          }
+        },
+        "ranking": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["element", "key", "first_run", "count", "seconds", "full_count", "full_seconds"],
+            "properties": {
+              "element": {"$ref": "#/$defs/elementName"},
+              "key": {"type": "string"},
+              "first_run": {"type": "integer", "minimum": 1},
+              "count": {"type": "integer", "minimum": 0},
+              "seconds": {"type": "number"},
+              "full_count": {"type": "integer", "minimum": 0},
+              "full_seconds": {"type": "number"}
+            }
+          }
+        }
+      }
+    },
+    "work": {
+      "type": "object",
+      "required": ["count", "covered", "known_seconds", "serial_seconds", "elements", "missing"],
+      "properties": {
+        "count": {"type": "integer", "minimum": 0},
+        "covered": {"type": "integer", "minimum": 0},
+        "known_seconds": {"$ref": "#/$defs/seconds"},
+        "serial_seconds": {"$ref": "#/$defs/seconds"},
+        "elements": {"$ref": "#/$defs/names"},
+        "missing": {"$ref": "#/$defs/names"}
+      }
+    },
+    "coldPlan": {
+      "type": "object",
+      "required": ["count", "covered", "serial_seconds", "critical_path_seconds", "scheduled_seconds"],
+      "properties": {
+        "count": {"type": "integer", "minimum": 0},
+        "covered": {"type": "integer", "minimum": 0},
+        "serial_seconds": {"$ref": "#/$defs/seconds"},
+        "critical_path_seconds": {"$ref": "#/$defs/seconds"},
+        "scheduled_seconds": {"$ref": "#/$defs/seconds"}
+      }
+    },
+    "scenario": {
+      "type": "object",
+      "required": [
+        "avoided",
+        "critical_path_saved_seconds",
+        "scheduled_saved_seconds",
+        "removed_elements",
+        "removed_roles",
+        "before",
+        "after",
+        "jobs"
+      ],
+      "properties": {
+        "avoided": {"$ref": "#/$defs/work"},
+        "critical_path_saved_seconds": {"type": ["number", "null"]},
+        "scheduled_saved_seconds": {"type": ["number", "null"]},
+        "removed_elements": {"$ref": "#/$defs/names"},
+        "removed_roles": {"type": "array", "items": {"$ref": "#/$defs/removedEdge"}},
+        "before": {"$ref": "#/$defs/coldPlan"},
+        "after": {"$ref": "#/$defs/coldPlan"},
+        "jobs": {"type": ["integer", "null"], "minimum": 0},
+        "rebuild_after": {"$ref": "#/$defs/work"},
+        "rebuild_avoided": {"$ref": "#/$defs/work"}
+      }
+    },
+    "suggestion": {
+      "type": "object",
+      "required": ["from", "to", "types", "origin", "action", "removed_roles", "remaining", "path", "alternatives", "savings"],
+      "properties": {
+        "from": {"$ref": "#/$defs/elementName"},
+        "to": {"$ref": "#/$defs/elementName"},
+        "types": {"$ref": "#/$defs/edgeTypes"},
+        "origin": {"anyOf": [{"type": "object"}, {"type": "null"}]},
+        "action": {"enum": ["remove-role", "remove-edge"]},
+        "removed_roles": {"$ref": "#/$defs/edgeTypes"},
+        "remaining": {"$ref": "#/$defs/roles"},
+        "path": {"$ref": "#/$defs/names"},
+        "alternatives": {"type": "object", "additionalProperties": {"anyOf": [{"$ref": "#/$defs/names"}, {"type": "null"}]}},
+        "savings": {
+          "type": "object",
+          "required": ["avoided", "critical_path_saved_seconds", "scheduled_saved_seconds"],
+          "properties": {
+            "avoided": {"$ref": "#/$defs/work"},
+            "critical_path_saved_seconds": {"type": ["number", "null"]},
+            "scheduled_saved_seconds": {"type": ["number", "null"]},
+            "rebuild_avoided": {"$ref": "#/$defs/work"}
+          }
+        },
+        "lost_build_inputs": {"$ref": "#/$defs/names"}
+      }
+    },
+    "suggestions": {
+      "type": "object",
+      "required": ["mode", "consumer", "total", "edits", "lost_build_inputs"],
+      "properties": {
+        "mode": {"enum": ["review-build", "preserve-roles"]},
+        "consumer": {"type": ["string", "null"]},
+        "total": {"type": "integer", "minimum": 0},
+        "edits": {"type": "array", "items": {"$ref": "#/$defs/suggestion"}},
+        "lost_build_inputs": {"$ref": "#/$defs/names"}
+      }
+    },
+    "optimize": {
+      "type": "object",
+      "required": ["format_version", "query", "model", "targets", "limit", "summary", "rebuilds", "cuts", "redundant"],
+      "properties": {
+        "format_version": {"const": 1},
+        "query": {"const": "optimize"},
+        "model": {"const": "strict-cold"},
+        "targets": {"$ref": "#/$defs/names"},
+        "limit": {"type": ["integer", "null"], "minimum": 0},
+        "summary": {
+          "type": "object",
+          "required": ["elements", "covered", "dependencies", "cuts", "redundant_roles"],
+          "properties": {
+            "elements": {"type": "integer", "minimum": 0},
+            "covered": {"type": "integer", "minimum": 0},
+            "dependencies": {"type": "integer", "minimum": 0},
+            "cuts": {"type": "integer", "minimum": 0},
+            "redundant_roles": {"type": "integer", "minimum": 0}
+          }
+        },
+        "rebuilds": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["count", "covered", "known_seconds", "serial_seconds", "element"],
+            "properties": {
+              "count": {"type": "integer", "minimum": 0},
+              "covered": {"type": "integer", "minimum": 0},
+              "known_seconds": {"$ref": "#/$defs/seconds"},
+              "serial_seconds": {"$ref": "#/$defs/seconds"},
+              "element": {"$ref": "#/$defs/elementName"}
+            }
+          }
+        },
+        "cuts": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["count", "covered", "known_seconds", "serial_seconds", "from", "to", "types", "origin"],
+            "properties": {
+              "count": {"type": "integer", "minimum": 0},
+              "covered": {"type": "integer", "minimum": 0},
+              "known_seconds": {"$ref": "#/$defs/seconds"},
+              "serial_seconds": {"$ref": "#/$defs/seconds"},
+              "from": {"$ref": "#/$defs/elementName"},
+              "to": {"$ref": "#/$defs/elementName"},
+              "types": {"$ref": "#/$defs/edgeTypes"},
+              "origin": {"anyOf": [{"type": "object"}, {"type": "null"}]}
+            }
+          }
+        },
+        "redundant": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["from", "to", "types", "role", "origin", "alternative", "serial_seconds"],
+            "properties": {
+              "from": {"$ref": "#/$defs/elementName"},
+              "to": {"$ref": "#/$defs/elementName"},
+              "types": {"$ref": "#/$defs/edgeTypes"},
+              "role": {"enum": ["build", "run"]},
+              "origin": {"anyOf": [{"type": "object"}, {"type": "null"}]},
+              "alternative": {"$ref": "#/$defs/names"},
+              "serial_seconds": {"const": 0}
+            }
+          }
+        },
+        "explanation": {"$ref": "#/$defs/work"},
+        "scenario": {"$ref": "#/$defs/scenario"},
+        "suggestions": {"$ref": "#/$defs/suggestions"}
+      }
+    },
+    "interval": {
+      "type": "object",
+      "required": [
+        "count",
+        "covered",
+        "known_seconds",
+        "serial_seconds",
+        "snapshot",
+        "added",
+        "removed",
+        "unresolved",
+        "comparable"
+      ],
+      "properties": {
+        "count": {"type": "integer", "minimum": 0},
+        "covered": {"type": "integer", "minimum": 0},
+        "known_seconds": {"$ref": "#/$defs/seconds"},
+        "serial_seconds": {"$ref": "#/$defs/seconds"},
+        "snapshot": {"type": "string"},
+        "added": {"type": "integer", "minimum": 0},
+        "removed": {"type": "integer", "minimum": 0},
+        "unresolved": {"type": "integer", "minimum": 0},
+        "comparable": {"type": "integer", "minimum": 0},
+        "avoided": {
+          "type": "object",
+          "required": ["count", "covered", "known_seconds", "serial_seconds", "elements"],
+          "properties": {
+            "count": {"type": "integer", "minimum": 0},
+            "covered": {"type": "integer", "minimum": 0},
+            "known_seconds": {"$ref": "#/$defs/seconds"},
+            "serial_seconds": {"$ref": "#/$defs/seconds"},
+            "elements": {"$ref": "#/$defs/names"}
+          }
+        }
+      }
+    },
+    "optimizeSeries": {
+      "type": "object",
+      "required": [
+        "format_version",
+        "query",
+        "model",
+        "limit",
+        "targets",
+        "baseline",
+        "span_days",
+        "requested_days",
+        "details_complete",
+        "intervals",
+        "summary",
+        "rebuilds",
+        "build_roles"
+      ],
+      "properties": {
+        "format_version": {"const": 1},
+        "query": {"const": "optimize-series"},
+        "model": {"const": "strict-key-changes"},
+        "limit": {"type": ["integer", "null"], "minimum": 0},
+        "targets": {"$ref": "#/$defs/names"},
+        "baseline": {"type": "string"},
+        "span_days": {"type": ["integer", "null"], "minimum": 0},
+        "requested_days": {"type": ["integer", "null"], "minimum": 0},
+        "details_complete": {"type": "boolean"},
+        "intervals": {"type": "array", "items": {"$ref": "#/$defs/interval"}},
+        "summary": {
+          "type": "object",
+          "required": [
+            "count",
+            "covered",
+            "known_seconds",
+            "serial_seconds",
+            "transitions",
+            "changed_dependencies",
+            "build_roles"
+          ],
+          "properties": {
+            "count": {"type": "integer", "minimum": 0},
+            "covered": {"type": "integer", "minimum": 0},
+            "known_seconds": {"$ref": "#/$defs/seconds"},
+            "serial_seconds": {"$ref": "#/$defs/seconds"},
+            "transitions": {"type": "integer", "minimum": 0},
+            "changed_dependencies": {"type": "integer", "minimum": 0},
+            "build_roles": {"type": "integer", "minimum": 0}
+          }
+        },
+        "rebuilds": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["count", "covered", "known_seconds", "serial_seconds", "element", "changes", "comparable", "current"],
+            "properties": {
+              "count": {"type": "integer", "minimum": 0},
+              "covered": {"type": "integer", "minimum": 0},
+              "known_seconds": {"$ref": "#/$defs/seconds"},
+              "serial_seconds": {"$ref": "#/$defs/seconds"},
+              "element": {"$ref": "#/$defs/elementName"},
+              "changes": {"type": "integer", "minimum": 0},
+              "comparable": {"type": "integer", "minimum": 0},
+              "current": {"type": "boolean"}
+            }
+          }
+        },
+        "build_roles": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["count", "covered", "known_seconds", "serial_seconds", "from", "to", "current", "intervals"],
+            "properties": {
+              "count": {"type": "integer", "minimum": 0},
+              "covered": {"type": "integer", "minimum": 0},
+              "known_seconds": {"$ref": "#/$defs/seconds"},
+              "serial_seconds": {"$ref": "#/$defs/seconds"},
+              "from": {"$ref": "#/$defs/elementName"},
+              "to": {"$ref": "#/$defs/elementName"},
+              "current": {"type": "boolean"},
+              "intervals": {"type": "integer", "minimum": 0}
+            }
+          }
+        },
+        "scenario": {
+          "type": "object",
+          "required": ["removals", "avoided"],
+          "properties": {
+            "removals": {"type": "array", "items": {"$ref": "#/$defs/names"}},
+            "avoided": {
+              "type": "object",
+              "required": ["count", "covered", "known_seconds", "serial_seconds"],
+              "properties": {
+                "count": {"type": "integer", "minimum": 0},
+                "covered": {"type": "integer", "minimum": 0},
+                "known_seconds": {"$ref": "#/$defs/seconds"},
+                "serial_seconds": {"$ref": "#/$defs/seconds"}
+              }
+            }
+          }
+        }
+      }
+    },
+    "bst-optimize-v1": {"oneOf": [{"$ref": "#/$defs/optimize"}, {"$ref": "#/$defs/optimizeSeries"}]},
+    "sizeMetrics": {
+      "type": "object",
+      "required": [
+        "file_bytes",
+        "known_file_bytes",
+        "content_unique_bytes",
+        "known_content_unique_bytes",
+        "regular_file_paths",
+        "missing"
+      ],
+      "properties": {
+        "file_bytes": {"type": ["integer", "null"], "minimum": 0},
+        "known_file_bytes": {"type": "integer", "minimum": 0},
+        "content_unique_bytes": {"type": ["integer", "null"], "minimum": 0},
+        "known_content_unique_bytes": {"type": "integer", "minimum": 0},
+        "regular_file_paths": {"type": "integer", "minimum": 0},
+        "missing": {"$ref": "#/$defs/names"}
+      }
+    },
+    "bst-du-v1": {
+      "type": "object",
+      "required": ["format_version", "query", "scope", "total", "roots", "elements", "coverage", "notes"],
+      "properties": {
+        "format_version": {"const": 1},
+        "query": {"const": "size"},
+        "scope": {"$ref": "#/$defs/scope"},
+        "total": {"$ref": "#/$defs/sizeMetrics"},
+        "roots": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["element", "closure", "exclusive"],
+            "properties": {
+              "element": {"$ref": "#/$defs/elementName"},
+              "closure": {"$ref": "#/$defs/sizeMetrics"},
+              "exclusive": {"$ref": "#/$defs/sizeMetrics"}
+            }
+          }
+        },
+        "elements": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["element", "kind", "key", "own", "closure"],
+            "properties": {
+              "element": {"$ref": "#/$defs/elementName"},
+              "kind": {"type": "string"},
+              "key": {"type": ["string", "null"]},
+              "own": {"$ref": "#/$defs/sizeMetrics"},
+              "closure": {"$ref": "#/$defs/sizeMetrics"}
+            }
+          }
+        },
+        "coverage": {
+          "type": "object",
+          "required": ["complete", "missing", "errors", "skipped"],
+          "properties": {
+            "complete": {"type": "boolean"},
+            "missing": {"$ref": "#/$defs/names"},
+            "errors": {"type": "array", "items": {"type": "object"}},
+            "skipped": {"$ref": "#/$defs/names"}
+          }
+        },
+        "notes": {"type": "array", "items": {"type": "string"}}
+      }
+    },
+    "bst-inputs-v1": {
+      "type": "object",
+      "required": ["format_version", "query", "section", "element", "details"],
+      "properties": {
+        "format_version": {"const": 1},
+        "query": {"const": "inspect"},
+        "section": {"const": "build"},
+        "element": {"$ref": "#/$defs/elementName"},
+        "details": {"$ref": "#/$defs/details"}
+      }
+    },
+    "preview": {
+      "type": "object",
+      "required": ["path", "text", "binary", "truncated", "limit_bytes"],
+      "properties": {
+        "path": {"type": "string"},
+        "text": {"type": ["string", "null"]},
+        "binary": {"type": "boolean"},
+        "truncated": {"type": "boolean"},
+        "limit_bytes": {"type": "integer", "minimum": 1}
+      }
+    },
+    "bst-source-files-v1": {
+      "type": "object",
+      "required": [
+        "format_version",
+        "query",
+        "section",
+        "element",
+        "provenance",
+        "workspace",
+        "origin",
+        "can_checkout",
+        "checkout_removed_on_exit"
+      ],
+      "properties": {
+        "format_version": {"const": 1},
+        "query": {"const": "inspect"},
+        "section": {"const": "sources"},
+        "element": {"$ref": "#/$defs/elementName"},
+        "provenance": {"type": "array", "items": {}},
+        "workspace": {"type": ["string", "null"]},
+        "origin": {"enum": ["checkout", "workspace", "unavailable"]},
+        "can_checkout": {"type": "boolean"},
+        "checkout_removed_on_exit": {"type": "boolean"},
+        "files": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["path", "type", "mode", "size"],
+            "properties": {
+              "path": {"type": "string"},
+              "type": {"enum": ["file", "directory", "symlink", "special"]},
+              "mode": {"type": "integer", "minimum": 0},
+              "size": {"type": "integer", "minimum": 0},
+              "target": {"type": "string"}
+            }
+          }
+        },
+        "preview": {"$ref": "#/$defs/preview"}
+      }
+    },
+    "bst-artifact-files-v1": {
+      "type": "object",
+      "required": ["format_version", "query", "section", "element", "pulled", "files"],
+      "properties": {
+        "format_version": {"const": 1},
+        "query": {"const": "inspect"},
+        "section": {"const": "artifacts"},
+        "element": {"$ref": "#/$defs/elementName"},
+        "pulled": {"type": "boolean"},
+        "files": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["path", "details", "directory"],
+            "properties": {"path": {"type": "string"}, "details": {"type": "string"}, "directory": {"type": "boolean"}}
+          }
+        },
+        "preview": {"$ref": "#/$defs/preview"}
+      }
+    },
+    "bst-origin-v1": {
+      "type": "object",
+      "required": ["format_version", "query", "requested_paths", "follow_references", "elements"],
+      "properties": {
+        "format_version": {"const": 1},
+        "query": {"const": "input-provenance"},
+        "requested_paths": {"type": "array", "items": {"type": "string"}},
+        "follow_references": {"type": "boolean"},
+        "elements": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["element", "entries", "unavailable_references"],
+            "properties": {
+              "element": {"$ref": "#/$defs/elementName"},
+              "entries": {"type": "array", "items": {"$ref": "#/$defs/inputEntry"}},
+              "unavailable_references": {"type": "array", "items": {"$ref": "#/$defs/variableReference"}},
+              "history_available": {"type": "boolean"}
+            }
+          }
+        }
+      }
+    }
+  }
+}

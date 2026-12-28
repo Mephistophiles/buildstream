@@ -1,0 +1,16 @@
+{
+  "format_version": 1,
+  "query": "input-provenance",
+  "elements": [{
+    "element": "app.bst",
+    "history_available": false,
+    "entries": [{
+      "path": "/env/CFLAGS",
+      "origin": {"file": "elements/app.bst", "line": 3, "column": 11},
+      "raw": "%{flags}",
+      "value": "-O2",
+      "value_available": true,
+      "references": [{"variable": "flags", "path": "/vars/flags"}]
+    }]
+  }]
+}

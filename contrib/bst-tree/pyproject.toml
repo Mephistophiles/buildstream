@@ -14,7 +14,7 @@ dependencies = ["bst-tools-core>=0.1,<0.2", "ruamel.yaml>=0.16.7"]
 [project.optional-dependencies]
 tui = ["textual>=8.2,<9", "bst-tools-core[tui]>=0.1,<0.2"]
 cas = ["bst-cas>=0.1,<0.2"]
-test = ["pytest>=8", "pytest-asyncio>=0.24"]
+test = ["pytest>=8", "pytest-asyncio>=0.24", "jsonschema>=4.18,<5"]
 
 [project.scripts]
 bst-print = "bst_tree.headless:main_print"
@@ -41,6 +41,9 @@ bst-source-files = "bst_tree.headless_inspection:main_source_files"
 bst-artifact-files = "bst_tree.headless_inspection:main_artifact_files"
 bst-origin = "bst_tree.origin:main"
 bst-du = "bst_tree.size:main"
+
+[tool.setuptools.package-data]
+bst_tree = ["report-schemas.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

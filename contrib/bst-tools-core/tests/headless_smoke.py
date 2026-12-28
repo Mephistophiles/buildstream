@@ -26,7 +26,11 @@ import tempfile
 assert find_spec("textual") is None, "Headless job must not install the TUI extra"
 
 from bst_diff.cli import main as artifact_diff
-from bst_tree.model import Graph, write_snapshot
+from bst_tree.api import API_VERSION, Graph, read_snapshot, report_schema, write_snapshot
+
+assert API_VERSION == 1
+assert report_schema("bst-snapshot", 3)["$ref"] == "#/$defs/bst-snapshot-v3"
+assert "jsonschema" not in sys.modules
 
 scripts = {ep.name for ep in distribution("bst-tree").entry_points if ep.group == "console_scripts"}
 assert "bst-tree" not in scripts
@@ -71,6 +75,7 @@ with tempfile.TemporaryDirectory() as temporary:
     packed = root / "updated.bstsnap"
     convert = run_tool("bst-snapshot", "--from-snapshot", str(updated), "-o", str(packed))
     assert convert.returncode == 0, convert.stderr
+    assert read_snapshot(packed).as_dict() == graph.as_dict()
     equivalent = run_tool("bst-graph-diff", str(packed), str(updated), "--check")
     assert equivalent.returncode == 0, equivalent.stderr
 

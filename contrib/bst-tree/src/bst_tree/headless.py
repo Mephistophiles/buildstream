@@ -141,6 +141,12 @@ def subset(graph, names, roots, edges=None):
 
 
 def query_graph(graph, command, *, scope="all", element=None, match=None, direct=False, source=None, max_chains=1000):
+    if command not in DESCRIPTIONS:
+        raise ValueError(f"Unknown graph query: {command}")
+    if command != "tree" and element is None:
+        raise ValueError(f"{command} requires an element")
+    if command == "chains" and (type(max_chains) is not int or max_chains < 1):
+        raise ValueError("max_chains must be a positive integer")
     if element is not None and element not in graph.nodes:
         raise ValueError(f"Element is absent from the loaded graph: {element}")
     if command in ("path", "chains", "rebuild"):

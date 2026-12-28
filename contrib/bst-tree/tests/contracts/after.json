@@ -1,0 +1,16 @@
+{
+  "format_version": 1,
+  "metadata": {"strict": true},
+  "targets": ["app.bst"],
+  "cache_state": {"app.bst": "buildable", "tool.bst": "buildable", "lib.bst": "buildable"},
+  "nodes": {
+    "app.bst": {"kind": "manual", "key": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "workspace": false, "source_info": null},
+    "tool.bst": {"kind": "manual", "key": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "workspace": false, "source_info": []},
+    "lib.bst": {"kind": "manual", "key": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc", "workspace": false, "source_info": []}
+  },
+  "edges": [
+    {"from": "app.bst", "to": "lib.bst", "types": ["build", "run"]},
+    {"from": "app.bst", "to": "tool.bst", "types": ["build"]},
+    {"from": "tool.bst", "to": "lib.bst", "types": ["run"]}
+  ]
+}

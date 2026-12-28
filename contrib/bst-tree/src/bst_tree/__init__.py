@@ -11,4 +11,4 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
-"""BuildStream dependency explorer."""
+"""BuildStream dependency explorer. Import the supported Python interface from bst_tree.api."""

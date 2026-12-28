@@ -71,8 +71,9 @@ def test_report_validation_and_missing_reference():
     for path in ["env/CFLAGS", "/env/~bad"]:
         with pytest.raises(ValueError):
             select(data, paths=[path])
-    with pytest.raises(ValueError):
-        validate_report({"format_version": 2})
+    for version in (True, 1.0, 2):
+        with pytest.raises(ValueError):
+            validate_report(dict(data, format_version=version))
     with pytest.raises(ValueError):
         select(data, element="missing")
 

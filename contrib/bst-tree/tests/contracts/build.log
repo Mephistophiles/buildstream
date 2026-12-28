@@ -1,0 +1,5 @@
+[--:--:--][        ][    main:core activity ] START   Build
+[00:00:00][cccccccc][   build:lib.bst ] SUCCESS demo/cccccccc-build.20261201-080000.log
+[00:00:02][bbbbbbbb][   build:tool.bst ] SUCCESS demo/bbbbbbbb-build.20261201-080001.log
+[00:00:03][aaaaaaaa][   build:app.bst ] SUCCESS demo/aaaaaaaa-build.20261201-080003.log
+[00:00:06][        ][    main:core activity ] SUCCESS Build

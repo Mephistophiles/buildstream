@@ -36,7 +36,8 @@ def provenance_command(directory=None, options=()):
 def validate_report(report):
     if (
         not isinstance(report, dict)
-        or report.get("format_version") != 1
+        or type(report.get("format_version")) is not int
+        or report["format_version"] != 1
         or report.get("query") != "input-provenance"
         or not isinstance(report.get("elements"), list)
     ):

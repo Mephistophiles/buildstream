@@ -5,6 +5,10 @@ Requires Python 3.10+. BuildStream and the project's plugins must be installed a
 `bst` available on PATH when reading a live project. Snapshot browsing and diffing
 need neither BuildStream nor the original project.
 
+For scripts and CI, see the [public Python API, JSON schemas and exit
+statuses](API.md). The [contract fixtures](tests/contracts/cases.json)
+include sample invocations and expected results.
+
 For Midnight Commander panels and live project bookmarks, see
 [`bst-mc`](../mcplugin/README.md). The two tools install independently.
 
