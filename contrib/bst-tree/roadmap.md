@@ -19,7 +19,7 @@ They share the `bst_tree` Python package and snapshot formats. See the
 | Compare graph structure and explain key changes | `bst-graph-diff`, `bst-key-explain` | [Group changes by cause](README.md#group-changes-by-candidate-cause) in text, JSON and the diff inspector. |
 | Explain dependency membership | [`bst-why`](README.md#why-a-dependency-is-present) | Per-target roles, shortest paths, introducing edges and optional YAML locations. |
 | Analyze consumers and simulate removals | [`bst-impact`](README.md#impact-analysis-and-removal-simulation) | Live and offline queries, in-memory edits, snapshot comparisons, text and JSON available. |
-| [Find expensive dependencies](README.md#finding-expensive-dependencies) | `bst-optimize` | Strict key propagation, exclusive cold work, alternative paths, combined edits and [historical rankings](README.md#recurring-rebuild-costs). |
+| [Find expensive dependencies](README.md#finding-expensive-dependencies) | `bst-optimize` | Strict key propagation, exclusive cold work, [dependency suggestions](README.md#reviewing-dependency-simplifications), combined edits and [historical rankings](README.md#recurring-rebuild-costs). |
 | [Audit cache efficiency](README.md#auditing-cache-efficiency) | `bst-cache-audit` | Pre-build cache coverage, remote pulls, key changes and repeated job time. |
 | [Analyze build time](README.md#analyzing-build-time-across-runs) | `bst-plan --run` | Observed and predicted critical paths, wall intervals, worker capacity, ranked savings and rerun checks. |
 | [Plan local builds](README.md#planning-local-builds) | `bst-plan`, `bst-build-history` | Live and saved cache states, cold simulation, critical path and parallel estimates. |
@@ -192,10 +192,13 @@ They share the `bst_tree` Python package and snapshot formats. See the
 
 ## P13 — Dependency simplification
 
-- [ ] Suggest candidate role changes and removals with paths, source locations
-  and a comparison of estimated savings against the original graph.
-- [ ] Validate combined recommendations through in-memory simulations and
-  controlled project edits. Keep automatic YAML changes out of the analysis.
+- [x] [Suggest role changes and edge removals](README.md#reviewing-dependency-simplifications)
+  with target paths, optional YAML locations and savings relative to the original
+  graph. Separate structural simplifications from build input experiments.
+- [x] Check surviving paths after applying the selected batch in memory.
+  Report individual and combined costs and lost inputs. Verify scope preservation
+  on random graphs and compare with controlled project edits in BuildStream CI.
+  Analysis never writes YAML.
 
 ## P14 — Public API and JSON stability
 

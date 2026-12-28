@@ -434,3 +434,69 @@ def test_live_point_to_point_path(tmp_path, monkeypatch, capsys):
     (elements / "mid.bst").write_text("kind: manual\n")
     assert lint(args) == 0
     assert len(json.loads(capsys.readouterr().out)["baseline"]["resolved"]) == 1
+
+
+@pytest.mark.skipif(
+    os.environ.get("BST_TREE_TEST_LIVE") != "1", reason="Set BST_TREE_TEST_LIVE=1 with bst/buildbox installed"
+)
+def test_live_combined_suggestions(tmp_path, monkeypatch):
+    from bst_tree.impact import simulate
+    from bst_tree.optimize import optimize
+    from bst_tree.plan import plan
+    from bst_tree.traversal import walk
+
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    project = tmp_path / "project"
+    elements = project / "elements"
+    elements.mkdir(parents=True)
+    (project / "project.conf").write_text(
+        "name: simplify-test\nmin-version: '2.0'\nelement-path: elements\n"
+        "sandbox:\n  build-os: linux\n  build-arch: aarch64\n"
+    )
+    for name in ("lib", "base"):
+        (elements / f"{name}.bst").write_text("kind: manual\n")
+    (elements / "tool.bst").write_text("kind: manual\nruntime-depends:\n- lib.bst\n")
+    (elements / "compiler.bst").write_text("kind: manual\nruntime-depends:\n- base.bst\n")
+    app = elements / "app.bst"
+    app.write_text("kind: manual\ndepends:\n- tool.bst\n- lib.bst\n- base.bst\nbuild-depends:\n- compiler.bst\n")
+    original = capture(["app.bst"], project)
+    times = [{"element": name, "seconds": 2} for name in original.nodes]
+
+    def verify(before, options, expected_yaml):
+        files = {path: path.read_bytes() for path in (project / "project.conf", *elements.glob("*.bst"))}
+        report = optimize(before, **options, history=times, jobs=2)
+        assert all(path.read_bytes() == data for path, data in files.items())
+        edits = report["suggestions"]["edits"]
+        assert len(edits) == 2
+        roles = [(e["from"], e["to"], role) for e in edits for role in e["removed_roles"]]
+        simulated = simulate(before, remove_roles=roles)
+        # Only the fixture writes YAML. Check the batch against a fresh bst show.
+        app.write_text(expected_yaml)
+        actual = capture(before.targets, project)
+        edges = {}
+        states = walk(simulated.adjacency(), simulated.targets, edges=edges)
+        assert edges == actual.edges
+        assert {name for name, _ in states} == actual.nodes.keys()
+        for scope in ("build", "run"):
+            assert simulated.scoped(scope).edges == actual.scoped(scope).edges
+        expected = plan(actual, cold=True, history=times, jobs=2)
+        scenario = report["scenario"]
+        assert scenario["avoided"]["elements"] == sorted(before.nodes.keys() - actual.nodes.keys())
+        assert scenario["after"]["count"] == len(expected["build"])
+        for field in ("serial_seconds", "critical_path_seconds", "scheduled_seconds"):
+            assert scenario["after"][field] == expected["estimate"][field]
+        return actual
+
+    simplified = verify(
+        original,
+        {"suggest": True},
+        "kind: manual\ndepends:\n- tool.bst\nruntime-depends:\n- base.bst\nbuild-depends:\n- compiler.bst\n",
+    )
+    assert simplified.nodes.keys() == original.nodes.keys()
+    reviewed = verify(
+        simplified,
+        {"suggest_build": "app.bst"},
+        "kind: manual\nruntime-depends:\n- tool.bst\n- base.bst\n",
+    )
+    assert simplified.nodes.keys() - reviewed.nodes.keys() == {"compiler.bst"}

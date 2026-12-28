@@ -14,9 +14,11 @@
 """Rank rebuild exposure and review dependency edits without modifying a project."""
 
 import json
+import shlex
 
 from bst_tools_core.cli import positive_int
 
+from . import suggestions
 from .adapter import capture
 from .build_history import estimate, read_history
 from .cli_common import command, project_arguments
@@ -50,17 +52,20 @@ def _cold_plan(graph, targets, history, jobs):
     }
 
 
-def _scenario(graph, targets, costs, history, jobs, remove, edges, roles, explain, affected):
+def _simulate(graph, targets, costs, remove, edges, roles):
     for name in remove:
         if name not in costs:
             raise ValueError(f"Element outside the selected graph: {name}")
     for parent, *_ in (*edges, *roles):
         if parent not in costs:
             raise ValueError(f"Consumer outside the selected graph: {parent}")
-    edited = simulate(graph, targets=targets, remove=remove, remove_edges=edges, remove_roles=roles)
+    return simulate(graph, targets=targets, remove=remove, remove_edges=edges, remove_roles=roles)
+
+
+def _scenario(graph, edited, before, costs, history, jobs, explain, affected):
+    targets = edited.targets
     order, adjacency, parents = ordered_graph(edited, targets)
     lost = sorted(costs.keys() - parents.keys())
-    before = _cold_plan(graph, targets, history, jobs)
     after = _cold_plan(edited, targets, history, jobs)
 
     def delta(field):
@@ -69,7 +74,7 @@ def _scenario(graph, targets, costs, history, jobs, remove, edges, roles, explai
         return None
 
     result = {
-        "removed_elements": sorted(set(remove)),
+        "removed_elements": sorted(graph.nodes.keys() - edited.nodes.keys()),
         "removed_roles": [
             {"from": p, "to": c, "roles": sorted(kinds - edited.edges.get((p, c), frozenset()))}
             for (p, c), kinds in sorted(graph.edges.items())
@@ -100,14 +105,24 @@ def optimize(
     remove_edges=(),
     remove_roles=(),
     jobs=None,
+    suggest=False,
+    suggest_build=None,
 ):
     roots = sorted(set(targets or graph.targets))
     missing = set(roots) - graph.nodes.keys()
     if missing:
         raise ValueError("Unknown targets: " + ", ".join(sorted(missing)))
-    if jobs is not None and (history is None or not (remove or remove_edges or remove_roles)):
-        raise ValueError("--jobs requires --build-history and a simulated removal")
+    manual = bool(remove or remove_edges or remove_roles)
+    automatic = suggest or suggest_build is not None
+    if automatic and manual:
+        raise ValueError("Use suggestions separately from explicit removals")
+    if suggest and suggest_build is not None:
+        raise ValueError("Choose either --suggest or --suggest-build")
+    if jobs is not None and (history is None or not (manual or automatic) or jobs < 1):
+        raise ValueError("--jobs requires --build-history, a positive worker count and a simulation")
     order, adjacency, parents = ordered_graph(graph, roots)
+    if suggest_build is not None and suggest_build not in parents:
+        raise ValueError(f"Consumer outside the selected graph: {suggest_build}")
     if explain is not None and explain not in parents:
         raise ValueError(f"Element outside the selected graph: {explain}")
     measurements = estimate(order, history or [])["elements"]
@@ -130,12 +145,15 @@ def optimize(
     positions = {n: i for i, n in enumerate(order)}
     redundant = []
     redundant_count = 0
+    removable = {}
     for parent in sorted(order):
         if len(adjacency[parent]) < 2:
             continue
         for role in ("build", "run"):
             for path in alternatives(adjacency, parent, role, positions=positions):
                 redundant_count += 1
+                if suggest:
+                    removable.setdefault((parent, path[-1]), set()).add(role)
                 if limit is not None and redundant_count > limit:
                     continue
                 child = path[-1]
@@ -170,10 +188,23 @@ def optimize(
     }
     if explain is not None:
         report["explanation"] = {"element": explain, **_work(affected, costs)}
-    if remove or remove_edges or remove_roles:
-        report["scenario"] = _scenario(
-            graph, roots, costs, history, jobs, remove, remove_edges, remove_roles, explain, affected
-        )
+    if not (manual or automatic):
+        return report
+    if automatic:
+        proposal = suggestions.select(graph, roots, adjacency, removable, exclusive, suggest_build, limit)
+        report["suggestions"] = proposal
+        if not proposal["edits"]:
+            return report
+    before = _cold_plan(graph, roots, history, jobs)
+
+    def compare(roles):
+        edited = _simulate(graph, roots, costs, remove, remove_edges, roles)
+        return edited, _scenario(graph, edited, before, costs, history, jobs, explain, affected)
+
+    if automatic:
+        report["scenario"] = suggestions.evaluate(proposal, adjacency, compare)
+    else:
+        _, report["scenario"] = compare(remove_roles)
     return report
 
 
@@ -187,6 +218,44 @@ def _cost(row):
         value += f" ({_seconds(row['known_seconds'])} measured)"
     unit = "job" if row["count"] == 1 else "jobs"
     return f"{row['count']} {unit} · {row['covered']} timed · {value}"
+
+
+def _render_suggestions(proposal):
+    edits = proposal["edits"]
+    lines = [f"\nSuggested edits ({len(edits)} of {proposal['total']})"]
+    if proposal["mode"] == "review-build":
+        lines.append("  Review only. Removing required build inputs can break the build.")
+    elif edits:
+        lines.append("  All removed roles have alternative paths after the combined edit.")
+    for edit in edits:
+        source = location(edit["origin"]) if edit["origin"] else "location unavailable"
+        change = "/".join(edit["remaining"]) or "remove edge"
+        lines.append(f"  {edit['from']} -> {edit['to']}   {'/'.join(edit['types'])} -> {change}   {source}")
+        flags = ["--" + edit["action"], edit["from"], edit["to"]]
+        if edit["remaining"]:
+            flags.extend(edit["removed_roles"])
+        lines.append("    Simulate   " + shlex.join(flags))
+        lines.append("    Original path   " + " -> ".join(edit["path"]))
+        for role, path in edit["alternatives"].items():
+            lines.append(f"    {role} after batch   " + (" -> ".join(path) if path else "no remaining path"))
+        if edit.get("lost_build_inputs"):
+            lines.append("    Lost if applied alone   " + ", ".join(edit["lost_build_inputs"]))
+        saved = edit["savings"]
+        lines.append(
+            "    Alone   "
+            + _cost(saved["avoided"])
+            + " avoided · critical path savings "
+            + _seconds(saved["critical_path_saved_seconds"])
+        )
+        if saved["scheduled_saved_seconds"] is not None:
+            lines.append("    Scheduled savings   " + _seconds(saved["scheduled_saved_seconds"]))
+        if "rebuild_avoided" in saved:
+            lines.append("    Rebuild work avoided alone   " + _cost(saved["rebuild_avoided"]))
+    if proposal["lost_build_inputs"]:
+        lines.append(
+            "  Lost build inputs for " + proposal["consumer"] + "   " + ", ".join(proposal["lost_build_inputs"])
+        )
+    return lines
 
 
 def render(report):
@@ -205,13 +274,17 @@ def render(report):
     lines.append(f"\nPotentially redundant roles ({summary['redundant_roles']}, no cold jobs saved)")
     for row in report["redundant"]:
         source = " at " + location(row["origin"]) if row["origin"] else ""
-        lines.append(f"  {row['from']} -> {row['to']} [{row['role']}]{source}   via " + " -> ".join(row["alternative"]))
+        lines.append(
+            f"  {row['from']} -> {row['to']} [{row['role']}]{source}   via " + " -> ".join(row["alternative"])
+        )
     if "explanation" in report:
         row = report["explanation"]
         lines.append(f"\nChange to {row['element']}   {_cost(row)}")
         lines.append("  Rebuild   " + ", ".join(row["elements"]))
         if row["missing"]:
             lines.append("  No history   " + ", ".join(row["missing"]))
+    if "suggestions" in report:
+        lines.extend(_render_suggestions(report["suggestions"]))
     if "scenario" in report:
         scenario = report["scenario"]
         lines.append("\nCombined removal simulation")
@@ -285,11 +358,26 @@ def configure(parser):
     source = parser.add_mutually_exclusive_group()
     source.add_argument("--snapshot", metavar="FILE", help="Read a graph offline (- for stdin)")
     source.add_argument("--series", nargs="+", metavar="FILE", help="Compare consecutive snapshots, oldest first")
-    parser.add_argument("--days", type=positive_int, help="Look back N days from the last YYYY-MM-DD-prefixed snapshot")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--suggest", action="store_true", help="Suggest edits preserving all dependency roles")
+    mode.add_argument(
+        "--suggest-build", metavar="CONSUMER", help="Review dropping direct build inputs of one consumer"
+    )
+    parser.add_argument(
+        "--provenance", action="store_true", help="Capture live YAML locations with the private backend"
+    )
+    parser.add_argument(
+        "--days", type=positive_int, help="Look back N days from the last YYYY-MM-DD-prefixed snapshot"
+    )
     parser.add_argument("--build-history", metavar="FILE", help="Use successful job medians for cost estimates")
     parser.add_argument("--explain", metavar="ELEMENT", help="List rebuild candidates for a key change")
     count = parser.add_mutually_exclusive_group()
-    count.add_argument("--top", type=positive_int, default=10, help="Maximum rows per section (default: 10)")
+    count.add_argument(
+        "--top",
+        type=positive_int,
+        default=10,
+        help="Maximum rows per section and edits per suggested batch (default: 10)",
+    )
     count.add_argument("--all", action="store_true", help="Include every row")
     parser.add_argument("--remove", action="append", default=[], metavar="ELEMENT")
     parser.add_argument("--remove-edge", action="append", default=[], nargs=2, metavar=("FROM", "TO"))
@@ -303,6 +391,10 @@ def run(args):
     targets = list(dict.fromkeys(args.targets + args.target))
     if (args.snapshot or args.series) and (args.directory or args.option):
         raise ValueError("Offline inputs cannot be combined with live project options")
+    if args.provenance and (args.series or args.snapshot):
+        raise ValueError("--provenance requires a live project")
+    if (args.suggest or args.suggest_build is not None) and args.series:
+        raise ValueError("Suggestions require a single graph")
     if args.days is not None and not args.series:
         raise ValueError("--days requires --series")
     options = {
@@ -324,8 +416,22 @@ def run(args):
         else:
             if not targets:
                 raise ValueError("Supply a target, --snapshot or --series")
-            graph = capture(targets, args.directory, args.option, timeout=args.timeout, output_limit=args.output_limit)
-        report = optimize(graph, targets if args.snapshot else None, jobs=args.jobs, **options)
+            graph = capture(
+                targets,
+                args.directory,
+                args.option,
+                timeout=args.timeout,
+                output_limit=args.output_limit,
+                provenance=args.provenance,
+            )
+        report = optimize(
+            graph,
+            targets if args.snapshot else None,
+            jobs=args.jobs,
+            suggest=args.suggest,
+            suggest_build=args.suggest_build,
+            **options,
+        )
         display = render
     print(
         json.dumps(report, ensure_ascii=False, indent=2, sort_keys=True) if args.format == "json" else display(report)

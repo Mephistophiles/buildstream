@@ -161,3 +161,15 @@ def test_dependency_declarations_survive_a_portable_snapshot(tmp_path, monkeypat
     for edge, filename in zip(view["edges"], ("app.bst", "tool.bst")):
         assert edge["origin"]["file"].endswith(filename)
         assert edge["origin"]["line"] == 3
+
+    from bst_tree.optimize import main as optimize
+
+    app = elements / "app.bst"
+    original = "kind: manual\nbuild-depends:\n- tool.bst\n- lib.bst\n"
+    app.write_text(original)
+    assert optimize(["app.bst", "-C", str(root), "--provenance", "--suggest", "--format", "json"]) == 0
+    (edit,) = json.loads(capsys.readouterr().out)["suggestions"]["edits"]
+    assert edit["origin"]["file"].endswith("app.bst")
+    assert edit["origin"]["line"] == 4
+    assert edit["alternatives"]["build"] == ["app.bst", "tool.bst", "lib.bst"]
+    assert app.read_text() == original

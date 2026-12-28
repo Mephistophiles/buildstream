@@ -1372,6 +1372,61 @@ row. With `--check`, potentially redundant roles in the original graph
 produce exit 1. Otherwise success exits 0. Invalid inputs and cycles
 reachable from selected roots exit 2.
 
+#### Reviewing dependency simplifications
+
+```sh
+bst-optimize image.bst -C /project --suggest --provenance
+bst-optimize --snapshot graph.bstsnap --suggest --all --format json
+bst-optimize --snapshot graph.bstsnap --suggest-build app.bst --top 3 \
+    --build-history timings.json --jobs 4 --explain lib.bst
+```
+
+Use `--suggest` for a cleanup that preserves reachability in each role.
+The tool groups redundant roles by declaration, proposes whole edge removals
+first and then lists changes to dual-role edges. For example, if `app.bst`
+builds against `tool.bst` and the tool runs against `lib.bst`, the tool
+provides a build path from the app to the library. A direct `build/run`
+dependency on the library can become `run` if that runtime role is still
+needed. For every role removed, the tool checks a replacement path in the
+**final graph after all displayed edits**. A build path must start with
+a build edge and continue through runtime edges. Removing redundant roles
+preserves the cold job set. It can still affect plugin configuration,
+staging order or cache keys. Check those details before editing YAML.
+
+Use `--suggest-build CONSUMER` to investigate a different question.
+Which inputs would that element lose, and how much work could disappear,
+if you dropped a direct build dependency? This mode considers each direct
+build role, retaining any runtime role on the same edge. It ranks candidates
+by known exclusive cold work and then by job count. The consumer must be
+reachable from a selected target. **These hypotheses can break the build.**
+The graph alone cannot establish whether a build command needs a tool or
+header. A lost input can remain reachable elsewhere in the graph.
+
+Both modes accept one live graph or snapshot. Use `--provenance` with the
+private backend for live source locations, or reuse a snapshot captured with
+`bst-snapshot --provenance`. A missing location stays unknown. Neither
+mode writes project files. Use the printed `--remove-edge` or `--remove-role`
+arguments in a separate invocation to simulate a subset or a custom batch.
+
+- `suggestions.total` counts candidates before the limit. `--top N`
+  selects up to N **edits** for simulation, with both roles on a single
+  edge grouped together in `--suggest`. `--all` includes all candidates.
+  `--check` still checks redundant roles in the original graph.
+- Each entry in `suggestions.edits` includes the original target path,
+  declaration origin, removed and remaining roles, and the alternative
+  paths in the combined graph. In build review a null path means that
+  role is lost. Each edit's `savings` and `lost_build_inputs` (build review)
+  describe that edit alone, compared with the unmodified graph.
+- `scenario` compares the full displayed batch to the original graph,
+  including cold jobs, critical path and optional worker schedule.
+  `suggestions.lost_build_inputs` lists inputs lost by the consumer after
+  the batch. Two tools can share a library that disappears only when both
+  are removed. Never sum individual savings. An empty batch has no `scenario`.
+
+Build review replays each displayed edit independently. Keep `--top` small
+on wide graphs. With incomplete timing data, compare job counts and check
+the reported coverage before drawing conclusions about elapsed time.
+
 #### Simulating a change
 
 ```sh
