@@ -13,38 +13,13 @@
 #
 """Estimate recurring strict rebuild work from consecutive graph snapshots."""
 
-import re
 from collections import Counter, defaultdict
-from datetime import date
-from pathlib import Path
 
 from .build_history import estimate
 from .costs import Work, dominated_work, ordered_graph, rank
 from .impact import simulate
-from .model import read_snapshot, same_value
+from .model import read_snapshot, same_value, snapshot_window
 from .traversal import walk
-
-
-def window(paths, days):
-    """Do not infer observation times from mtimes, which change when downloading CI artifacts."""
-    paths = [str(p) for p in paths]
-    dates = []
-    for path in paths:
-        prefix = Path(path).name[:10]
-        if not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", prefix):
-            if days is not None:
-                raise ValueError("--days requires filenames starting with YYYY-MM-DD")
-            dates = []
-            break
-        dates.append(date.fromisoformat(prefix))
-    if dates != sorted(dates):
-        raise ValueError("Supply snapshots in chronological order, oldest first")
-    if days is not None and dates:
-        count = sum((dates[-1] - d).days <= days for d in dates)
-        paths, dates = paths[-count:], dates[-count:]
-    if len(paths) < 2:
-        raise ValueError("--series requires at least two snapshots in the selected window")
-    return paths, (dates[-1] - dates[0]).days if dates else None
 
 
 def _local(old, new, name):
@@ -146,7 +121,9 @@ def _load(path, roots, context):
 def trends(
     paths, targets=(), *, days=None, limit=10, history=None, explain=None, remove=(), remove_edges=(), remove_roles=()
 ):
-    paths, span = window(paths, days)
+    paths, span = snapshot_window(paths, days)
+    if len(paths) < 2:
+        raise ValueError("--series requires at least two snapshots in the selected window")
     samples = history or []
     medians = estimate((r["element"] for r in samples), samples)["elements"]
     costs = {name: Work(1, 1, row["median_seconds"]) for name, row in medians.items()}

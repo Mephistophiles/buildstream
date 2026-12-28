@@ -13,11 +13,13 @@
 #
 """Portable graph model and versioned snapshots (no BuildStream imports)."""
 
-from dataclasses import dataclass, field
 import json
 import os
-from pathlib import Path
+import re
 import tempfile
+from dataclasses import dataclass, field
+from datetime import date
+from pathlib import Path
 
 from .traversal import path_to, walk
 
@@ -192,6 +194,26 @@ class Graph:
         ):
             raise ValueError("Snapshot cache_state must contain one state per element")
         return cls(sorted(set(targets)), nodes, edges, data["metadata"], details, provenance, cache_state=states)
+
+
+def snapshot_window(paths, days):
+    """Do not infer observation times from mtimes, which change when downloading CI artifacts."""
+    paths = [str(p) for p in paths]
+    dates = []
+    for path in paths:
+        prefix = Path(path).name[:10]
+        if not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", prefix):
+            if days is not None:
+                raise ValueError("--days requires filenames starting with YYYY-MM-DD")
+            dates = []
+            break
+        dates.append(date.fromisoformat(prefix))
+    if dates != sorted(dates):
+        raise ValueError("Supply snapshots in chronological order, oldest first")
+    if days is not None and dates:
+        count = sum((dates[-1] - d).days <= days for d in dates)
+        paths, dates = paths[-count:], dates[-count:]
+    return paths, (dates[-1] - dates[0]).days if dates else None
 
 
 def read_snapshot(path):

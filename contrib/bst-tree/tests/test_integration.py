@@ -79,6 +79,7 @@ def test_live_buildstream(tmp_path, monkeypatch):
     (elements / "import.bst").write_text("kind: import\nsources:\n- kind: local\n  path: source\n")
     from bst_tree.build_history import main as collect, read_history
     from bst_tree.build_log import compare_log, read_log
+    from bst_tree.cache_audit import audit
     from bst_tree.plan import plan
 
     before_build = capture(["import.bst"], project, cache_state=True)
@@ -120,7 +121,7 @@ def test_live_buildstream(tmp_path, monkeypatch):
             monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "fresh-cache"))
             config = tmp_path / "config" / "buildstream.conf"
             config.parent.mkdir(exist_ok=True)
-            config.write_text(f"artifacts:\n  servers:\n  - url: {url}\n")
+            config.write_text(f"logging:\n  key-length: 64\nartifacts:\n  servers:\n  - url: {url}\n")
             with pytest.raises(ValueError):
                 inspector.load("import.bst", "artifacts")
             pulled = inspector.pull_artifact("import.bst")
@@ -135,7 +136,8 @@ def test_live_buildstream(tmp_path, monkeypatch):
             (project / "local-only" / "data").write_text("extra file")
             (elements / "extra.bst").write_text("kind: import\nsources:\n- kind: local\n  path: local-only\n")
             targets = ["import.bst", "extra.bst"]
-            prediction = plan(capture(targets, project, cache_state=True))
+            pre_mixed = capture(targets, project, cache_state=True)
+            prediction = plan(pre_mixed)
             assert set(prediction["build"]) == set(targets)
             mixed = tmp_path / "mixed.log"
             inspector = ProjectInspector(project)
@@ -144,12 +146,31 @@ def test_live_buildstream(tmp_path, monkeypatch):
             assert actual["session"] == "success", mixed.read_text()
             assert actual["pulled"] == ["import.bst"], mixed.read_text()
             assert actual["matched"] == ["extra.bst"] and not actual["skipped"], actual
-            warm_plan = plan(capture(targets, project, cache_state=True))
+            pre_warm = capture(targets, project, cache_state=True)
+            warm_plan = plan(pre_warm)
             warm_log = tmp_path / "warm.log"
             inspector.execute(["--log-file", str(warm_log), "build", "--", *targets])
             warm = compare_log(warm_plan, read_log(warm_log))
             assert warm["consistent"] and not warm["elements"], warm_log.read_text()
             inspector.cancel()
+
+            # An isolated cache builds the same local-only artifact a second time.
+            monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "empty-cache"))
+            pre_repeat = capture(["extra.bst"], project, cache_state=True)
+            repeated = tmp_path / "repeated.log"
+            inspector = ProjectInspector(project)
+            inspector.execute(["--log-file", str(repeated), "build", "--", "extra.bst"])
+            inspector.cancel()
+            pairs = []
+            for snapshot, logfile in ((pre_mixed, mixed), (pre_warm, warm_log), (pre_repeat, repeated)):
+                path = logfile.with_suffix(".json")
+                write_snapshot(snapshot, path)
+                pairs.append((path, logfile))
+            report = audit(pairs, explain="extra.bst")
+            assert report["summary"]["pulls"] == 1
+            assert report["summary"]["planned_cached"] == 2
+            assert report["summary"]["full_repeats"] == 1, (report, repeated.read_text())
+            assert report["ranking"][0]["element"] == "extra.bst"
         finally:
             server.stop(0).wait()
 

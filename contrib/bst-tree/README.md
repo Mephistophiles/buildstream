@@ -51,6 +51,7 @@ Installing the `bst-tree` package puts these executables on PATH.
 | [`bst-impact`](#impact-analysis-and-removal-simulation) | Find consumers, simulate removals and compare reachability and keys |
 | [`bst-optimize`](#finding-expensive-dependencies) | Rank rebuild costs for one graph or a [snapshot series](#recurring-rebuild-costs) and simulate dependency edits |
 | [`bst-plan`](#planning-local-builds) | Estimate pending work and parallel build time from live or saved cache states |
+| [`bst-cache-audit`](#auditing-cache-efficiency) | Measure pre-build availability, successful pulls and repeated builds across runs |
 | [`bst-build-history`](#estimating-rebuild-time) | Collect successful job timings for rebuild and impact estimates |
 | `bst-rebuild-select` | Select and order elements on paths from a target to a changed element |
 | `bst-inputs` | Print effective configuration, variables, environment and public data |
@@ -1395,6 +1396,78 @@ session, one successful build per prediction and no discrepancies. Exit 1
 signals differences (including substitutions by pulls), duplicate builds or
 incomplete evidence. Invalid input, unrecognized logs and multiple sessions
 exit 2. Without `--actual`, the existing check for pending work is unchanged.
+
+### Auditing cache efficiency
+
+Use `bst-cache-audit` to investigate repeated work across CI runs. Capture
+each strict graph **before** building and use a separate main log for each
+invocation. Keep the same project, BuildStream version, options and dependency
+selection. The targets can vary. For example, collect one pair per revision.
+
+```sh
+mkdir -p runs
+run="runs/$(date -u +%Y-%m-%dT%H%M%SZ)"
+bst-snapshot image.bst --cache-state --details -o "$run.json"
+bst --strict --log-file "$run.log" build --deps run image.bst
+```
+
+Pass pairs oldest first. These examples use two saved runs.
+
+```sh
+bst-cache-audit --run runs/2026-12-01.json runs/2026-12-01.log \
+                --run runs/2026-12-02.json runs/2026-12-02.log \
+                --explain llvm.bst
+```
+
+In Bash, collect all pairs in filename order for a weekly CI report.
+
+```bash
+pairs=()
+for snapshot in runs/*.json; do
+    pairs+=(--run "$snapshot" "${snapshot%.json}.log")
+done
+bst-cache-audit "${pairs[@]}" --days 7 --format json --check > cache-report.json
+```
+
+The optional `--days` window follows [the series date rules](#recurring-rebuild-costs).
+Only runs in the window count, including the first one. Use `--deps` to match
+the build invocation. One main log can come from stdin as `-`.
+
+The report separates three kinds of evidence.
+
+- **Local availability** is the number of cached artifacts divided by cached
+  plus buildable or pending artifacts in the pre-build plans. Each required
+  element counts once per run across all roots. Blocked and unknown entries
+  are separate. Snapshots without cache states contribute only log and key
+  evidence. A missing job does not establish a cache hit.
+- **Scheduler activity** counts successful builds and pulls separately.
+  The report distinguishes changes of the strict key, a previously cached
+  key now pending, a build despite a cached state, and skipped or failed
+  pull attempts before a build. These observations can overlap. A changed
+  worker, cleanup or an unavailable remote can have similar effects.
+  `--explain ELEMENT` shows the timeline, local edits and changes to staged
+  build inputs, including runtime dependencies. These are candidate causes.
+- **Repeated work** counts successful builds after the first successful
+  build of the same element and full key, including a return to a previous
+  key. A pull or failed attempt cannot establish a previous build. Times
+  sum the logged durations of repeat jobs. They include parallel work
+  and do not predict wall-clock savings or prove a build was avoidable.
+
+For full-key evidence, set `logging.key-length` to `64` in the BuildStream
+user configuration for the build. With the default abbreviated keys,
+the tool checks the prefix against the paired snapshot and all known keys
+for that element in the selected runs. A repeat is classified as `full`
+only when both builds logged matching full keys. The `prefix` subtotal
+uses snapshot-supported matches. Missing, mismatched and ambiguous keys
+remain in activity totals but cannot establish repetitions.
+
+`--top N` limits the ranking (default 10). `--all` includes every repeated
+key. JSON retains every run and successful job, including the key evidence,
+duration and previous build run number where applicable. `--check` exits 1
+for repeats of either kind, builds despite a cached state, unverifiable
+successful jobs, incomplete sessions or plans, failed builds or unobserved
+predictions. Successful pulls and implicit skips alone do not fail this
+check. Invalid input, reused log files and incompatible snapshots exit 2.
 
 ### Estimating rebuild time
 

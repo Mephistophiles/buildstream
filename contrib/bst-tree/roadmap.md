@@ -21,6 +21,7 @@ path. The standalone commands can share Python code and snapshot formats.
 | Explain dependency membership | [`bst-why`](README.md#why-a-dependency-is-present) | Per-target roles, shortest paths, introducing edges and optional YAML locations. |
 | Analyze consumers and simulate removals | [`bst-impact`](README.md#impact-analysis-and-removal-simulation) | Live and offline queries, in-memory edits, snapshot comparisons, text and JSON available. |
 | [Find expensive dependencies](README.md#finding-expensive-dependencies) | `bst-optimize` | Strict key propagation, exclusive cold work, alternative paths, combined edits and [historical rankings](README.md#recurring-rebuild-costs). |
+| [Audit cache efficiency](README.md#auditing-cache-efficiency) | `bst-cache-audit` | Pre-build cache coverage, remote pulls, key changes and repeated job time. |
 | [Plan local builds](README.md#planning-local-builds) | `bst-plan`, `bst-build-history` | Live and saved cache states, cold simulation, critical path and parallel estimates. |
 | Inspect graph paths and select rebuild candidates | `bst-rdeps`, `bst-path`, `bst-paths`, `bst-chains`, `bst-rebuild-select` | Available. Rebuild selection reports candidates and does not execute a build. |
 | Inspect inputs, sources, artifacts and sizes | `bst-inputs`, `bst-source-files`, `bst-artifact-files`, `bst-du` | Available. Validate live project behavior and existing integrations. |
@@ -129,3 +130,15 @@ path. The standalone commands can share Python code and snapshot formats.
   Report actual coverage, historical candidates and excluded observations.
 - [x] Check against independent replay on randomized graphs, real BuildStream
   key changes and a [50k-element series](benchmarks/README.md#snapshot-series).
+
+## P8 — Cache efficiency and repeated builds
+
+- [x] Pair strict pre-build snapshots with scheduler logs. Measure local
+  availability across selected roots separately from observed pulls and builds.
+- [x] Distinguish changed keys, unchanged keys with changed cache state,
+  failed or skipped pulls and conflicting evidence. Explain individual
+  elements through local changes and staged build inputs.
+- [x] Rank repeated successful jobs by recorded serial time. Separate full
+  log keys from snapshot-supported prefixes and exclude ambiguous matches.
+- [x] Add dated windows, JSON output, CI checks and coverage for headless
+  installs, warm caches, remote pulls and repeated builds in isolated caches.

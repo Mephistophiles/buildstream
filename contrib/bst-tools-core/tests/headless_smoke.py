@@ -181,6 +181,17 @@ with tempfile.TemporaryDirectory() as temporary:
     assert result["rebuilds"][0]["known_seconds"] == 12
     assert result["intervals"][0]["explanation"]["elements"] == sorted([app, library])
 
+    repeated = run_tool(
+        "bst-cache-audit", "--run", str(updated), "-", "--format", "json", "--check",
+        input=(
+            "[--:--:--][        ][    main:core activity ] START   Build\n"
+            + f"[00:00:07][bbbbbbbb][   build:{library} ] SUCCESS demo/bbbbbbbb-build.20261201-080000.log\n" * 2
+            + "[00:00:14][        ][    main:core activity ] SUCCESS Build\n"
+        ),
+    )
+    assert repeated.returncode == 1, repeated.stderr
+    assert json.loads(repeated.stdout)["summary"]["prefix_repeat_seconds"] == 7
+
     size = run_tool("bst-du", "--archive", app, archives[0], "--format", "json")
     assert size.returncode == 0, size.stderr
     assert json.loads(size.stdout)["total"]["file_bytes"] == len(b"before\n")
