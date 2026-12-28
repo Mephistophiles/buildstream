@@ -1,0 +1,9 @@
+{"kind":"run","format_version":1,"run_id":"example","bst_version":"2.8.0","targets":["app.bst"],"syscalls":true}
+{"kind":"attempt","attempt":1,"element":"app.bst","key":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","status":"started"}
+{"kind":"stage","attempt":1,"provider":"lib.bst","artifact":"demo/lib/cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc","paths":["/usr/include/lib.h"]}
+{"kind":"request","attempt":1,"executable":"sh"}
+{"kind":"action","attempt":1,"action":1,"mode":"syscalls","command_digest":"eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"}
+{"kind":"input","attempt":1,"action":1,"operation":"openat","path":"/usr/include/lib.h"}
+{"kind":"finish","attempt":1,"status":"success","digest":null}
+{"kind":"stats","dropped":0}
+{"kind":"end","exit_code":0}

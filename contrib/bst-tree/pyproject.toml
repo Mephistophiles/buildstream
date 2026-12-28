@@ -13,6 +13,7 @@ dependencies = ["bst-tools-core>=0.1,<0.2", "ruamel.yaml>=0.16.7"]
 
 [project.optional-dependencies]
 tui = ["textual>=8.2,<9", "bst-tools-core[tui]>=0.1,<0.2"]
+trace = ["BuildStream==2.8.0"]
 cas = ["bst-cas>=0.1,<0.2"]
 test = ["pytest>=8", "pytest-asyncio>=0.24", "jsonschema>=4.18,<5"]
 
@@ -29,6 +30,7 @@ bst-paths = "bst_tree.headless:main_paths"
 bst-chains = "bst_tree.headless:main_chains"
 bst-rebuild-select = "bst_tree.headless:main_rebuild"
 bst-plan = "bst_tree.plan:main"
+bst-trace = "bst_tree.trace_cli:main"
 bst-cache-audit = "bst_tree.cache_audit:main"
 bst-optimize = "bst_tree.optimize:main"
 bst-build-history = "bst_tree.build_history:main"

@@ -20,6 +20,7 @@
     {"$ref": "#/$defs/bst-closure-diff-v1"},
     {"$ref": "#/$defs/bst-lint-v1"},
     {"$ref": "#/$defs/bst-plan-v1"},
+    {"$ref": "#/$defs/bst-trace-v1"},
     {"$ref": "#/$defs/bst-cache-audit-v1"},
     {"$ref": "#/$defs/bst-optimize-v1"},
     {"$ref": "#/$defs/bst-du-v1"},
@@ -891,6 +892,63 @@
           }
         },
         "metrics": {"type": "array", "items": {"$ref": "#/$defs/growthMetric"}}
+      }
+    },
+    "bst-trace-v1": {
+      "type": "object",
+      "required": ["format_version", "query", "run_id", "bst_version", "targets", "exit_code", "dropped", "attempts"],
+      "properties": {
+        "format_version": {"const": 1},
+        "query": {"const": "trace"},
+        "run_id": {"type": "string", "minLength": 1},
+        "bst_version": {"type": "string", "minLength": 1},
+        "targets": {"$ref": "#/$defs/names"},
+        "exit_code": {"type": "integer", "minimum": 0},
+        "dropped": {"type": ["integer", "null"], "minimum": 0},
+        "attempts": {"type": "array", "items": {"$ref": "#/$defs/traceAttempt"}}
+      }
+    },
+    "traceAttempt": {
+      "type": "object",
+      "required": [
+        "attempt", "element", "key", "digest", "status", "requests", "actions", "staged", "inputs", "coverage", "gaps"
+      ],
+      "properties": {
+        "attempt": {"type": "integer", "minimum": 0},
+        "element": {"$ref": "#/$defs/elementName"},
+        "key": {"type": ["string", "null"], "pattern": "^[0-9a-f]{64}$"},
+        "digest": {"type": ["string", "null"]},
+        "status": {"enum": ["success", "failed", "unfinished", "cached", "pulled"]},
+        "requests": {"type": "array", "items": {"type": "string"}},
+        "staged": {"type": "object", "additionalProperties": {"type": "integer", "minimum": 0}},
+        "coverage": {"enum": ["partial", "unknown"]},
+        "gaps": {"type": "array", "items": {"type": "string"}},
+        "actions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["action", "mode", "command_digest"],
+            "properties": {
+              "action": {"type": "integer", "minimum": 1},
+              "mode": {"enum": ["hooks", "syscalls", "remote", "unavailable"]},
+              "command_digest": {"type": "string"}
+            }
+          }
+        },
+        "inputs": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["action", "operation", "path", "provider", "artifact"],
+            "properties": {
+              "action": {"type": "integer", "minimum": 1},
+              "operation": {"enum": ["execve", "openat"]},
+              "path": {"type": "string", "pattern": "^/"},
+              "provider": {"type": ["string", "null"]},
+              "artifact": {"type": ["string", "null"]}
+            }
+          }
+        }
       }
     },
     "planElement": {

@@ -1,5 +1,10 @@
 [
   {
+    "argv": ["bst-trace", "--replay", "trace.jsonl", "--snapshot", "after.json", "--format", "json"],
+    "exit": 0,
+    "expect": {"/attempts/0/inputs/0/provider": "lib.bst", "/attempts/0/coverage": "partial", "/dropped": 0}
+  },
+  {
     "argv": ["bst-snapshot", "--from-snapshot", "before.json"],
     "exit": 0,
     "expect": {"/nodes/app.bst/key": null, "/edges/0/types": ["build"]}
