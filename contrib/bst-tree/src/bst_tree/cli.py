@@ -27,7 +27,7 @@ def parser():
     result = argparse.ArgumentParser(
         prog="bst-tree",
         description="Browse or print a BuildStream dependency tree.",
-        epilog="Other graph and inspection tools are installed as separate commands. See bst-snapshot and bst-graph-diff.",
+        epilog="Compatibility command. Use bst-print, bst-browse and the standalone tools listed in MIGRATION.md.",
     )
     option_argument(result, "-o", "--option")
     commands = result.add_subparsers(dest="command", required=True)

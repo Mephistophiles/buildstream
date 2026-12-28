@@ -72,11 +72,14 @@ path. The standalone commands can share Python code and snapshot formats.
 
 ## P3 — Build history and migration
 
-- [ ] Estimate rebuild time from measured build history with explicit coverage
-  and uncertainty. Distinguish missing history from zero cost.
-- [ ] Document legacy command and output mappings. Verify pipx and regular
-  Python installations, live projects, old snapshots, CI and interactive use.
-- [ ] Verify remaining script consumers have migrated and announce a transition
-  period with examples before retiring the legacy CLI.
-- [ ] Remove the compatibility dispatcher once replacement workflows are
-  available. Review the Python package name independently.
+- [x] [Estimate rebuild time](README.md#estimating-rebuild-time) from successful
+  BuildStream jobs. Report sample ranges, coverage, missing elements, serial
+  work and critical path. Count changed keys once across compared targets.
+- [x] [Document legacy command and output mappings](MIGRATION.md). Check pipx,
+  regular Python installations, live builds, old snapshots, CI and interactive use.
+- [x] Migrate the headless smoke script and check tracked scripts for legacy
+  invocations in CI. Announce a compatibility period of at least one release.
+- [x] Review the package name independently. Keep the existing distribution
+  and Python namespace for installs and imports.
+- [ ] After the transition period, check downstream users, announce removal
+  and retire the compatibility dispatcher in a separate change.

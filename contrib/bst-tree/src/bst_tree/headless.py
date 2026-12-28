@@ -68,6 +68,10 @@ def configure_parser(parser, query, *, legacy=False):
             help="Maximum chains to print (default: 1000; truncation exits 3)",
         )
     if query == "rebuild":
+        if not legacy:
+            parser.add_argument(
+                "--build-history", metavar="FILE", help="Estimate serial work and critical path on stderr or in JSON"
+            )
         formats = ("elements", "chains", "json") if legacy else ("elements", "json")
         project_arguments(parser, formats=formats, default_format="elements")
     else:

@@ -77,7 +77,13 @@ def test_live_buildstream(tmp_path, monkeypatch):
     # Import elements produce a real cached artifact without running a shell or
     # requiring a Linux build sandbox, so this also exercises macOS installations.
     (elements / "import.bst").write_text("kind: import\nsources:\n- kind: local\n  path: source\n")
-    inspector.execute(["build", "--", "import.bst"])
+    from bst_tree.build_history import main as collect, read_history
+
+    log = tmp_path / "build.log"
+    timings = tmp_path / "timings.json"
+    inspector.execute(["--log-file", str(log), "build", "--", "import.bst"])
+    assert collect([str(log), "-o", str(timings)]) == 0
+    assert [row["element"] for row in read_history(timings)] == ["import.bst"], log.read_text()
     contents = inspector.load("import.bst", "artifacts")
     assert "main.c" in contents.text
     assert [entry.path for entry in contents.artifacts] == ["main.c"]

@@ -25,7 +25,6 @@ import tempfile
 assert find_spec("textual") is None, "Headless job must not install the TUI extra"
 
 from bst_diff.cli import main as artifact_diff
-from bst_tree.cli import main as tree
 from bst_tree.model import Graph, write_snapshot
 
 for removed in ("bst_tree.artifacts", "bst_tree.artifact_cli", "bst_tree.artifact_tui", "bst_tree.artifact_process"):
@@ -55,8 +54,8 @@ with tempfile.TemporaryDirectory() as temporary:
     )
     snapshot = root / "graph.json"
     write_snapshot(graph, snapshot)
-    assert tree(["tree", "--snapshot", str(snapshot), "--format", "json"]) == 0
-    assert tree(["diff", str(snapshot), str(snapshot), "--check"]) == 0
+    assert run_tool("bst-print", "--snapshot", str(snapshot), "--format", "json").returncode == 0
+    assert run_tool("bst-graph-diff", str(snapshot), str(snapshot), "--check").returncode == 0
     app, library = "app.bst", "lib.bst"
     graph.nodes[library] = dict(graph.nodes[app])
     graph.edges[app, library] = frozenset({"run"})
@@ -120,6 +119,19 @@ with tempfile.TemporaryDirectory() as temporary:
     rebuild = run_tool("bst-rebuild-select", app, library, "--snapshot", str(updated))
     assert rebuild.returncode == 0, rebuild.stderr
     assert rebuild.stdout == f"{library} {app}\n"
+
+    history = root / "history.json"
+    collect = run_tool(
+        "bst-build-history", "-", "-o", str(history),
+        input=f"[00:00:12][abcdef01][   build:{library}   ] SUCCESS project/lib/abcdef01-build.20260601-123456.log\n",
+    )
+    assert collect.returncode == 0, collect.stderr
+    timed = run_tool(
+        "bst-rebuild-select", app, library, "--snapshot", str(updated), "--build-history", str(history), "--format", "json"
+    )
+    assert timed.returncode == 0, timed.stderr
+    estimate = json.loads(timed.stdout)["estimate"]
+    assert estimate["known_seconds"] == 12 and estimate["missing"] == [app] and estimate["serial_seconds"] is None
 
     size = run_tool("bst-du", "--archive", app, archives[0], "--format", "json")
     assert size.returncode == 0, size.stderr

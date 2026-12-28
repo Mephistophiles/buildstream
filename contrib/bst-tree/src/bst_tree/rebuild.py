@@ -56,6 +56,12 @@ def rebuild_report(graph, target, changed):
 
 
 def render_rebuild(report, graph, args):
+    if getattr(args, "build_history", None):
+        from .build_history import estimate, read_history, render_estimate
+
+        report["estimate"] = estimate(report["elements"], read_history(args.build_history), edges=report["edges"])
+        if args.format == "elements":
+            print(render_estimate(report["estimate"]), file=sys.stderr)
     if args.format == "chains":
         from .headless import dependency_chains
 

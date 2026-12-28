@@ -188,12 +188,16 @@ def read_snapshot(path):
 
 
 def write_snapshot(graph, path):
+    write_json(graph.as_dict(), path)
+
+
+def write_json(data, path):
     destination = Path(path)
     temporary = None
     try:
         with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=destination.parent, delete=False) as stream:
             temporary = stream.name
-            json.dump(graph.as_dict(), stream, ensure_ascii=False, sort_keys=True, indent=2)
+            json.dump(data, stream, ensure_ascii=False, sort_keys=True, indent=2)
             stream.write("\n")
             stream.flush()
             os.fsync(stream.fileno())

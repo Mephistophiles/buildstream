@@ -59,6 +59,7 @@ def configure_parser(parser):
     parser.add_argument(
         "--check", action="store_true", help="Exit 1 for affected roots, membership or observed key changes"
     )
+    parser.add_argument("--build-history", metavar="FILE", help="Estimate serial work for changed keys in a comparison")
     project_arguments(parser)
 
 
@@ -84,7 +85,16 @@ def analyze(args):
             raise ValueError("Use --target with --compare and omit simulated edits and positional elements")
         if pair == ["-", "-"]:
             raise ValueError("Only one snapshot may be read from stdin")
-        return compare_impact(_load(pair[0]), _load(pair[1]), targets=args.target or None, scope=args.scope)
+        report = compare_impact(_load(pair[0]), _load(pair[1]), targets=args.target or None, scope=args.scope)
+        if args.build_history:
+            from .build_history import estimate, read_history
+
+            changed = {key["name"] for row in report["targets"] for key in row["observed_keys"]["changed"]}
+            report["estimate"] = estimate(sorted(changed), read_history(args.build_history))
+        return report
+
+    if args.build_history:
+        raise ValueError("--build-history requires two snapshots to compare")
 
     if not editing and not args.names:
         raise ValueError("Supply an element, a removal or --compare")
@@ -155,6 +165,10 @@ def render(report):
             keys = row["observed_keys"]
             lines.append(f"  Observed keys   {len(keys['changed'])} changed, {len(keys['unknown'])} unknown")
             lines.extend(f"    ~ {k['name']}  {k['old']} -> {k['new']}" for k in keys["changed"])
+    if "estimate" in report:
+        from .build_history import render_estimate
+
+        lines.extend(["\nObserved key changes across targets", render_estimate(report["estimate"])])
     lines.append("\nGraph analysis only. Cache availability and actual builds were not checked.")
     return "\n".join(lines)
 

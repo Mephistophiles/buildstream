@@ -59,10 +59,16 @@ def color_argument(parser):
     )
 
 
+def explanation_arguments(parser):
+    parser.add_argument("--explain", action="store_true", help="Include observed inputs and dependency candidates")
+    parser.add_argument("--history", action="store_true", help="Expand saved histories in the explanation")
+
+
 def configure_graph(parser):
     parser.description = "Compare element fields, typed dependency edges and targets in two snapshots."
     comparison_arguments(parser, ("flat", "tree", "json", "tui"))
     field_arguments(parser)
+    explanation_arguments(parser)
     color_argument(parser)
     parser.add_argument("--all", action="store_true", help="Include unchanged elements in text output")
     parser.add_argument("--reverse", action="store_true", help="Render the tree from dependencies to consumers")
@@ -72,6 +78,8 @@ def configure_closure(parser):
     parser.description = "Compare reachable dependencies and their build/runtime roles for each common target."
     comparison_arguments(parser, ("text", "json", "tui"))
     semantic_arguments(parser)
+    field_arguments(parser)
+    explanation_arguments(parser)
     color_argument(parser)
     parser.add_argument("--all", action="store_true", help="Include unchanged dependencies")
 
@@ -89,8 +97,6 @@ def configure_legacy(parser):
     configure_graph(parser)
     semantic_arguments(parser)
     parser.add_argument("--semantic", action="store_true", help="Compare reachable dependencies per target")
-    parser.add_argument("--explain", action="store_true", help="Include observed inputs and dependency candidates")
-    parser.add_argument("--history", action="store_true", help="Expand saved histories with --explain or --tui")
 
 
 def snapshots(args):
@@ -161,7 +167,9 @@ def print_explanation(report):
         print(render_explanation(report))
 
 
-def run_graph(args, *, with_explanation=False):
+def run_graph(args):
+    if args.history and not (args.explain or args.format == "tui"):
+        raise ValueError("--history requires --explain or --format tui")
     args.format = args.format or ("tree" if args.reverse else "flat")
     if args.reverse and args.format in ("flat", "tui"):
         raise ValueError("--reverse applies to tree output; use --format tree")
@@ -171,7 +179,7 @@ def run_graph(args, *, with_explanation=False):
     if args.format == "tui":
         open_tui(args, old, new, fields)
     elif args.format == "json":
-        if with_explanation:
+        if args.explain:
             delta["explanation"] = explain(args, old, new, fields)
         output_json(delta)
     else:
@@ -179,15 +187,18 @@ def run_graph(args, *, with_explanation=False):
             print(render_tree(old, new, delta, args.all, use_color(args), reverse=args.reverse))
         else:
             print(render_flat(old, new, delta, args.all, use_color(args)))
-        if with_explanation:
+        if args.explain:
             print()
             print_explanation(explain(args, old, new, fields))
     return 1 if args.check and has_changes(delta) else 0
 
 
-def run_closure(args, *, legacy_fields=None, with_explanation=False):
+def run_closure(args):
     from .semantic import SemanticDiff, has_semantic_changes, render_semantic
 
+    if args.history and not (args.explain or args.format == "tui"):
+        raise ValueError("--history requires --explain or --format tui")
+    fields = selected_fields(args)
     old, new = snapshots(args)
     model = SemanticDiff(old, new, args.target)
     scope = args.scope or "all"
@@ -199,21 +210,23 @@ def run_closure(args, *, legacy_fields=None, with_explanation=False):
         include_edges=as_json or (scope == "all" and args.format != "tui"),
     )
     if args.format == "tui":
-        open_tui(args, old, new, set(DIFF_FIELDS) if legacy_fields is None else legacy_fields, semantic_model=model)
+        open_tui(args, old, new, fields, semantic_model=model)
     elif args.format == "json":
-        if with_explanation:
-            report["explanation"] = explain(args, old, new, legacy_fields)
+        if args.explain:
+            report["explanation"] = explain(args, old, new, fields)
         output_json(report)
     else:
         print(render_semantic(report, color=use_color(args), target_first=bool(args.target)))
-        if with_explanation:
+        if args.explain:
             print()
-            print_explanation(explain(args, old, new, legacy_fields))
+            print_explanation(explain(args, old, new, fields))
     return 1 if args.check and has_semantic_changes(report) else 0
 
 
 def run_standalone_closure(args):
-    if args.format != "tui":
+    if not args.explain and (args.history or args.fields or args.ignore_fields or args.structure_only):
+        raise ValueError("Field selection and --history require --explain for a closure diff")
+    if args.explain or args.format != "tui":
         return run_closure(args)
 
     require_terminal(args)
@@ -247,15 +260,13 @@ def run_explain(args):
 
 
 def run_legacy(args):
-    if args.history and not (args.explain or args.format == "tui"):
-        raise ValueError("--history requires --explain or --format tui")
     if args.semantic or args.scope is not None:
         if args.reverse:
             raise ValueError("--reverse applies to structural tree output; omit it for semantic comparison")
-        return run_closure(args, legacy_fields=selected_fields(args), with_explanation=args.explain)
+        return run_closure(args)
     if args.target is not None:
         raise ValueError("--target requires --semantic or --scope")
-    return run_graph(args, with_explanation=args.explain)
+    return run_graph(args)
 
 
 def graph_main(argv=None):

@@ -49,6 +49,7 @@ Installing the `bst-tree` package puts these executables on PATH.
 | `bst-chains` | Enumerate simple dependency chains between two elements |
 | [`bst-why`](#why-a-dependency-is-present) | Show roles, shortest paths, introducing edges and captured YAML locations |
 | [`bst-impact`](#impact-analysis-and-removal-simulation) | Find consumers, simulate removals and compare reachability and keys |
+| [`bst-build-history`](#estimating-rebuild-time) | Collect successful job timings for rebuild and impact estimates |
 | `bst-rebuild-select` | Select and order elements on paths from a target to a changed element |
 | `bst-inputs` | Print effective configuration, variables, environment and public data |
 | `bst-source-files` | Inspect source metadata, workspace files or a temporary checkout |
@@ -57,7 +58,7 @@ Installing the `bst-tree` package puts these executables on PATH.
 | `bst-du` | Measure artifact files and dependency closures |
 
 Each executable has its own `--help`. Existing `bst-tree` subcommand invocations
-remain available for compatibility. See the [migration roadmap](roadmap.md).
+remain available for compatibility. See the [command and output mapping](MIGRATION.md) and [roadmap](roadmap.md).
 
 Use `bst-print` in scripts and `bst-browse` in a terminal. They share the
 implementations of `bst-tree tree` and `bst-tree browse`, which remain available.
@@ -1148,6 +1149,63 @@ listed in `bst build`. Pasting this list into that command therefore does not
 force rebuilding the selected elements. The command does not delete artifacts,
 modify dependency strictness or launch builds. Missing dependencies outside the
 selection can still require building when BuildStream executes a build.
+
+### Estimating rebuild time
+
+Collect timings from the main logs of comparable builds. Give each build
+a fresh log file and keep separate histories per project, architecture,
+build configuration and worker class. Matching uses the exact element name,
+including junction prefixes, so a change of cache key can use previous timings.
+
+```sh
+bst --log-file run-1.log build image.bst
+bst-build-history run-1.log -o timings.json
+
+# After another build, merge only new logs. Each occurrence counts as a sample.
+bst-build-history --merge timings.json run-2.log -o timings.json
+bst-rebuild-select image.bst vfs.bst --snapshot graph.json --build-history timings.json
+bst-impact before.json after.json --build-history timings.json --format json
+```
+
+`bst-build-history` accepts multiple logs or `-` for stdin. It reads successful
+scheduler build jobs in the BuildStream 2.8 default message format, including
+the job log filename. It also accepts `%{elapsed-us}` in place of `%{elapsed}`.
+Pulls, failures, skips and nested plugin activities contribute no samples.
+A log with no recognized jobs produces a warning and contributes zero samples.
+Check the format when a build with fresh artifacts gives this warning.
+File output is replaced atomically. Use a single writer for a shared history.
+
+CI can also supply successful timings directly in this versioned JSON format.
+Durations are nonnegative finite seconds. Optional `resolution_seconds`
+records truncation precision and defaults to zero.
+
+```json
+{"format_version": 1, "measurements": [
+  {"element": "vfs.bst", "seconds": 12.5},
+  {"element": "image.bst", "seconds": 0, "resolution_seconds": 1}
+]}
+```
+
+The selection command keeps stdout suitable for scripts and writes the
+estimate to stderr. With `--format json`, both commands add an `estimate`
+object. With no timing file the output is unchanged.
+
+- `selected` counts unique candidates. For `bst-impact` this includes only
+  observed key changes across the compared targets and scope. Added, removed
+  and unknown-key elements are excluded. Simulations have no new keys.
+- `covered`, `missing`, `single_sample` and per-element sample counts show
+  how much evidence supports the estimate. A recorded zero is valid.
+  A whole-second log entry of zero represents less than one second.
+- `known_seconds` sums per-element medians for the covered subset. The range
+  sums observed minima and maxima, adding the logging resolution to each
+  upper endpoint. It describes the samples and gives no statistical guarantee.
+- `serial_seconds` sums medians for the full selection. For rebuild selection,
+  `critical_path_seconds` sums medians on the longest dependency path assuming
+  unlimited parallel workers. Both are null when any candidate lacks data.
+  With no coverage the known subtotal is also null. An empty selection costs zero.
+
+These estimates describe work within the selected graph. Actual elapsed time
+also depends on cache hits, scheduling, available workers and other jobs.
 
 ### Project option shorthand
 
