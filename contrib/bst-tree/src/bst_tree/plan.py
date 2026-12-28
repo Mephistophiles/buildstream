@@ -22,6 +22,7 @@ from bst_tools_core.cli import positive_int
 
 from .adapter import capture
 from .build_history import estimate, read_history, render_estimate
+from .build_log import compare_log, read_log, render_actual
 from .cli_common import command, project_arguments
 from .model import Graph, read_snapshot
 from .traversal import walk
@@ -60,7 +61,13 @@ def _requirements(graph, targets, deps, cold, retry_failed):
         if name not in rows:
             state = graph.cache_state[name] if graph.cache_state is not None else None
             action = _action(graph.nodes[name], state, cold, retry_failed)
-            rows[name] = {"state": state, "action": action, "required_by": parent, "via": via}
+            rows[name] = {
+                "key": graph.nodes[name]["key"],
+                "state": state,
+                "action": action,
+                "required_by": parent,
+                "via": via,
+            }
             requires = tasks[name, "artifact"] = []
             if action == "build":
                 for child, roles in adjacency[name]:
@@ -189,23 +196,31 @@ def render(report):
 def configure(parser):
     parser.description = "Plan strict local builds without building or pulling artifacts."
     parser.add_argument("targets", nargs="*", metavar="TARGET", help="Live targets or exact roots in a snapshot")
-    parser.add_argument("--snapshot", metavar="FILE", help="Use saved cache observations (- reads stdin)")
+    inputs = parser.add_mutually_exclusive_group()
+    inputs.add_argument("--snapshot", metavar="FILE", help="Use saved cache observations (- reads stdin)")
+    inputs.add_argument("--from-plan", metavar="FILE", help="Compare a saved JSON plan with --actual")
+    planning_arguments(parser)
+    parser.add_argument(
+        "--check", action="store_true", help="Exit 1 for pending work, or for discrepancies with --actual"
+    )
+    project_arguments(parser)
+
+
+def planning_arguments(parser):
+    parser.add_argument("--actual", metavar="LOG", help="Compare a pre-build prediction with one bst --log-file log")
     parser.add_argument(
         "--deps",
         "-d",
         choices=("run", "build", "all", "none"),
-        default="run",
         help="Initial bst build dependency selection (default: run)",
     )
     parser.add_argument("--cold", action="store_true", help="Simulate an empty artifact cache")
     parser.add_argument("--retry-failed", action="store_true", help="Count failed artifacts as retry candidates")
     parser.add_argument("--build-history", metavar="FILE", help="Estimate work from successful job times")
     parser.add_argument("--jobs", "-j", type=positive_int, help="Simulate N parallel element builds using history")
-    parser.add_argument("--check", action="store_true", help="Exit 1 for pending work or incomplete plans")
-    project_arguments(parser)
 
 
-def run(args):
+def predict(args):
     if args.snapshot:
         if args.directory or args.option:
             raise ValueError("--snapshot cannot be combined with live project options")
@@ -224,7 +239,7 @@ def run(args):
     report = plan(
         graph,
         args.targets if args.snapshot else None,
-        deps=args.deps,
+        deps=args.deps or "run",
         cold=args.cold,
         retry_failed=args.retry_failed,
         jobs=args.jobs,
@@ -232,10 +247,74 @@ def run(args):
     )
     if not args.cold and not args.snapshot:
         report["cache_source"] = "live"
-    print(
-        json.dumps(report, ensure_ascii=False, indent=2, sort_keys=True) if args.format == "json" else render(report)
-    )
-    return 1 if args.check and (report["build"] or not report["complete"]) else 0
+    return report
+
+
+def saved_plan(args):
+    if not args.actual or any(
+        (
+            args.targets,
+            args.directory,
+            args.option,
+            args.cold,
+            args.retry_failed,
+            args.jobs,
+            args.deps,
+            args.build_history,
+        )
+    ):
+        raise ValueError("--from-plan requires --actual and cannot change the saved selection or estimates")
+    with open(args.from_plan, encoding="utf-8") as stream:
+        report = json.load(stream)
+    if (
+        not isinstance(report, dict)
+        or report.get("query") != "plan"
+        or type(report.get("format_version")) is not int
+        or report["format_version"] != 1
+    ):
+        raise ValueError("Expected bst-plan JSON format_version 1")
+    rows = report.get("elements")
+    if not isinstance(rows, dict) or type(report.get("complete")) is not bool:
+        raise ValueError("Invalid plan elements or completeness")
+    seen = set()
+    for group in ("build", "cached", "blocked", "unknown"):
+        if group not in report or not isinstance(report[group], list):
+            raise ValueError(f"Missing plan group: {group}")
+        for name in report[group]:
+            if not isinstance(name, str) or not name or name in seen:
+                raise ValueError("Invalid or duplicate plan element")
+            row = rows.get(name)
+            if (
+                not isinstance(row, dict)
+                or row.get("action") != group
+                or not isinstance(row.get("key"), (str, type(None)))
+            ):
+                raise ValueError(f"Invalid plan entry: {name}")
+            seen.add(name)
+    if seen != rows.keys() or report["complete"] != (not report["blocked"] and not report["unknown"]):
+        raise ValueError("Inconsistent plan groups")
+    return report
+
+
+def run(args):
+    if args.actual and not (args.snapshot or args.from_plan):
+        raise ValueError("--actual requires a pre-build --snapshot or --from-plan")
+    if args.actual == args.snapshot == "-":
+        raise ValueError("Only one input may be read from stdin")
+    report = saved_plan(args) if args.from_plan else predict(args)
+    if args.actual:
+        report["actual"] = compare_log(report, read_log(args.actual))
+        changed = not report["actual"]["consistent"]
+    else:
+        changed = report["build"] or not report["complete"]
+    if args.format == "json":
+        print(json.dumps(report, ensure_ascii=False, indent=2, sort_keys=True))
+    else:
+        if not args.from_plan:
+            print(render(report))
+        if args.actual:
+            print(render_actual(report["actual"]))
+    return 1 if args.check and changed else 0
 
 
 def main(argv=None):

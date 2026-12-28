@@ -96,9 +96,12 @@ path. The standalone commands can share Python code and snapshot formats.
 - [x] Use measured timings for the critical path and a bounded parallel schedule.
   Withhold totals for incomplete plans and missing measurements.
 
-### Next validation
+## P5 — Validate and review build plans
 
-- [ ] Compare predictions with observed jobs on mixed projects. Report unexpected
-  builds and skipped candidates separately, including remote pulls when logged.
-- [ ] Add plan comparison to interactive review with links to key changes and
-  recorded build inputs.
+- [x] [Compare predictions with observed jobs](README.md#checking-a-prediction-against-a-build-log)
+  in `bst-plan`. Accept saved plans and pre-build snapshots. Separate unexpected
+  builds, successful pulls, failures, skips and missing evidence in incomplete logs.
+- [x] Verify mixed local builds and remote pulls, plus an already warm cache.
+  Provide a CI exit status and JSON details including logged key mismatches.
+- [x] Add plan comparison to `bst-review`. Keep aggregate counts across selected
+  roots, filter discrepancies and follow jobs to cache keys and resolved inputs.

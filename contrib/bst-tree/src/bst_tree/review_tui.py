@@ -65,11 +65,20 @@ class ReviewApp(DiffExplorer):
         ("d", "show('routes')", "Deps"),
         ("i", "show('inputs')", "Inputs"),
         Binding("K", "show('keys')", "Keys", key_display="Shift+K"),
+        ("p", "plans", "Plans"),
         ("a", "artifacts", "Artifacts"),
         Binding("enter", "focus_detail", "Details", show=False, priority=True),
     ]
 
-    def __init__(self, old, new, *, targets=None, scope="all", artifacts=None, **kwargs):
+    def __init__(
+        self, old, new, *, targets=None, scope="all", artifacts=None,
+        plan_targets=None, planning=None, build_log=None, **kwargs
+    ):
+        self.plan_targets = plan_targets
+        self.planning = planning or {}
+        self.build_log = build_log
+        self.plan_selection = None
+        self.plans = None
         self.roots = targets or sorted(set(old.targets) | set(new.targets))
         self.target = self.roots[0]
         self.scope = scope
@@ -108,6 +117,8 @@ class ReviewApp(DiffExplorer):
 
     def visible_names(self, names):
         if self.category == "all":
+            if self.plan_selection:
+                names.add(self.plan_selection)
             names.update(self.effects)
             names.update(self.artifacts)
         return names & self.in_scope
@@ -166,7 +177,7 @@ class ReviewApp(DiffExplorer):
             self.populate()
 
     def check_action(self, action, parameters):
-        if action in ("show", "pick", "artifacts", "focus_detail"):
+        if action in ("show", "pick", "artifacts", "plans", "focus_detail"):
             if len(self.screen_stack) > 1 or isinstance(self.focused, Input):
                 return False
             if action == "focus_detail":
@@ -214,6 +225,20 @@ class ReviewApp(DiffExplorer):
             self.query_one("#cause", Select).value = "all"
         self.populate()
         self.query_one("#elements", DataTable).focus()
+
+    def action_plans(self):
+        from .review_plans import PlanScreen
+
+        self.push_screen(PlanScreen(), self.follow_plan)
+
+    def follow_plan(self, selection):
+        if not selection:
+            return
+        target, name, section = selection
+        self.plan_selection = name
+        scope = self.scope if target == self.target and name in self.in_scope else "all"
+        self.follow_route((target, scope, name))
+        self.action_show(section)
 
     def action_artifacts(self):
         if self.selected_name not in self.artifacts:

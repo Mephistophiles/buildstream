@@ -142,6 +142,21 @@ with tempfile.TemporaryDirectory() as temporary:
     assert cold.returncode == 1, cold.stderr
     assert json.loads(cold.stdout)["build"] == [library, app]
 
+    saved = root / "plan.json"
+    saved.write_text(cold.stdout)
+    audit = run_tool(
+        "bst-plan", "--from-plan", str(saved), "--actual", "-", "--check", "--format", "json",
+        input=(
+            "[--:--:--][        ][    main:core activity ] START   Build\n"
+            f"[00:00:02][abcdef01][    pull:{library} ] SUCCESS demo/abcdef01-pull.20261201-080000.log\n"
+            f"[00:00:03][abcdef02][   build:{app} ] SUCCESS demo/abcdef02-build.20261201-080002.log\n"
+            "[00:00:05][        ][    main:core activity ] SUCCESS Build\n"
+        ),
+    )
+    assert audit.returncode == 1, audit.stderr
+    actual = json.loads(audit.stdout)["actual"]
+    assert actual["pulled"] == [library] and actual["matched"] == [app] and not actual["skipped"]
+
     size = run_tool("bst-du", "--archive", app, archives[0], "--format", "json")
     assert size.returncode == 0, size.stderr
     assert json.loads(size.stdout)["total"]["file_bytes"] == len(b"before\n")

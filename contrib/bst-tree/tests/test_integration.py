@@ -78,7 +78,7 @@ def test_live_buildstream(tmp_path, monkeypatch):
     # requiring a Linux build sandbox, so this also exercises macOS installations.
     (elements / "import.bst").write_text("kind: import\nsources:\n- kind: local\n  path: source\n")
     from bst_tree.build_history import main as collect, read_history
-
+    from bst_tree.build_log import compare_log, read_log
     from bst_tree.plan import plan
 
     before_build = capture(["import.bst"], project, cache_state=True)
@@ -89,6 +89,8 @@ def test_live_buildstream(tmp_path, monkeypatch):
     inspector.execute(["--log-file", str(log), "build", "--", "import.bst"])
     assert collect([str(log), "-o", str(timings)]) == 0
     assert [row["element"] for row in read_history(timings)] == ["import.bst"], log.read_text()
+    actual = compare_log(predicted, read_log(log))
+    assert actual["consistent"], (actual, log.read_text())
     after_build = capture(["import.bst"], project, cache_state=True)
     warm = plan(after_build, history=read_history(timings))
     assert warm["cached"] == ["import.bst"] and warm["estimate"]["serial_seconds"] == 0
@@ -125,6 +127,28 @@ def test_live_buildstream(tmp_path, monkeypatch):
             assert "Artifact pull completed" in pulled.text
             assert [entry.path for entry in pulled.artifacts] == ["main.c"]
             assert inspector.preview_artifact("import.bst", "main.c") == "int main() {}\n"
+            inspector.cancel()
+
+            # An empty local cache needs both targets. The remote provides one.
+            monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "mixed-cache"))
+            (project / "local-only").mkdir()
+            (project / "local-only" / "data").write_text("extra file")
+            (elements / "extra.bst").write_text("kind: import\nsources:\n- kind: local\n  path: local-only\n")
+            targets = ["import.bst", "extra.bst"]
+            prediction = plan(capture(targets, project, cache_state=True))
+            assert set(prediction["build"]) == set(targets)
+            mixed = tmp_path / "mixed.log"
+            inspector = ProjectInspector(project)
+            inspector.execute(["--log-file", str(mixed), "build", "--", *targets])
+            actual = compare_log(prediction, read_log(mixed))
+            assert actual["session"] == "success", mixed.read_text()
+            assert actual["pulled"] == ["import.bst"], mixed.read_text()
+            assert actual["matched"] == ["extra.bst"] and not actual["skipped"], actual
+            warm_plan = plan(capture(targets, project, cache_state=True))
+            warm_log = tmp_path / "warm.log"
+            inspector.execute(["--log-file", str(warm_log), "build", "--", *targets])
+            warm = compare_log(warm_plan, read_log(warm_log))
+            assert warm["consistent"] and not warm["elements"], warm_log.read_text()
             inspector.cancel()
         finally:
             server.stop(0).wait()

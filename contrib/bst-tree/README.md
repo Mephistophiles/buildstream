@@ -512,6 +512,7 @@ Use `--all` to include unchanged dependencies.
 | `i`, `h` | Inspect resolved input diffs and toggle saved YAML history. |
 | `Shift+K` | Inspect old and new cache keys, observed evidence and possible downstream consumers. |
 | `f`, `c` | Open an individual section, including snapshot context, or toggle full diff context. |
+| `p` | Compare build plans and optional observed jobs. Use `x` to toggle differences, `/` to search, Enter or Shift+K for keys and `i` for inputs. |
 | `a` | Open the selected element's attached artifact comparison. |
 | Enter, Esc, `q` | Focus details, return to the list or quit. |
 
@@ -521,6 +522,17 @@ with `--history` to expand captured history. The cause selector is optional
 and uses the same evidence as [bst-key-explain](#group-changes-by-candidate-cause).
 Selected target and scope limit the list. Key candidates and groups use
 the complete snapshots, including build tools outside a runtime closure.
+
+The plans screen computes both predictions on first use. Capture each
+revision with `bst-snapshot --cache-state --details` before building it, or
+use `--cold` to compare empty-cache simulations. Supply `--build-history FILE`
+and optionally `--jobs N` to compare timing estimates. `--actual LOG` binds
+[one build log](#checking-a-prediction-against-a-build-log) to the **second**
+snapshot. Plan totals cover each snapshot's own roots or all explicit
+`--target` names present on that side. `--deps` controls planning independently
+of the current navigation target and `--scope`. Following a job switches to
+a covering target and expands the scope when needed. A log-only job with
+no path in either snapshot has no input or key view.
 
 Snapshots contain no artifact bytes. Repeat `--archives ELEMENT OLD.tar NEW.tar`
 or `--artifact-report ELEMENT REPORT.json` for different elements. Supply each
@@ -1215,6 +1227,53 @@ both. `--jobs` limits concurrent element builds, independently of compiler
 threads per element. The simulation dispatches ready jobs by name and
 uses their historical medians. Actual elapsed time depends on BuildStream
 scheduling, resource contention, source downloads and remote artifact hits.
+
+### Checking a prediction against a build log
+
+Save the prediction **before** the build. Use a fresh main log for one
+invocation with the same project options, roots and dependency selection.
+
+```sh
+bst-snapshot image.bst --details --cache-state -o candidate.json
+bst-plan --snapshot candidate.json --format json > plan.json
+bst --strict --log-file run.log build --deps run image.bst
+bst-plan --from-plan plan.json --actual run.log --check
+```
+
+Alternatively, recompute from the pre-build snapshot. This also works for a
+cold simulation, and lets you add history and parallel estimates.
+
+```sh
+bst-plan --snapshot candidate.json --actual run.log --format json > audit.json
+bst-review baseline.json candidate.json --actual run.log
+```
+
+`--actual` accepts a single BuildStream main log in the default format or
+with `%{elapsed-us}`. Use `-` for log stdin in headless mode. The comparison
+requires `--from-plan` or `--snapshot` so cache changes caused by the run
+cannot silently replace the prediction. Saved plans retain their own options.
+Plans created before key capture can still be compared by exact element name.
+
+The JSON output keeps the prediction and adds `actual`. Its `elements` map
+includes per-element outcomes, logged key prefixes, counts and elapsed
+seconds for successful builds and pulls. The session elapsed time includes
+other work and may differ from the sum of job times.
+
+| Group | Meaning |
+| --- | --- |
+| `matched` | A predicted local build succeeded with no detected key mismatch. |
+| `unexpected` | A successful build was absent from the predicted build list, including apparent cache hits. |
+| `pulled` | An artifact was successfully pulled instead of built. A failed or skipped pull supplies no evidence of a hit. |
+| `skipped` | An explicit build skip, or a predicted job with no build or successful pull in a complete successful log. Absence alone does not establish a cache hit. |
+| `failed` | A build failed without a subsequent successful build. |
+| `unobserved` | A predicted job lacks a conclusive result. Interrupted or partial logs cannot establish implicit skips. |
+| `key_mismatch` | A logged key prefix conflicts with a recorded key. Also flags unexpected jobs or pulls with conflicting keys. Prefix agreement cannot prove artifact identity. |
+
+With `--actual --check`, exit 0 requires a complete plan and successful
+session, one successful build per prediction and no discrepancies. Exit 1
+signals differences (including substitutions by pulls), duplicate builds or
+incomplete evidence. Invalid input, unrecognized logs and multiple sessions
+exit 2. Without `--actual`, the existing check for pending work is unchanged.
 
 ### Estimating rebuild time
 

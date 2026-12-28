@@ -16,8 +16,11 @@
 import json
 from pathlib import Path
 
+from .build_history import read_history
+from .build_log import read_log
 from .cli_common import command
 from .diff_cli import require_terminal, snapshots
+from .plan import planning_arguments
 from .semantic import SCOPES
 
 
@@ -28,6 +31,7 @@ def configure(parser):
     parser.add_argument(
         "--target", action="append", help="Inspect this exact root (repeatable, first opens initially)"
     )
+    planning_arguments(parser.add_argument_group("Build plans (p)"))
     parser.add_argument("--scope", choices=SCOPES, default="all", help="Initial root-relative scope")
     parser.add_argument("--all", action="store_true", help="Include unchanged elements in scope")
     parser.add_argument("--history", action="store_true", help="Start with captured YAML history expanded")
@@ -106,6 +110,21 @@ def run(args):
     if missing:
         raise ValueError("Unknown review targets: " + ", ".join(sorted(missing)))
     artifacts = attachments(args, old.nodes.keys() | new.nodes.keys())
+    if args.jobs and not args.build_history:
+        raise ValueError("--jobs requires --build-history")
+    if args.actual == "-":
+        raise ValueError("Interactive review needs stdin for the terminal. Supply a log file.")
+    if args.actual and not args.cold and new.cache_state is None:
+        raise ValueError("--actual requires --cache-state in the second snapshot or --cold")
+    if args.actual and args.target and new.nodes.keys().isdisjoint(targets):
+        raise ValueError("--actual requires a target present in the second snapshot")
+    planning = {
+        "deps": args.deps or "run",
+        "cold": args.cold,
+        "retry_failed": args.retry_failed,
+        "jobs": args.jobs,
+        "history": read_history(args.build_history) if args.build_history else None,
+    }
     from .review_tui import ReviewApp
 
     return (
@@ -113,6 +132,9 @@ def run(args):
             old,
             new,
             targets=targets,
+            plan_targets=args.target,
+            planning=planning,
+            build_log=read_log(args.actual) if args.actual else None,
             scope=args.scope or "all",
             artifacts=artifacts,
             labels=(Path(args.old).name, Path(args.new).name),

@@ -14,35 +14,21 @@
 """Portable timings for successful BuildStream scheduler jobs."""
 
 import json
-import re
 import sys
 from collections import defaultdict
 from datetime import timedelta
 from pathlib import Path
 from statistics import median
 
+from .build_log import events
 from .cli_common import command
 from .model import write_json
 
-# The default main log uses elapsed (whole seconds). Also accept elapsed-us.
-# Nested plugin activities can say SUCCESS too. Only the scheduler prints
-# the per-job log filename in the message column.
-_BUILD = re.compile(
-    r"^\[(\d+):([0-5]\d):([0-5]\d)(\.\d{6})?\]\[[^\]]*\]"
-    r"\[\s*build:(.+?\.bst)\s*\]\s+SUCCESS\s+.+-build\.[^/]+\.log\s*$"
-)
-
 
 def measurements(lines):
-    for line in lines:
-        match = _BUILD.match(line)
-        if match:
-            hours, minutes, seconds, fraction, element = match.groups()
-            yield {
-                "element": element,
-                "seconds": int(hours) * 3600 + int(minutes) * 60 + int(seconds) + float(fraction or 0),
-                "resolution_seconds": 0.000001 if fraction else 1,
-            }
+    for event in events(lines):
+        if event["action"] == "build" and event["status"] == "SUCCESS":
+            yield {field: event[field] for field in ("element", "seconds", "resolution_seconds")}
 
 
 def validate(data):

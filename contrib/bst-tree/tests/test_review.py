@@ -184,3 +184,75 @@ async def test_review_archive_diff_and_cleanup(tmp_path):
         await pilot.press("escape", "escape")
         await pilot.pause()
         assert screen.cancelled.is_set()
+
+
+@pytest.mark.parametrize("size", [(80, 24), (140, 36)])
+async def test_plans_follow_unexpected_build_and_return_to_inputs(tmp_path, size):
+    from test_build_history import event
+    from test_build_log import END, START
+
+    from bst_tree.build_log import read_log
+    from bst_tree.review_plans import PlanScreen
+
+    old, new = pair()
+    name = "tool[1].bst"
+    old.cache_state = dict.fromkeys(old.nodes, "buildable")
+    new.cache_state = dict.fromkeys(new.nodes, "cached")
+    path = tmp_path / "build.log"
+    path.write_text(START + event(name, "00:00:04").replace("deadbeef", "bbbbbbbb") + END)
+    app = ReviewApp(old, new, scope="run", build_log=read_log(path))
+    async with app.run_test(size=size) as pilot:
+        await pilot.press("p")
+        await pilot.pause()
+        assert isinstance(app.screen, PlanScreen)
+        assert app.screen.selected() == name
+        assert "Unexpected build" in detail(app)
+        await pilot.press("i")
+        await pilot.pause()
+        assert app.selected_name == name and app.scope == "all"
+        assert "CFLAGS" in detail(app)
+        await pilot.press("p", "/", "t", "o", "o", "l", "escape", "enter")
+        await pilot.pause()
+        assert app.selected_name == name and "b" * 64 in detail(app)
+        await pilot.press("p", "escape")
+        assert app.selected_name == name
+
+
+async def test_plan_navigation_for_unchanged_element_in_another_root():
+    old, _ = pair()
+    old.targets.append("mystery.bst")
+    old.cache_state = dict.fromkeys(old.nodes, "cached")
+    new = type(old).from_dict(json.loads(json.dumps(old.as_dict())))
+    new.cache_state["mystery.bst"] = "buildable"
+    app = ReviewApp(old, new)
+    async with app.run_test(size=(80, 24)) as pilot:
+        await pilot.press("p", "x")
+        await pilot.pause()
+        assert app.screen.rows == ["mystery.bst"]
+        await pilot.press("K")
+        await pilot.pause()
+        assert app.target == app.selected_name == "mystery.bst"
+        assert "a" * 64 in detail(app)
+
+
+def test_review_plan_cli(tmp_path, monkeypatch):
+    from test_build_log import END, START
+
+    before, after = pair()
+    files = [str(tmp_path / name) for name in ("before.json", "after.json")]
+    write_snapshot(before, files[0])
+    write_snapshot(after, files[1])
+    path = tmp_path / "build.log"
+    path.write_text(START + END)
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
+    monkeypatch.setattr(sys.stdout, "isatty", lambda: True)
+    launched = []
+    monkeypatch.setattr(ReviewApp, "run", lambda app: launched.append(app))
+    assert main(files + ["--actual", str(path)]) == 2
+    assert main(files + ["--actual", "-", "--cold"]) == 2
+    assert main(files + ["--jobs", "3"]) == 2
+    assert not launched
+    assert main(files + ["--actual", str(path), "--cold", "--deps", "none", "--target", "app.bst"]) == 0
+    (app,) = launched
+    assert app.plan_targets == ["app.bst"] and app.planning["deps"] == "none"
+    assert app.planning["cold"] and app.build_log["session"] == "success"
