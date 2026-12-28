@@ -15,9 +15,9 @@ import json
 
 import pytest
 
-from bst_tree.cli import main
-from bst_tree.headless import query_graph
+from bst_tree.headless import main_chains, main_path, main_rebuild, query_graph
 from bst_tree.model import Graph, write_snapshot
+from bst_tree.snapshot import main as snapshot_main
 
 
 def graph():
@@ -70,22 +70,22 @@ def test_rebuild_cycles_fail_only_on_selected_corridor():
 def test_rebuild_formats_and_limit(tmp_path, capsys):
     path = tmp_path / "graph.json"
     write_snapshot(graph(), path)
-    args = ["rebuild", "image.bst", "vfs.bst", "--snapshot", str(path)]
-    assert main(args) == 0
+    args = ["image.bst", "vfs.bst", "--snapshot", str(path)]
+    assert main_rebuild(args) == 0
     assert capsys.readouterr().out == "vfs.bst a.bst b.bst image.bst\n"
-    assert main(args + ["--format", "chains"]) == 0
+    assert main_chains(args) == 0
     assert capsys.readouterr().out == "image.bst -> a.bst -> vfs.bst\nimage.bst -> b.bst -> vfs.bst\n"
-    assert main(args + ["--format", "chains", "--max-chains", "1"]) == 3
+    assert main_chains(args + ["--max-chains", "1"]) == 3
     assert "limit reached" in capsys.readouterr().err
     # Limiting chain display must never truncate the element selection.
-    assert main(args + ["--max-chains", "1", "--format", "json"]) == 0
+    assert main_rebuild(args + ["--format", "json"]) == 0
     assert json.loads(capsys.readouterr().out)["elements"] == ["vfs.bst", "a.bst", "b.bst", "image.bst"]
-    assert main(["rebuild", "vfs.bst", "image.bst", "--snapshot", str(path)]) == 1
+    assert main_rebuild(["vfs.bst", "image.bst", "--snapshot", str(path)]) == 1
     assert capsys.readouterr().out == ""
 
 
-@pytest.mark.parametrize("command", ["path", "chains", "rebuild"])
-def test_global_and_local_options_reach_live_capture(command, monkeypatch, capsys):
+@pytest.mark.parametrize("command", [main_path, main_chains, main_rebuild])
+def test_repeated_options_reach_live_capture(command, monkeypatch, capsys):
     calls = []
 
     def capture(targets, directory, options, **kwargs):
@@ -94,7 +94,7 @@ def test_global_and_local_options_reach_live_capture(command, monkeypatch, capsy
 
     monkeypatch.setattr("bst_tree.headless.capture", capture)
     assert (
-        main(
+        command(
             [
                 "-o",
                 "arch",
@@ -102,7 +102,6 @@ def test_global_and_local_options_reach_live_capture(command, monkeypatch, capsy
                 "--option",
                 "mode",
                 "path",
-                command,
                 "image.bst",
                 "-o",
                 "debug",
@@ -116,25 +115,21 @@ def test_global_and_local_options_reach_live_capture(command, monkeypatch, capsy
     capsys.readouterr()
 
 
-def test_snapshot_output_and_global_option_do_not_conflict(monkeypatch, capsys):
+def test_snapshot_output_and_project_option_do_not_conflict(monkeypatch, capsys):
     def capture(targets, directory, options, **kwargs):
         assert options == [["arch", "aarch64"], ["debug", "true"]]
         return graph()
 
     monkeypatch.setattr("bst_tree.snapshot.capture", capture)
-    assert main(["-o", "arch", "aarch64", "snapshot", "image.bst", "--option", "debug", "true", "-o", "-"]) == 0
+    assert snapshot_main(["--option", "arch", "aarch64", "image.bst", "--option", "debug", "true", "-o", "-"]) == 0
     assert json.loads(capsys.readouterr().out)["targets"]
-
-    from bst_tree.snapshot import main as snapshot_main
 
     assert snapshot_main(["image.bst", "--option", "arch", "aarch64", "--option", "debug", "true"]) == 0
     assert json.loads(capsys.readouterr().out)["targets"]
 
 
-def test_global_options_rejected_for_offline_queries(tmp_path, capsys):
+def test_project_options_rejected_for_offline_rebuild(tmp_path, capsys):
     path = tmp_path / "graph.json"
     write_snapshot(graph(), path)
-    assert main(["-o", "arch", "aarch64", "rebuild", "image.bst", "vfs.bst", "--snapshot", str(path)]) == 2
+    assert main_rebuild(["-o", "arch", "aarch64", "image.bst", "vfs.bst", "--snapshot", str(path)]) == 2
     assert "cannot be combined" in capsys.readouterr().err
-    assert main(["-o", "arch", "aarch64", "diff", str(path), str(path)]) == 2
-    assert "not supported" in capsys.readouterr().err

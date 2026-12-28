@@ -54,7 +54,9 @@ jobs:
           ./contrib/install-bst-tools.sh --force
       - name: Check entry points and dependencies
         run: |
-          for tool in bst-cas bst-tree bst-print bst-browse bst-diff bst-elf bst-blame bst-grep \
+          test ! -e "$PIPX_BIN_DIR/bst-tree"
+          test ! -L "$PIPX_BIN_DIR/bst-tree"
+          for tool in bst-cas bst-print bst-browse bst-diff bst-elf bst-blame bst-grep \
               bst-snapshot bst-graph-diff bst-closure-diff bst-key-explain \
               bst-rdeps bst-path bst-paths bst-chains bst-build-history bst-plan bst-cache-audit bst-optimize bst-rebuild-select bst-impact bst-why bst-review bst-lint \
               bst-inputs bst-source-files bst-artifact-files bst-origin bst-du; do

@@ -32,7 +32,7 @@ class DependencyTree(Tree):
 
 
 class Explorer(App):
-    TITLE = "bst-tree"
+    TITLE = "bst-browse"
     GRAPH_ACTIONS = {
         "menu",
         "inspect",

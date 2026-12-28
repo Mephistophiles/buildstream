@@ -18,7 +18,8 @@ import subprocess
 import pytest
 
 from bst_tree.adapter import capture
-from bst_tree.cli import main
+from bst_tree.diff_cli import graph_main
+from bst_tree.snapshot import main as snapshot_main
 from bst_tree.explain import analyze, render_explanation
 from bst_tree.input_diff import input_changes, render_inputs
 from bst_tree.model import DETAIL_FIELDS, Graph, read_snapshot, write_snapshot
@@ -87,18 +88,18 @@ def test_compact_sources_conditions_and_explicit_history(tmp_path, capsys):
     a, b = tmp_path / "a.json", tmp_path / "b.json"
     write_snapshot(old, a)
     write_snapshot(new, b)
-    assert main(["diff", str(a), str(b), "--explain", "--check"]) == 1
+    assert graph_main([str(a), str(b), "--explain", "--check"]) == 1
     text = capsys.readouterr().out
     assert "/env/CFLAGS" in text and 'Before: "-O2"' in text and 'After: "-O0"' in text
     assert "project.conf:12:3" in text and "app.bst:12:3" in text and "Applied condition" in text
     assert "(define)" not in text
-    assert main(["diff", str(a), str(b), "--explain", "--format", "json"]) == 0
+    assert graph_main([str(a), str(b), "--explain", "--format", "json"]) == 0
     change = json.loads(capsys.readouterr().out)["explanation"]["records"][0]["input_changes"][0]
     assert [s["path"] for s in change["new"]["sources"]] == ["/env/CFLAGS", "/vars/flags"]
     assert "history" not in change["new"]["sources"][0]
-    assert main(["diff", str(a), str(b), "--explain", "--history"]) == 0
+    assert graph_main([str(a), str(b), "--explain", "--history"]) == 0
     assert "effective (define)" in capsys.readouterr().out
-    assert main(["diff", str(a), str(b), "--history"]) == 2
+    assert graph_main([str(a), str(b), "--history"]) == 2
     assert "requires --explain" in capsys.readouterr().err
     assert analyze(old, new, fields=["key"])["records"] == []
     # Location-only changes do not affect the selected resolved-input diff.
@@ -149,7 +150,7 @@ def test_snapshot_provenance_output_limit(monkeypatch, tmp_path, capsys, options
     monkeypatch.setattr("bst_tools_core.process.CommandRunner.__call__", run)
     output = tmp_path / "snapshot.json"
     output.write_text("previous snapshot")
-    assert main(["snapshot", "app.bst", "--provenance", "--history", *options, "-o", str(output)]) == 2
+    assert snapshot_main(["app.bst", "--provenance", "--history", *options, "-o", str(output)]) == 2
     error = capsys.readouterr().err
     assert "--output-limit" in error and str(limit) in error
     assert "install-bst-tools" not in error and output.read_text() == "previous snapshot"
@@ -250,7 +251,7 @@ def test_typed_input_changes_reach_all_views(before, after, tmp_path, capsys):
     a, b = tmp_path / "a.json", tmp_path / "b.json"
     write_snapshot(old, a)
     write_snapshot(new, b)
-    assert main(["diff", str(a), str(b), "--check"]) == 1
+    assert graph_main([str(a), str(b), "--check"]) == 1
     assert "config/flag" in capsys.readouterr().out
 
 

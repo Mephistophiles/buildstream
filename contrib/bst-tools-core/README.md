@@ -2,7 +2,7 @@
 
 Six application packages share a small implementation library.
 
-| Package / command | Responsibility |
+| Package | Responsibility |
 | --- | --- |
 | `bst-tree` | Dependency tree browsing and [standalone graph, snapshot, diff, inspection and size commands](../bst-tree/README.md#commands) |
 | `bst-diff` | Artifact file/metadata comparison, abidiff, diffoscope, Bloaty; headless and optional TUI |
@@ -15,8 +15,8 @@ Six application packages share a small implementation library.
 The domain applications do not import one another: their shared dependencies
 are bst-tools-core and, optionally, the bst-cas library. Shared functionality belongs
 here; specialized artifact comparison belongs only to bst-diff, and graph
-snapshots/diffing belong only to bst-tree. The `bst-tree` package installs the graph tools together and accepts the previous
-subcommand syntax for compatibility. CAS remains a focused optional index.
+snapshots/diffing belong only to bst-tree. The `bst-tree` package installs the
+[standalone commands](../bst-tree/MIGRATION.md) together. CAS remains a focused optional index.
 
 ## Install from this checkout
 

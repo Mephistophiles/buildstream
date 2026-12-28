@@ -20,7 +20,7 @@ from .cli_common import capture_limits, command, option_argument
 from .model import write_snapshot
 
 
-def configure_parser(parser, *, legacy=False):
+def configure_parser(parser):
     parser.description = "Capture the full dependency graph as a portable JSON snapshot."
     parser.add_argument(
         "targets", nargs="+", metavar="TARGET", help="Element names, including junction-qualified names"
@@ -30,14 +30,12 @@ def configure_parser(parser, *, legacy=False):
     parser.add_argument(
         "-o",
         "--output",
-        required=legacy,
         default="-",
         metavar="FILE",
-        help="Output file, replaced atomically. Use - for stdout" + ("" if legacy else " (default)"),
+        help="Output file, replaced atomically. Use - for stdout (default)",
     )
     capture_limits(parser)
-    if not legacy:
-        parser.add_argument("--cache-state", action="store_true", help="Save current bst show states for bst-plan")
+    parser.add_argument("--cache-state", action="store_true", help="Save current bst show states for bst-plan")
     parser.add_argument(
         "--details", action="store_true", help="Capture resolved configuration, variables and environment"
     )

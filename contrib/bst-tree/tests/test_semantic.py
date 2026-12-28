@@ -16,6 +16,7 @@ import random
 
 import pytest
 
+from bst_tree.diff_cli import closure_main, graph_main
 from bst_tree.model import Graph
 from bst_tree.semantic import SemanticDiff, has_semantic_changes, render_semantic
 
@@ -217,7 +218,6 @@ def test_invalid_scope_and_target_errors():
 
 def test_cli_semantic_check_ignores_retained_routes_and_cache_keys(tmp_path, capsys):
     import json
-    from bst_tree.cli import main
     from bst_tree.model import write_snapshot
 
     old = graph({("app", "lib"): ["run"], ("app", "mid"): ["run"], ("mid", "lib"): ["run"]})
@@ -227,23 +227,22 @@ def test_cli_semantic_check_ignores_retained_routes_and_cache_keys(tmp_path, cap
     a, b = tmp_path / "a.json", tmp_path / "b.json"
     write_snapshot(old, a)
     write_snapshot(new, b)
-    assert main(["diff", str(a), str(b), "--semantic", "--check", "--format", "json"]) == 0
+    assert closure_main([str(a), str(b), "--check", "--format", "json"]) == 0
     report = json.loads(capsys.readouterr().out)
     assert report["summary"]["retained"] == 1
-    assert main(["diff", str(a), str(b), "--check"]) == 1
+    assert graph_main([str(a), str(b), "--check"]) == 1
     capsys.readouterr()
     del new.edges["mid", "lib"]
     write_snapshot(new, b)
-    assert main(["diff", str(a), str(b), "--semantic", "--scope", "run", "--check"]) == 1
+    assert closure_main([str(a), str(b), "--scope", "run", "--check"]) == 1
     output = capsys.readouterr().out
     assert "Removed (1)" in output
     assert "- lib" in output
-    assert main(["diff", str(a), str(b), "--semantic", "--scope", "build", "--check"]) == 0
+    assert closure_main([str(a), str(b), "--scope", "build", "--check"]) == 0
 
 
 def test_cli_semantic_json_color_filters_and_validation(tmp_path, capsys):
     import json
-    from bst_tree.cli import main
     from bst_tree.model import write_snapshot
 
     old = graph({("app", "lib"): ["run"]})
@@ -252,13 +251,13 @@ def test_cli_semantic_json_color_filters_and_validation(tmp_path, capsys):
     a, b = tmp_path / "a.json", tmp_path / "b.json"
     write_snapshot(old, a)
     write_snapshot(new, b)
-    assert main(["diff", str(a), str(b), "--semantic", "--structure-only", "--explain", "--format", "json", "--color", "always"]) == 0
+    assert closure_main([str(a), str(b), "--structure-only", "--explain", "--format", "json", "--color", "always"]) == 0
     output = capsys.readouterr().out
     assert "\033" not in output
     report = json.loads(output)
     assert report["summary"]["role_changed"] == 1
     assert "explanation" in report
-    assert main(["diff", str(a), str(b), "--semantic", "--color", "always"]) == 0
+    assert closure_main([str(a), str(b), "--color", "always"]) == 0
     output = capsys.readouterr().out
     assert "@build  +1 -0 packages" in output
     assert "@run  +0 -1 packages" in output
@@ -269,19 +268,21 @@ def test_cli_semantic_json_color_filters_and_validation(tmp_path, capsys):
     assert report["targets"][0]["by_role"]["run"]["changes"] == [
         {"name": "lib", "change": "removed", "old": ["run"], "new": []}
     ]
-    args = ["diff", str(a), str(b), "--scope", "run", "--target", "app", "--check"]
-    assert main(args) == 1
+    args = [str(a), str(b), "--scope", "run", "--target", "app", "--check"]
+    assert closure_main(args) == 1
     assert "- lib" in capsys.readouterr().out
-    assert main([*args, "--format", "json"]) == 1
+    assert closure_main([*args, "--format", "json"]) == 1
     report = json.loads(capsys.readouterr().out)
     assert report["targets"][0]["changes"] == [{"name": "lib", "change": "removed", "old": ["run"], "new": []}]
-    for flags in (["--scope", "run", "--reverse"], ["--target", "app"], ["--semantic", "--target", "missing"], ["--semantic", "--reverse"]):
-        assert main(["diff", str(a), str(b), *flags]) == 2
-        assert capsys.readouterr().err
+    assert closure_main([str(a), str(b), "--target", "missing"]) == 2
+    assert "missing" in capsys.readouterr().err
+    for command, flags in ((closure_main, ["--reverse"]), (graph_main, ["--target", "app"])):
+        with pytest.raises(SystemExit) as exc:
+            command([str(a), str(b), *flags])
+        assert exc.value.code == 2
 
 
 def test_cli_runtime_diff_from_a_dependency_of_the_snapshot_root(tmp_path, capsys):
-    from bst_tree.cli import main
     from bst_tree.model import write_snapshot
 
     shared = {("sdk.bst", "delivery.bst"): ["build"], ("delivery.bst", "runtime.bst"): ["run"]}
@@ -294,10 +295,10 @@ def test_cli_runtime_diff_from_a_dependency_of_the_snapshot_root(tmp_path, capsy
     write_snapshot(old, a)
     write_snapshot(new, b)
 
-    args = ["diff", str(a), str(b), "--scope", "run", "--check"]
-    assert main(args) == 0
+    args = [str(a), str(b), "--scope", "run", "--check"]
+    assert closure_main(args) == 0
     assert "No dependency membership or role changes" in capsys.readouterr().out
-    assert main([*args, "--target", "delivery.bst"]) == 1
+    assert closure_main([*args, "--target", "delivery.bst"]) == 1
     output = capsys.readouterr().out
     assert "- bootstrap.bst" in output
     assert "- gcc.bst" in output
@@ -309,7 +310,6 @@ def test_cli_runtime_diff_from_a_dependency_of_the_snapshot_root(tmp_path, capsy
 def test_snapshot_totals_count_only_complete_role_losses(tmp_path, capsys):
     import json
 
-    from bst_tree.cli import main
     from bst_tree.model import write_snapshot
 
     common = {
@@ -332,8 +332,8 @@ def test_snapshot_totals_count_only_complete_role_losses(tmp_path, capsys):
     before, after = tmp_path / "before.json", tmp_path / "after.json"
     write_snapshot(old, before)
     write_snapshot(new, after)
-    args = ["diff", str(before), str(after), "--scope", "all", "--check"]
-    assert main(args) == 0
+    args = [str(before), str(after), "--scope", "all", "--check"]
+    assert closure_main(args) == 0
     output = capsys.readouterr().out
     snapshot_text, root_text = output.split("Selected-root closure changes:")
     assert snapshot_text.startswith("Snapshot-wide dependency changes:")
@@ -352,8 +352,8 @@ def test_snapshot_totals_count_only_complete_role_losses(tmp_path, capsys):
     assert [r["name"] for r in report["snapshot_totals"]["build"]["changes"]] == ["build-helper.bst"]
     assert SemanticDiff(new, old).report("run")["snapshot_totals"]["run"]["summary"] == {"added": 1, "removed": 0}
 
-    assert main([
-        "diff", str(before), str(after), "--scope", "run", "--target", "keeper.bst", "--format", "json"
+    assert closure_main([
+        str(before), str(after), "--scope", "run", "--target", "keeper.bst", "--format", "json"
     ]) == 0
     scoped = json.loads(capsys.readouterr().out)
     assert scoped["snapshot_totals"] == {"run": report["snapshot_totals"]["run"]}
@@ -399,7 +399,6 @@ def test_nested_consumer_loses_transitive_packages_while_root_retains_them():
 
 def test_scoped_diff_ignores_edges_outside_the_selected_closure(tmp_path, capsys):
     import json
-    from bst_tree.cli import main
     from bst_tree.model import write_snapshot
 
     old = graph({
@@ -420,19 +419,18 @@ def test_scoped_diff_ignores_edges_outside_the_selected_closure(tmp_path, capsys
     write_snapshot(old, a)
     write_snapshot(new, b)
 
-    args = ["diff", str(a), str(b), "--scope", "run", "--check"]
-    for layout in ("flat", "tree"):
-        assert main([*args, "--format", layout]) == 0
-        snapshot_text, root_text = capsys.readouterr().out.split("Selected-root closure changes:")
-        assert "- toolchain.bst@run" in snapshot_text
-        assert "- bootstrap.bst@run" in snapshot_text
-        assert "new-tool.bst" not in snapshot_text
-        assert "No dependency membership or role changes" in root_text
-        assert "@run  +0 -0 packages" in root_text
-        assert "toolchain.bst" not in root_text
-        assert "bootstrap.bst" not in root_text
+    args = [str(a), str(b), "--scope", "run", "--check"]
+    assert closure_main([*args, "--format", "text"]) == 0
+    snapshot_text, root_text = capsys.readouterr().out.split("Selected-root closure changes:")
+    assert "- toolchain.bst@run" in snapshot_text
+    assert "- bootstrap.bst@run" in snapshot_text
+    assert "new-tool.bst" not in snapshot_text
+    assert "No dependency membership or role changes" in root_text
+    assert "@run  +0 -0 packages" in root_text
+    assert "toolchain.bst" not in root_text
+    assert "bootstrap.bst" not in root_text
 
-    assert main([*args, "--target", "delivery.bst", "--format", "json"]) == 1
+    assert closure_main([*args, "--target", "delivery.bst", "--format", "json"]) == 1
     report = json.loads(capsys.readouterr().out)
     assert report["declared_edges"] == [
         {"from": "delivery.bst", "to": "bootstrap.bst", "old": ["run"], "new": []},
@@ -455,7 +453,7 @@ def test_scoped_diff_ignores_edges_outside_the_selected_closure(tmp_path, capsys
     assert len(model.report("all", limit=1, show_all=True)["declared_edges"]) == 5
 
     for layout in ("flat", "tree"):
-        assert main(["diff", str(a), str(b), "--format", layout, "--structure-only", "--explain"]) == 0
+        assert graph_main([str(a), str(b), "--format", layout, "--structure-only", "--explain"]) == 0
         output = capsys.readouterr().out
         assert "build/run -> build" in output
         assert "build -> build/run" in output
@@ -495,7 +493,6 @@ def test_role_effects_match_independent_traversal_after_random_edge_changes():
 
 
 def test_explicit_target_precedes_global_totals_and_drives_check(tmp_path, capsys):
-    from bst_tree.diff_cli import closure_main
     from bst_tree.model import write_snapshot
 
     old = graph({("image", "lib"): ["run", "build"], ("sdk", "lib"): ["run"]}, targets=("image", "sdk"))

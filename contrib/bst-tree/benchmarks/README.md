@@ -5,7 +5,7 @@ Each invocation uses a fresh process. For example, on Linux or macOS run
 
 ```sh
 for size in 1000 10000 50000; do
-    python3 contrib/bst-tree/benchmarks/graphs.py --size "$size" --views closure legacy browser
+    python3 contrib/bst-tree/benchmarks/graphs.py --size "$size" --views closure combined browser
 done
 ```
 
@@ -14,7 +14,7 @@ targets for the switch test. Choose a search term that occurs in the changes.
 
 ```sh
 python3 contrib/bst-tree/benchmarks/graphs.py --snapshots before.json after.json \
-    --search llvm --width 80 --height 24 --views closure legacy browser
+    --search llvm --width 80 --height 24 --views closure combined browser
 ```
 
 The script returns one JSON object. With an empty `--views` it skips Textual.
@@ -54,8 +54,8 @@ in-memory renderer on both revisions.
 | 50,000 baseline | 1,482.3 | 399.2 | 3,362.6 | 259.0 | 907.6 |
 
 UI times start with an already loaded model. The two comparison views run
-sequentially on the same model, so the legacy screen can reuse path caches.
-The legacy test mounts only the reachability screen. The timer includes
+sequentially on the same model, so the combined screen can reuse path caches.
+The combined test mounts only the reachability screen. The timer includes
 Textual's test pilot waiting for the UI to settle. Filtering sets the complete
 query `component-00000` once, yielding ten rows. Clearing it restores the full
 result. Switching selects the second target with the filter cleared.
@@ -66,10 +66,10 @@ result. Switching selects the second target with the filter cleared.
 | bst-closure-diff | 10,000 | 407.6 | 72.3 | 83.1 | 123.9 |
 | bst-closure-diff | 50,000 | 789.4 | 55.9 | 84.9 | 435.6 |
 | bst-closure-diff baseline | 50,000 | 16,381.6 | 182.9 | 4,336.4 | 3,911.7 |
-| Legacy closure | 1,000 | 272.8 | 50.5 | 83.4 | 63.3 |
-| Legacy closure | 10,000 | 287.6 | 145.2 | 82.0 | 112.4 |
-| Legacy closure | 50,000 | 451.9 | 101.3 | 85.8 | 270.9 |
-| Legacy closure baseline | 50,000 | 11,752.4 | 705.6 | 5,054.4 | 4,442.9 |
+| Combined inspector | 1,000 | 272.8 | 50.5 | 83.4 | 63.3 |
+| Combined inspector | 10,000 | 287.6 | 145.2 | 82.0 | 112.4 |
+| Combined inspector | 50,000 | 451.9 | 101.3 | 85.8 | 270.9 |
+| Combined inspector baseline | 50,000 | 11,752.4 | 705.6 | 5,054.4 | 4,442.9 |
 
 The browser starts from the first graph. Search includes submission,
 path discovery and revealing the first result in a collapsed tree.

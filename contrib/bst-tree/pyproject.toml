@@ -17,7 +17,6 @@ cas = ["bst-cas>=0.1,<0.2"]
 test = ["pytest>=8", "pytest-asyncio>=0.24"]
 
 [project.scripts]
-bst-tree = "bst_tree.cli:main"
 bst-print = "bst_tree.headless:main_print"
 bst-browse = "bst_tree.browse:main"
 bst-snapshot = "bst_tree.snapshot:main"

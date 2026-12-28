@@ -58,21 +58,21 @@ def test_role_records_preserve_order_types_and_counts():
         ]
 
 
-@pytest.mark.parametrize("legacy", [False, True])
-async def test_paged_results_search_every_row_and_keep_selection(legacy):
+@pytest.mark.parametrize("combined", [False, True])
+async def test_paged_results_search_every_row_and_keep_selection(combined):
     old, new, names = wide(2 * ResultTable.PAGE_SIZE + 3)
     model = SemanticDiff(old, new)
-    app = DiffExplorer(old, new, semantic=True, semantic_model=model) if legacy else ClosureDiffApp(model)
+    app = DiffExplorer(old, new, semantic=True, semantic_model=model) if combined else ClosureDiffApp(model)
     async with app.run_test(size=(80, 24)) as pilot:
         await pilot.pause()
         screen = app.screen
         table = screen.query_one(ResultTable)
 
         def selected():
-            return screen.selected_name if legacy else app._selected["name"] + "@run"
+            return screen.selected_name if combined else app._selected["name"] + "@run"
 
         assert table.total == len(names) and table.row_count == table.PAGE_SIZE
-        assert "lib-00000.bst@run" in str(table.get_row_at(0)[0 if legacy else -1])
+        assert "lib-00000.bst@run" in str(table.get_row_at(0)[0 if combined else -1])
         await pilot.press("right_square_bracket", "right_square_bracket")
         await pilot.pause()
         assert table.row_count == 3 and selected() == names[-3] + "@run"
@@ -91,13 +91,13 @@ async def test_paged_results_search_every_row_and_keep_selection(legacy):
         assert table.result_index == len(names) - 1 and selected() == names[-1] + "@run"
         await pilot.press("left_square_bracket")
         assert table.offset == table.PAGE_SIZE
-        screen.query_one("#sem-target" if legacy else "#target", Select).value = old.targets[1]
+        screen.query_one("#sem-target" if combined else "#target", Select).value = old.targets[1]
         await pilot.pause()
         assert table.total == len(names)
         search.value = "not-found"
         await pilot.pause()
         assert table.total == table.row_count == 0
-        if not legacy:
+        if not combined:
             search.value = ""
             await pilot.press("e", "right_square_bracket")
             await pilot.pause()

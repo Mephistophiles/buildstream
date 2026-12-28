@@ -15,7 +15,7 @@ import importlib.util
 import json
 from pathlib import Path
 import pytest
-from bst_tree.cli import main
+from bst_tree.origin import main
 from bst_tree.origin import select, validate_report
 
 
@@ -52,14 +52,14 @@ def test_origin_follows_refs_and_preserves_selected_paths(tmp_path, capsys):
     data = report()
     path = tmp_path / "origins.json"
     path.write_text(json.dumps(data))
-    assert main(["origin", "--from-report", str(path), "--path", "/env/CFLAGS", "--format", "json"]) == 0
+    assert main(["--from-report", str(path), "--path", "/env/CFLAGS", "--format", "json"]) == 0
     result = json.loads(capsys.readouterr().out)["elements"][0]["entries"]
     assert [e["path"] for e in result] == ["/env/CFLAGS", "/vars/flags", "/vars/optimization"]
     assert [e["selected"] for e in result] == [True, False, False]
-    assert main(["origin", "app.bst", "--from-report", str(path), "--path", "/env", "--no-follow"]) == 0
+    assert main(["app.bst", "--from-report", str(path), "--path", "/env", "--no-follow"]) == 0
     text = capsys.readouterr().out
     assert "/env/CFLAGS" in text and "config.yml:2:3" in text and "/vars/optimization" not in text
-    assert main(["origin", "--from-report", str(path), "--path", "/unknown"]) == 2
+    assert main(["--from-report", str(path), "--path", "/unknown"]) == 2
     assert not capsys.readouterr().out
 
 
@@ -98,7 +98,7 @@ def test_history_is_explicit_and_saved_reports_keep_definition_evidence(tmp_path
     data["elements"][0]["history_available"] = True
     path = tmp_path / "history.json"
     path.write_text(json.dumps(data))
-    args = ["origin", "--from-report", str(path), "--path", "/vars/optimization"]
+    args = ["--from-report", str(path), "--path", "/vars/optimization"]
     assert main([*args, "--history"]) == 0
     text = capsys.readouterr().out
     assert "overridden" in text and "effective" in text and "[if debug]" in text and "project.conf:3:2" in text
@@ -117,7 +117,7 @@ def test_backend_requires_fork_and_does_not_guess(monkeypatch, capsys):
         "bst_tools_core.process.CommandRunner.__call__",
         lambda *args, **kwargs: Execution(2, "", "No such option: --provenance"),
     )
-    assert main(["origin", "app.bst", "--path", "/env/CFLAGS", "--format", "json"]) == 2
+    assert main(["app.bst", "--path", "/env/CFLAGS", "--format", "json"]) == 2
     result = capsys.readouterr()
     assert not result.out and "install-bst-tools.sh --provenance" in result.err
 

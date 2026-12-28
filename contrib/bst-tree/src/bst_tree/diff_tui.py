@@ -59,7 +59,7 @@ def word_diff_text(content):
 
 
 class DiffExplorer(App):
-    TITLE = "bst-tree · compare"
+    TITLE = "Snapshot comparison"
     CSS = """
     Screen { background: $surface; }
     #summary { height: auto; padding: 0 1; color: $text-muted; }

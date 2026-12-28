@@ -67,8 +67,8 @@ async def measure(pair):
     result = {"nodes": len(old.nodes), "pair_bytes": sum(p.stat().st_size for p in pair), "read_ms": elapsed(start)}
     model = SemanticDiff(old, new)
     assert model.counts("image.bst", "run")["removed"] > 0
-    for view in ("closure", "legacy"):
-        result[view] = await measure_ui(model, view == "legacy", "component-00000", (80, 24))
+    for view in ("closure", "combined"):
+        result[view] = await measure_ui(model, view == "combined", "component-00000", (80, 24))
     start = perf_counter()
     app = ReviewApp(old, new, history=True)
     async with app.run_test(size=(80, 24)) as pilot:

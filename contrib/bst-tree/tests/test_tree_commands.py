@@ -20,7 +20,6 @@ from test_core import graph
 from textual.widgets import Input, Static, Tree
 
 from bst_tree.browse import main as browse
-from bst_tree.cli import main
 from bst_tree.headless import main_print
 from bst_tree.model import write_snapshot
 from bst_tree.tui import Explorer
@@ -28,11 +27,11 @@ from bst_tree.tui import Explorer
 
 @pytest.mark.parametrize("scope", ["all", "build", "run"])
 @pytest.mark.parametrize("output", ["text", "json"])
-def test_print_matches_legacy_including_stdin(scope, output, capsys, tmp_path, monkeypatch):
+def test_print_matches_file_and_stdin(scope, output, capsys, tmp_path, monkeypatch):
     path = tmp_path / "graph.json"
     write_snapshot(graph(), path)
     options = ["--scope", scope, "--match", "LIB", "--format", output]
-    assert main(["tree", "--snapshot", str(path), *options]) == 0
+    assert main_print(["--snapshot", str(path), *options]) == 0
     expected = capsys.readouterr().out
     assert "sub:lib.bst" in expected
     monkeypatch.setattr(sys, "stdin", io.StringIO(path.read_text()))
@@ -93,7 +92,6 @@ def test_live_commands_share_options_and_inspection(monkeypatch, capsys):
         "1234567",
     ]
     assert browse(args) == 0
-    assert main(["browse", *args]) == 0
     assert main_print(args) == 0
     assert "compiler.bst [build]" in capsys.readouterr().out
 

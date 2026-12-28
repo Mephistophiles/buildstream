@@ -15,7 +15,9 @@ import json
 import os
 import subprocess
 import pytest
-from bst_tree.cli import main
+from bst_tree.diff_cli import graph_main
+from bst_tree.origin import main
+from bst_tree.snapshot import main as snapshot_main
 
 pytestmark = pytest.mark.skipif(
     os.environ.get("BST_TREE_TEST_ORIGIN") != "1", reason="Requires fork bst show --provenance backend"
@@ -48,7 +50,7 @@ def test_native_provenance_includes_conditions_and_transitive_variables(tmp_path
         "kind: manual\n(@): flags.yml\nvariables:\n  optimization: -O3\nconfig:\n  build-commands:\n  - echo %{flags}\n(?):\n- debug:\n    variables:\n      optimization: -O0\n"
     )
     for extra, expected in [([], "-O3"), (["--option", "debug", "True"], "-O0")]:
-        assert main(["origin", "app.bst", "-C", str(root), "--path", "/env/CFLAGS", "--format", "json", *extra]) == 0
+        assert main(["app.bst", "-C", str(root), "--path", "/env/CFLAGS", "--format", "json", *extra]) == 0
         entries = {e["path"]: e for e in json.loads(capsys.readouterr().out)["elements"][0]["entries"]}
         assert entries["/env/CFLAGS"]["value"] == expected + " -g"
         assert entries["/env/CFLAGS"]["origin"]["file"].endswith("flags.yml")
@@ -63,7 +65,6 @@ def test_native_provenance_includes_conditions_and_transitive_variables(tmp_path
         assert (
             main(
                 [
-                    "origin",
                     "app.bst",
                     "-C",
                     str(root),
@@ -88,7 +89,7 @@ def test_native_provenance_includes_conditions_and_transitive_variables(tmp_path
             assert not any(step.get("conditions") for step in steps)
     assert (
         main(
-            ["origin", "app.bst", "-C", str(root), "--history", "--path", "/config/build-commands", "--format", "json"]
+            ["app.bst", "-C", str(root), "--history", "--path", "/config/build-commands", "--format", "json"]
         )
         == 0
     )
@@ -114,7 +115,7 @@ def test_native_provenance_includes_conditions_and_transitive_variables(tmp_path
     before, after = tmp_path / "before.json", tmp_path / "after.json"
     for path, extra in [(before, []), (after, ["--option", "debug", "True"])]:
         assert (
-            main(["snapshot", "app.bst", "-C", str(root), "--provenance", "--history", "-o", str(path), *extra]) == 0
+            snapshot_main(["app.bst", "-C", str(root), "--provenance", "--history", "-o", str(path), *extra]) == 0
         )
         assert json.loads(path.read_text())["format_version"] == 3
         saved = json.loads(path.read_text())
@@ -122,9 +123,9 @@ def test_native_provenance_includes_conditions_and_transitive_variables(tmp_path
         # formatted show YAML loses that distinction and parses it as null.
         assert saved["details"]["app.bst"]["config"]["strip-commands"][0] == ""
     winning = tmp_path / "winning.json"
-    assert main(["snapshot", "app.bst", "-C", str(root), "--provenance", "-o", str(winning)]) == 0
+    assert snapshot_main(["app.bst", "-C", str(root), "--provenance", "-o", str(winning)]) == 0
     assert not json.loads(winning.read_text())["provenance"]["app.bst"]["history_available"]
-    assert main(["diff", str(before), str(after), "--explain", "--format", "json", "--check"]) == 1
+    assert graph_main([str(before), str(after), "--explain", "--format", "json", "--check"]) == 1
     record = json.loads(capsys.readouterr().out)["explanation"]["records"][0]
     change = next(c for c in record["input_changes"] if c["path"] == "/env/CFLAGS")
     assert change["old"]["value"] == "-O3 -g" and change["new"]["value"] == "-O0 -g"
@@ -132,7 +133,7 @@ def test_native_provenance_includes_conditions_and_transitive_variables(tmp_path
     optimization = next(s for s in change["new"]["sources"] if s["path"] == "/vars/optimization")
     assert optimization["conditions"][0]["expression"] == "debug"
     assert "history" not in optimization
-    assert main(["diff", str(before), str(after), "--explain", "--history"]) == 0
+    assert graph_main([str(before), str(after), "--explain", "--history"]) == 0
     text = capsys.readouterr().out
     assert "flags.yml" in text and "Applied condition" in text and "overridden (define)" in text
 
@@ -153,7 +154,7 @@ def test_dependency_declarations_survive_a_portable_snapshot(tmp_path, monkeypat
     (elements / "tool.bst").write_text("kind: manual\nruntime-depends:\n- lib.bst\n")
     (elements / "lib.bst").write_text("kind: manual\n")
     path = tmp_path / "graph.json"
-    assert main(["snapshot", "app.bst", "-C", str(root), "--provenance", "-o", str(path)]) == 0
+    assert snapshot_main(["app.bst", "-C", str(root), "--provenance", "-o", str(path)]) == 0
     assert why(["lib.bst", "--snapshot", str(path), "--scope", "build", "--format", "json"]) == 0
     view = json.loads(capsys.readouterr().out)["targets"][0]["scopes"]["build"]
     assert view["path"] == ["app.bst", "tool.bst", "lib.bst"]

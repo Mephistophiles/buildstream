@@ -13,6 +13,7 @@
 #
 """Run in a fresh environment with only the two base CLI packages installed."""
 
+from importlib.metadata import distribution
 from importlib.util import find_spec
 import io
 import json
@@ -27,7 +28,11 @@ assert find_spec("textual") is None, "Headless job must not install the TUI extr
 from bst_diff.cli import main as artifact_diff
 from bst_tree.model import Graph, write_snapshot
 
-for removed in ("bst_tree.artifacts", "bst_tree.artifact_cli", "bst_tree.artifact_tui", "bst_tree.artifact_process"):
+scripts = {ep.name for ep in distribution("bst-tree").entry_points if ep.group == "console_scripts"}
+assert "bst-tree" not in scripts
+assert not (Path(sys.executable).parent / "bst-tree").exists()
+
+for removed in ("bst_tree.cli", "bst_tree.artifacts", "bst_tree.artifact_cli", "bst_tree.artifact_tui", "bst_tree.artifact_process"):
     assert find_spec(removed) is None, f"Removed module leaked into the wheel: {removed}"
 
 

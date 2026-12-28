@@ -19,19 +19,13 @@ import sys
 
 import pytest
 
-from bst_tree.cli import main
+from bst_tree.headless_inspection import main_artifact_files, main_inputs, main_source_files
+from bst_tree.snapshot import main as snapshot_main
 from bst_tools_core.process import CliRunner
-from bst_tree.headless import query_graph, render_graph
+from bst_tree.headless import main_chains, main_path, main_print, query_graph, query_main, render_graph
 from bst_tree.model import Graph, write_snapshot
 from bst_tools_core.process import Execution
 from bst_tree.inspection import ArtifactEntry, Inspection
-
-
-def test_artifact_comparison_is_not_a_tree_command(capsys):
-    with pytest.raises(SystemExit) as error:
-        main(["artifact-diff", "old", "new"])
-    assert error.value.code == 2
-    assert "invalid choice" in capsys.readouterr().err
 
 
 def graph():
@@ -91,14 +85,14 @@ def test_filtered_tree_keeps_context_cycles_are_bounded():
 def test_offline_cli_json_and_text(tmp_path, capsys, command, extra):
     path = tmp_path / "snapshot.json"
     write_snapshot(graph(), path)
-    assert main([command, *extra, "--snapshot", str(path), "--format", "json"]) == 0
+    assert query_main(command, [*extra, "--snapshot", str(path), "--format", "json"]) == 0
     report = json.loads(capsys.readouterr().out)
     assert report["query"] == command and report["format_version"] == 1
-    assert main([command, *extra, "--snapshot", str(path)]) == 0
+    assert query_main(command, [*extra, "--snapshot", str(path)]) == 0
     assert "lib" in capsys.readouterr().out
-    assert main([command, *extra, "--snapshot", str(path), "app"]) == 2
+    assert query_main(command, [*extra, "--snapshot", str(path), "app"]) == 2
     assert not capsys.readouterr().out
-    assert main([command, *extra]) == 2
+    assert query_main(command, [*extra]) == 2
     assert not capsys.readouterr().out
 
 
@@ -114,7 +108,7 @@ def test_live_capture_options_timeout_and_stderr_separation(monkeypatch, capsys)
     monkeypatch.setattr(
         "bst_tools_core.process.CommandRunner.__call__", lambda self, args, **kw: Execution(0, "data", "progress\n")
     )
-    assert main(["tree", "app", "-C", "/project", "--option", "arch", "aarch64", "--format", "json"]) == 0
+    assert main_print(["app", "-C", "/project", "--option", "arch", "aarch64", "--format", "json"]) == 0
     captured = capsys.readouterr()
     assert calls == [(["app"], "/project", [["arch", "aarch64"]])]
     assert json.loads(captured.out)["graph"]["nodes"]
@@ -188,7 +182,7 @@ def inspector(monkeypatch):
 
 
 def test_inspection_build_is_structured_and_cleans_up(inspector, capsys):
-    assert main(["inspect", "app", "--format", "json"]) == 0
+    assert main_inputs(["app", "--format", "json"]) == 0
     data = json.loads(capsys.readouterr().out)
     assert data["details"]["config"]["build-commands"] == ["echo hello"]
     assert data["details"]["vars"]["flags"] == "-O2"
@@ -196,21 +190,18 @@ def test_inspection_build_is_structured_and_cleans_up(inspector, capsys):
 
 
 def test_source_inspection_explicit_checkout_and_hidden_files(tmp_path, inspector, capsys):
-    assert main(["inspect", "app", "--section", "sources", "--format", "json"]) == 0
+    assert main_source_files(["app", "--format", "json"]) == 0
     assert json.loads(capsys.readouterr().out)["origin"] == "unavailable"
     assert "checkout" not in inspector.instances[-1].calls
-    assert main(["inspect", "app", "--section", "sources", "--files"]) == 2
+    assert main_source_files(["app", "--files"]) == 2
     assert "--checkout" in capsys.readouterr().err
     inspector.source_root = tmp_path
     (tmp_path / ".hidden").write_text("contents")
     (tmp_path / "link").symlink_to(".hidden")
     assert (
-        main(
+        main_source_files(
             [
-                "inspect",
                 "app",
-                "--section",
-                "sources",
                 "--files",
                 "--checkout",
                 "--path",
@@ -227,36 +218,42 @@ def test_source_inspection_explicit_checkout_and_hidden_files(tmp_path, inspecto
     assert data["origin"] == "checkout" and data["checkout_removed_on_exit"]
     assert [f["path"] for f in data["files"]] == [".hidden", "link"]
     assert data["preview"]["text"].startswith("cont") and data["preview"]["truncated"]
-    assert main(["inspect", "app", "--section", "sources", "--path", "link"]) == 2
+    assert main_source_files(["app", "--path", "link"]) == 2
     assert "symlinks" in capsys.readouterr().err
     assert inspector.instances[-1].cancelled
 
 
 def test_artifact_inspection_explicit_pull_and_preview(inspector, capsys):
-    assert main(["inspect", "app", "--section", "artifacts", "--path", "config", "--format", "json"]) == 0
+    assert main_artifact_files(["app", "--path", "config", "--format", "json"]) == 0
     data = json.loads(capsys.readouterr().out)
     assert data["files"][0]["path"] == "config" and data["preview"]["text"] == "hello"
     assert "pull" not in inspector.instances[-1].calls
-    assert main(["inspect", "app", "--section", "artifacts", "--pull"]) == 0
+    assert main_artifact_files(["app", "--pull"]) == 0
     assert "pull" in inspector.instances[-1].calls
     assert "pull completed" in capsys.readouterr().out
 
 
 @pytest.mark.parametrize(
-    "flags",
+    "command,flags",
     [
-        ["--pull"],
-        ["--checkout"],
-        ["--files"],
-        ["--path", "x"],
-        ["--section", "sources", "--pull"],
-        ["--section", "artifacts", "--checkout"],
-        ["--section", "sources", "--path", "../escape"],
-        ["--section", "artifacts", "--path", "/absolute"],
+        (main_inputs, ["--pull"]),
+        (main_inputs, ["--checkout"]),
+        (main_inputs, ["--files"]),
+        (main_inputs, ["--path", "x"]),
+        (main_source_files, ["--pull"]),
+        (main_artifact_files, ["--checkout"]),
     ],
 )
-def test_invalid_inspection_flags_fail_before_commands(inspector, capsys, flags):
-    assert main(["inspect", "app", *flags]) == 2
+def test_invalid_inspection_flags_fail_before_commands(inspector, capsys, command, flags):
+    with pytest.raises(SystemExit) as exc:
+        command(["app", *flags])
+    assert exc.value.code == 2
+    assert not capsys.readouterr().out and not inspector.instances
+
+
+@pytest.mark.parametrize("command,path", [(main_source_files, "../escape"), (main_artifact_files, "/absolute")])
+def test_invalid_inspection_paths_fail_before_commands(inspector, capsys, command, path):
+    assert command(["app", "--path", path]) == 2
     assert not capsys.readouterr().out and not inspector.instances
 
 
@@ -269,11 +266,11 @@ class NoTUI(importlib.abc.MetaPathFinder):
     def find_spec(self,fullname,*args):
         if fullname.split('.')[0] == 'textual': raise AssertionError('Textual imported')
 sys.meta_path.insert(0,NoTUI())
-from bst_tree.cli import main
-for command in ('tree','rdeps','paths'):
-    args=[command]+(['lib'] if command!='tree' else [])+['--snapshot',sys.argv[1],'--format','json']
-    assert main(args)==0
-assert main(['inspect','--help']) is None
+from bst_tree.headless import main_print, main_rdeps, main_paths
+from bst_tree.headless_inspection import main_inputs
+for command, args in ((main_print, []), (main_rdeps, ['lib']), (main_paths, ['lib'])):
+    assert command([*args, '--snapshot', sys.argv[1], '--format', 'json']) == 0
+main_inputs(['--help'])
 """
     # argparse's help raises SystemExit(0), also with Textual unavailable.
     result = subprocess.run(
@@ -289,11 +286,11 @@ def test_snapshot_stdout_can_feed_headless_stdin(monkeypatch, capsys):
     import io
 
     monkeypatch.setattr("bst_tree.snapshot.capture", lambda *args, **kwargs: graph())
-    assert main(["snapshot", "app", "-o", "-"]) == 0
+    assert snapshot_main(["app", "-o", "-"]) == 0
     snapshot = capsys.readouterr().out
     assert Graph.from_dict(json.loads(snapshot)).targets == ["app", "other"]
     monkeypatch.setattr(sys, "stdin", io.StringIO(snapshot))
-    assert main(["tree", "--snapshot", "-", "--scope", "build", "--format", "json"]) == 0
+    assert main_print(["--snapshot", "-", "--scope", "build", "--format", "json"]) == 0
     assert "bootstrap" not in json.loads(capsys.readouterr().out)["graph"]["nodes"]
 
 
@@ -316,12 +313,7 @@ def test_real_inspector_checkout_is_removed_on_success_and_preview_error(tmp_pat
 
     monkeypatch.setattr("bst_tools_core.process.CommandRunner.__call__", command)
     for path, expected in ((".hidden", 0), ("missing", 2)):
-        assert (
-            main(
-                ["inspect", "app", "--section", "sources", "--checkout", "--files", "--path", path, "--format", "json"]
-            )
-            == expected
-        )
+        assert main_source_files(["app", "--checkout", "--files", "--path", path, "--format", "json"]) == expected
         output = capsys.readouterr()
         assert not checkouts[-1].parent.exists()
         if expected == 0:
@@ -352,7 +344,7 @@ def test_corrupt_archive_preview_is_a_clean_error(inspector, monkeypatch, capsys
         raise tarfile.ReadError("corrupt export")
 
     monkeypatch.setattr(inspector, "preview_artifact", broken)
-    assert main(["inspect", "app", "--section", "artifacts", "--path", "file", "--format", "json"]) == 2
+    assert main_artifact_files(["app", "--path", "file", "--format", "json"]) == 2
     result = capsys.readouterr()
     assert not result.out and "corrupt export" in result.err
     assert inspector.instances[-1].cancelled
@@ -368,7 +360,7 @@ def test_graph_options_may_precede_or_follow_live_targets(command, element, monk
 
     monkeypatch.setattr("bst_tree.headless.capture", capture)
     assert (
-        main([command, *element, "-C", "/project", "app", "other", "--format", "json", "--option", "arch", "aarch64"])
+        query_main(command, [*element, "-C", "/project", "app", "other", "--format", "json", "--option", "arch", "aarch64"])
         == 0
     )
     assert calls == [(["app", "other"], "/project", [["arch", "aarch64"]])]
@@ -407,16 +399,16 @@ def test_path_cli_snapshot_stdin_and_exit_codes(tmp_path, monkeypatch, capsys):
 
     path = tmp_path / "graph.json"
     write_snapshot(graph(), path)
-    assert main(["path", "tool", "--snapshot", str(path), "lib"]) == 0
+    assert main_path(["tool", "--snapshot", str(path), "lib"]) == 0
     assert capsys.readouterr().out.strip() == "tool -> lib"
-    assert main(["path", "lib", "tool", "--snapshot", str(path)]) == 1
+    assert main_path(["lib", "tool", "--snapshot", str(path)]) == 1
     assert "No paths" in capsys.readouterr().out
-    assert main(["path", "missing", "tool", "--snapshot", str(path)]) == 2
+    assert main_path(["missing", "tool", "--snapshot", str(path)]) == 2
     assert "absent" in capsys.readouterr().err
-    assert main(["path", "tool", "lib", "--snapshot", str(path), "-C", "/project"]) == 2
+    assert main_path(["tool", "lib", "--snapshot", str(path), "-C", "/project"]) == 2
     assert "cannot be combined" in capsys.readouterr().err
     monkeypatch.setattr(sys, "stdin", io.StringIO(path.read_text()))
-    assert main(["path", "tool", "lib", "--snapshot", "-", "--format", "json"]) == 0
+    assert main_path(["tool", "lib", "--snapshot", "-", "--format", "json"]) == 0
     report = json.loads(capsys.readouterr().out)
     assert report["source"] == "tool" and report["element"] == "lib"
     assert report["paths"][0]["nodes"] == ["tool", "lib"]
@@ -430,7 +422,7 @@ def test_path_cli_live_capture(monkeypatch, capsys):
         return graph()
 
     monkeypatch.setattr("bst_tree.headless.capture", capture)
-    assert main(["path", "tool", "-C", "/project", "lib", "--option", "arch", "aarch64", "--timeout", "42"]) == 0
+    assert main_path(["tool", "-C", "/project", "lib", "--option", "arch", "aarch64", "--timeout", "42"]) == 0
     assert calls == [(["tool", "lib"], "/project", [["arch", "aarch64"]], 42)]
     assert capsys.readouterr().out.strip() == "tool -> lib"
 
@@ -442,7 +434,7 @@ def test_snapshot_timeout_reaches_capture(monkeypatch, capsys, flags, expected):
         return graph()
 
     monkeypatch.setattr("bst_tree.snapshot.capture", capture)
-    assert main(["snapshot", "app", "-o", "-", *flags]) == 0
+    assert snapshot_main(["app", "-o", "-", *flags]) == 0
     assert json.loads(capsys.readouterr().out)["targets"]
 
 
@@ -467,18 +459,18 @@ def test_chains_enumerate_routes_and_bound_cycles():
 def test_chains_cli_plain_output_and_truncation(tmp_path, capsys):
     path = tmp_path / "graph.json"
     write_snapshot(graph(), path)
-    args = ["chains", "app", "lib", "--snapshot", str(path)]
-    assert main(args) == 0
+    args = ["app", "lib", "--snapshot", str(path)]
+    assert main_chains(args) == 0
     assert capsys.readouterr().out == "app -> mid -> lib\napp -> tool -> lib\n"
-    assert main(args + ["--max-chains", "1"]) == 3
+    assert main_chains(args + ["--max-chains", "1"]) == 3
     output = capsys.readouterr()
     assert output.out == "app -> mid -> lib\n" and "limit reached" in output.err
-    assert main(args + ["--max-chains", "1", "--format", "json"]) == 3
+    assert main_chains(args + ["--max-chains", "1", "--format", "json"]) == 3
     assert json.loads(capsys.readouterr().out)["truncated"] is True
-    assert main(["chains", "lib", "app", "--snapshot", str(path)]) == 1
+    assert main_chains(["lib", "app", "--snapshot", str(path)]) == 1
     assert capsys.readouterr().out == ""
     with pytest.raises(SystemExit):
-        main(args + ["--max-chains", "0"])
+        main_chains(args + ["--max-chains", "0"])
 
 
 def test_chains_long_path_without_recursion():

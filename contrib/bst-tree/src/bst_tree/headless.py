@@ -36,7 +36,7 @@ DESCRIPTIONS = {
 }
 
 
-def configure_parser(parser, query, *, legacy=False):
+def configure_parser(parser, query):
     parser.description = DESCRIPTIONS[query]
     pair = query in ("path", "chains", "rebuild")
     if pair:
@@ -59,7 +59,7 @@ def configure_parser(parser, query, *, legacy=False):
         parser.add_argument("--match", metavar="TEXT", help="Match names and retain their ancestor context")
     if query == "rdeps":
         parser.add_argument("--direct", action="store_true", help="Only immediate consumers (default: transitive)")
-    if query == "chains" or (query == "rebuild" and legacy):
+    if query == "chains":
         parser.add_argument(
             "--max-chains",
             type=positive_int,
@@ -68,12 +68,10 @@ def configure_parser(parser, query, *, legacy=False):
             help="Maximum chains to print (default: 1000; truncation exits 3)",
         )
     if query == "rebuild":
-        if not legacy:
-            parser.add_argument(
-                "--build-history", metavar="FILE", help="Estimate serial work and critical path on stderr or in JSON"
-            )
-        formats = ("elements", "chains", "json") if legacy else ("elements", "json")
-        project_arguments(parser, formats=formats, default_format="elements")
+        parser.add_argument(
+            "--build-history", metavar="FILE", help="Estimate serial work and critical path on stderr or in JSON"
+        )
+        project_arguments(parser, formats=("elements", "json"), default_format="elements")
     else:
         project_arguments(parser)
     parser.set_defaults(command=query)
@@ -284,7 +282,7 @@ def run_graph_query(args):
         if args.command == "rebuild":
             from .rebuild import render_rebuild
 
-            return render_rebuild(report, graph, args)
+            return render_rebuild(report, args)
         if args.command in ("tree", "rdeps") and args.format == "text":
             for line in tree_lines(report):
                 print(line)
@@ -297,8 +295,8 @@ def run_graph_query(args):
         if output:
             print(output)
         if report.get("truncated"):
-            print("bst-tree: chain limit reached; increase --max-chains for more results", file=sys.stderr)
+            print("bst-chains: chain limit reached; increase --max-chains for more results", file=sys.stderr)
             return 3
-        return 1 if args.command in ("path", "chains", "rebuild") and not report["paths"] else 0
+        return 1 if args.command in ("path", "chains") and not report["paths"] else 0
     finally:
         runner.cancel()

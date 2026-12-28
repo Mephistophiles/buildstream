@@ -18,7 +18,7 @@ import subprocess
 import pytest
 
 from bst_tree.adapter import DETAIL_FIELDS, FIELDS, capture, parse_report
-from bst_tree.cli import main
+from bst_tree.diff_cli import graph_main
 from bst_tree.diff import compare, has_changes
 from bst_tree.explain import analyze, build_inputs, sections, unified
 from bst_tree.model import Graph, read_snapshot, write_snapshot
@@ -170,12 +170,12 @@ def test_cli_explanation_and_tty(tmp_path, capsys):
     a, b = tmp_path / "a.json", tmp_path / "b.json"
     write_snapshot(old, a)
     write_snapshot(new, b)
-    assert main(["diff", str(a), str(b), "--explain", "--format", "json", "--check"]) == 1
+    assert graph_main([str(a), str(b), "--explain", "--format", "json", "--check"]) == 1
     output = json.loads(capsys.readouterr().out)
     assert output["explanation"]["summary"] == {"local": 1}
-    assert main(["diff", str(a), str(b), "--format", "tui"]) == 2
+    assert graph_main([str(a), str(b), "--format", "tui"]) == 2
     assert "requires a terminal" in capsys.readouterr().err
-    assert main(["diff", str(a), str(b), "--explain", "--ignore-fields", "details", "--check"]) == 0
+    assert graph_main([str(a), str(b), "--explain", "--ignore-fields", "details", "--check"]) == 0
 
 
 def test_compact_key_graph_matches_reference_on_cycles():

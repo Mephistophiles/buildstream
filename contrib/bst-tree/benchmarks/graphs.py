@@ -57,7 +57,7 @@ def elapsed(start):
     return round((perf_counter() - start) * 1000, 1)
 
 
-async def measure_ui(model, legacy, term, size):
+async def measure_ui(model, combined, term, size):
     from textual.app import App
     from textual.widgets import DataTable, Input, Select
 
@@ -68,7 +68,7 @@ async def measure_ui(model, legacy, term, size):
         async def on_mount(self):
             await self.push_screen(SemanticScreen(model))
 
-    app = Host() if legacy else ClosureDiffApp(model)
+    app = Host() if combined else ClosureDiffApp(model)
     result = {}
     start = perf_counter()
     async with app.run_test(size=size) as pilot:
@@ -76,7 +76,7 @@ async def measure_ui(model, legacy, term, size):
         result["open_ms"] = elapsed(start)
         screen = app.screen
         search = screen.query_one(Input)
-        target = screen.query_one("#sem-target" if legacy else "#target", Select)
+        target = screen.query_one("#sem-target" if combined else "#target", Select)
         table = screen.query_one(DataTable)
         result["mounted_rows"] = table.row_count
         for key, value in (("filter", term), ("clear", "")):
@@ -178,7 +178,7 @@ def measure(paths, args):
         if view == "browser":
             result[view] = asyncio.run(measure_browser(old, args.search, size))
         else:
-            result[view] = asyncio.run(measure_ui(model, view == "legacy", args.search, size))
+            result[view] = asyncio.run(measure_ui(model, view == "combined", args.search, size))
     result["peak_mib"] = round(
         resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / (1024**2 if sys.platform == "darwin" else 1024), 1
     )
@@ -195,7 +195,7 @@ def main():
     parser.add_argument("--search", default="component-00000")
     parser.add_argument("--width", type=int, default=80)
     parser.add_argument("--height", type=int, default=24)
-    parser.add_argument("--views", nargs="*", choices=["closure", "legacy", "browser"], default=["closure", "legacy"])
+    parser.add_argument("--views", nargs="*", choices=["closure", "combined", "browser"], default=["closure", "combined"])
     args = parser.parse_args()
     if args.series and (args.snapshots or args.optimize):
         parser.error("--series requires --size and runs separately from --optimize")

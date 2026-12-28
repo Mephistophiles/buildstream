@@ -121,7 +121,7 @@ async def test_stale_initial_tab_event_cannot_hide_retained_dependencies():
         assert screen.focused is screen.query_one(DataTable)
 
 
-async def test_legacy_scope_hides_edges_outside_runtime_closure():
+async def test_combined_scope_hides_edges_outside_runtime_closure():
     old, new = pair()
     old.targets = new.targets = ["other", "second"]
     old.nodes["second"] = new.nodes["second"] = old.nodes["other"].copy()

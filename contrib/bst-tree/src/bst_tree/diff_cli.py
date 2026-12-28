@@ -11,7 +11,7 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
-"""Standalone snapshot comparisons and the compatibility diff command."""
+"""Standalone snapshot comparisons and cache key explanations."""
 
 import json
 import os
@@ -44,7 +44,9 @@ def field_arguments(parser):
 
 
 def semantic_arguments(parser):
-    parser.add_argument("--scope", choices=("all", "run", "build"), help="Dependency roles to compare (default: all)")
+    parser.add_argument(
+        "--scope", choices=("all", "run", "build"), default="all", help="Dependency roles to compare (default: all)"
+    )
     parser.add_argument(
         "--target", action="append", metavar="TARGET", help="Compare from an element present in both snapshots; repeatable (default: common snapshot roots)"
     )
@@ -93,12 +95,6 @@ def configure_explain(parser):
     parser.add_argument("--history", action="store_true", help="Include saved YAML input histories")
 
 
-def configure_legacy(parser):
-    configure_graph(parser)
-    semantic_arguments(parser)
-    parser.add_argument("--semantic", action="store_true", help="Compare reachable dependencies per target")
-
-
 def snapshots(args):
     if args.old == args.new == "-":
         raise ValueError("Only one snapshot may be read from stdin")
@@ -142,7 +138,7 @@ def open_tui(args, old, new, fields, *, semantic_model=None):
         show_all=getattr(args, "all", False),
         labels=(os.path.basename(args.old), os.path.basename(args.new)),
         semantic=semantic_model is not None,
-        semantic_scope=getattr(args, "scope", None) or "all",
+        semantic_scope=getattr(args, "scope", "all"),
         semantic_model=semantic_model,
         history=getattr(args, "history", False),
         grouped=getattr(args, "group_by", None) == "cause",
@@ -196,12 +192,26 @@ def run_graph(args):
 def run_closure(args):
     from .semantic import SemanticDiff, has_semantic_changes, render_semantic
 
-    if args.history and not (args.explain or args.format == "tui"):
-        raise ValueError("--history requires --explain or --format tui")
-    fields = selected_fields(args)
+    if not args.explain and (args.history or args.fields or args.ignore_fields or args.structure_only):
+        raise ValueError("Field selection and --history require --explain for a closure diff")
+    dedicated_tui = args.format == "tui" and not args.explain
+    if dedicated_tui:
+        require_terminal(args)
     old, new = snapshots(args)
     model = SemanticDiff(old, new, args.target)
-    scope = args.scope or "all"
+    scope = args.scope
+    if dedicated_tui:
+        from .closure_tui import ClosureDiffApp
+
+        ClosureDiffApp(
+            model,
+            scope=scope,
+            show_all=args.all,
+            labels=(os.path.basename(args.old), os.path.basename(args.new)),
+        ).run()
+        return 1 if args.check and has_semantic_changes(model.report(scope, limit=0, include_edges=False)) else 0
+
+    fields = selected_fields(args)
     as_json = args.format == "json"
     report = model.report(
         scope,
@@ -223,28 +233,6 @@ def run_closure(args):
     return 1 if args.check and has_semantic_changes(report) else 0
 
 
-def run_standalone_closure(args):
-    if not args.explain and (args.history or args.fields or args.ignore_fields or args.structure_only):
-        raise ValueError("Field selection and --history require --explain for a closure diff")
-    if args.explain or args.format != "tui":
-        return run_closure(args)
-
-    require_terminal(args)
-    from .closure_tui import ClosureDiffApp
-    from .semantic import SemanticDiff, has_semantic_changes
-
-    old, new = snapshots(args)
-    model = SemanticDiff(old, new, args.target)
-    scope = args.scope or "all"
-    ClosureDiffApp(
-        model,
-        scope=scope,
-        show_all=args.all,
-        labels=(os.path.basename(args.old), os.path.basename(args.new)),
-    ).run()
-    return 1 if args.check and has_semantic_changes(model.report(scope, limit=0, include_edges=False)) else 0
-
-
 def run_explain(args):
     old, new = snapshots(args)
     fields = selected_fields(args)
@@ -259,22 +247,12 @@ def run_explain(args):
     return 1 if args.check and has_changes(compare(old, new, fields=fields)) else 0
 
 
-def run_legacy(args):
-    if args.semantic or args.scope is not None:
-        if args.reverse:
-            raise ValueError("--reverse applies to structural tree output; omit it for semantic comparison")
-        return run_closure(args)
-    if args.target is not None:
-        raise ValueError("--target requires --semantic or --scope")
-    return run_graph(args)
-
-
 def graph_main(argv=None):
     return command("bst-graph-diff", configure_graph, run_graph, argv)
 
 
 def closure_main(argv=None):
-    return command("bst-closure-diff", configure_closure, run_standalone_closure, argv)
+    return command("bst-closure-diff", configure_closure, run_closure, argv)
 
 
 def explain_main(argv=None):

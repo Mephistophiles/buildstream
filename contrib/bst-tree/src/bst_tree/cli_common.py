@@ -67,24 +67,15 @@ def project_arguments(parser, *, formats=("text", "json"), default_format="text"
     )
 
 
-def invoke(prog, handler, *args):
+def command(prog, configure, handler, argv=None, *, intermixed=False):
+    parser = argparse.ArgumentParser(prog=prog)
+    configure(parser)
+    parse = parser.parse_intermixed_args if intermixed else parser.parse_args
+    args = parse(argv)
     try:
-        return handler(*args)
+        return handler(args)
     except (OSError, ValueError) as error:
         print(f"{prog}: {error}", file=sys.stderr)
         return 2
     except KeyboardInterrupt:
         return 130
-
-
-def command(prog, configure, handler, argv=None, *, intermixed=False, options=()):
-    parser = argparse.ArgumentParser(prog=prog)
-    configure(parser)
-    parse = parser.parse_intermixed_args if intermixed else parser.parse_args
-    args = parse(argv)
-    if options:
-        if not hasattr(args, "option"):
-            print(f"{prog}: --option is not supported for offline comparisons", file=sys.stderr)
-            return 2
-        args.option = list(options) + args.option
-    return invoke(prog, handler, args)

@@ -1,11 +1,10 @@
 # Migrating from the bst-tree dispatcher
 
-The standalone commands ship in the same `bst-tree` distribution. The
-compatibility period starts with this change and lasts through at least
-one release containing these replacements. Scripts can migrate now.
-Removal requires a separate announcement after checking remaining consumers.
-The package name and the `bst_tree` Python namespace stay in place so pip,
-pipx and existing imports continue to work.
+The `bst-tree` executable and `bst_tree.cli` module have been removed.
+The `bst-tree` distribution still installs the `bst_tree` package and all
+standalone commands. Replace old invocations in scripts and CI using the
+table below. If you installed the suite with pipx from this checkout, run
+`./contrib/install-bst-tools.sh --force` from the repository root to update it.
 
 ## Commands and output
 

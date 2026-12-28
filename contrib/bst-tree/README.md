@@ -1,4 +1,4 @@
-# bst-tree
+# BuildStream graph tools
 
 Explore BuildStream dependencies in a terminal and compare portable graph snapshots.
 Requires Python 3.10+. BuildStream and the project's plugins must be installed and
@@ -17,7 +17,7 @@ the private backend for live YAML provenance and override history. See the
 [pipx installation guide](../bst-tools-core/README.md#install-from-this-checkout)
 for the shared environment and manual commands.
 
-For only bst-tree, in your chosen Python environment:
+To install just the graph tools in your Python environment, run
 
 ```sh
 python -m pip install ./contrib/bst-tools-core './contrib/bst-tree[tui]'
@@ -60,11 +60,11 @@ Installing the `bst-tree` package puts these executables on PATH.
 | `bst-origin` | Query YAML input provenance and override history |
 | `bst-du` | Measure artifact files and dependency closures |
 
-Each executable has its own `--help`. Existing `bst-tree` subcommand invocations
-remain available for compatibility. See the [command and output mapping](MIGRATION.md) and [roadmap](roadmap.md).
+Each executable has its own `--help`. The `bst-tree` distribution provides the
+`bst_tree` Python package and standalone commands. The `bst-tree` executable
+has been removed. See the [migration guide](MIGRATION.md) and [roadmap](roadmap.md).
 
-Use `bst-print` in scripts and `bst-browse` in a terminal. They share the
-implementations of `bst-tree tree` and `bst-tree browse`, which remain available.
+Use `bst-print` in scripts and `bst-browse` in a terminal.
 The print command keeps the existing `query: "tree"` JSON format and streams text
 line by line. It accepts a snapshot on stdin. The browser needs both stdin and
 stdout for the terminal, so pass a file for offline use.
@@ -86,8 +86,7 @@ bst-browse --snapshot before.json --scope build
 ```
 
 `bst-snapshot` writes JSON to stdout by default. `-o FILE` atomically replaces the
-output file. The legacy `bst-tree snapshot` form still requires `-o FILE` or
-`-o -`. Each headless comparison accepts `-` in place of one snapshot file.
+output file. Each headless comparison accepts `-` in place of one snapshot file.
 
 ## Navigation
 
@@ -402,8 +401,6 @@ the following totals and package rows.
 - lib.bst@run
 ```
 
-The legacy `bst-tree diff --scope run` selects the same runtime comparison.
-
 This compares **reachable elements relative to each common requested target**,
 using either basic or detailed snapshots. No new snapshot fields or BuildStream
 installation are required. Use `--target` to compare from any element present in
@@ -472,8 +469,8 @@ Use **t** for target, **s** for scope, **f** for closure category, **/** to sear
 `--all` includes unchanged closure members. `--check` still uses the comparison
 scope supplied on the command line when the app exits.
 
-The legacy diff inspector still opens its original reachability screen via **m**
-or `bst-tree diff --semantic --tui`. Press **Esc** there to return to input changes.
+In the combined inspector, press **m** for reachability or start with
+`bst-closure-diff OLD NEW --explain --tui`. Press **Esc** to return to input changes.
 
 Both closure screens display up to 200 rows per page. Press **[** or **]**
 with the table focused to switch pages. Arrow keys and **j** / **k** cross
@@ -845,7 +842,7 @@ BST_TREE_TEST_LIVE=1 python -m pytest -c contrib/bst-tree/pyproject.toml contrib
 See the [graph benchmarks](benchmarks/README.md) for measurements on
 1k, 10k and 50k elements and commands for running against your own snapshots.
 
-The implementation separates compatibility dispatch (`cli.py`), tree printing
+The implementation separates tree printing
 (`headless.py`), browser startup (`browse.py`), public BuildStream CLI
 queries (`adapter.py`), graph validation and snapshots (`model.py`), comparison
 (`diff.py`), change evidence (`explain.py`, with compact build-input reachability
@@ -1023,7 +1020,7 @@ For binary growth attribution, use [bst-diff --bloaty](../bst-diff/README.md).
 ## Configuration provenance
 
 ```sh
-# From this checkout, install just the private backend for an existing bst-tree:
+# From this checkout, install just the private backend for an existing installation of the graph tools
 ./contrib/bst-tree/install-provenance.sh
 bst-origin app.bst -C /project --path /env/CFLAGS
 bst-origin app.bst -C /project --path /config/build-commands --format json
@@ -1579,7 +1576,6 @@ also depends on cache hits, scheduling, available workers and other jobs.
 
 Live query executables accept repeatable `-o NAME VALUE` / `--option NAME VALUE`.
 `bst-snapshot` uses `-o FILE` for output and `--option NAME VALUE` for project options.
-The previous `bst-tree -o NAME VALUE COMMAND` form also works.
 
 ```sh
 bst-rebuild-select image.bst vfs.bst -o arch aarch64 -C /project

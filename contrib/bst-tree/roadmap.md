@@ -4,16 +4,15 @@ The first priority is consistent answers across commands. A dependency path,
 its role in a target, and its contribution to that target's size should agree.
 Later milestones use these answers to explain changes and estimate their impact.
 
-Keep the existing `bst-tree` CLI and TUI available during the migration. Develop
-new workflows in the standalone commands. Retire the `bst-tree` executable
-after its remaining workflows have replacements and users have a migration
-path. The standalone commands can share Python code and snapshot formats.
+All workflows now use standalone commands from the `bst-tree` distribution.
+They share the `bst_tree` Python package and snapshot formats. See the
+[migration guide](MIGRATION.md) for replacements for the removed dispatcher.
 
 ## Current coverage and destination
 
 | Workflow | Standalone commands | Status |
 | --- | --- | --- |
-| Capture a graph and input provenance | `bst-snapshot`, `bst-origin` | Available. Verify existing captures and CI scripts before retiring the legacy invocations. |
+| Capture a graph and input provenance | `bst-snapshot`, `bst-origin` | Available. |
 | Compare closure membership and declared edge changes | `bst-closure-diff` | Standalone TUI, text and JSON available. Tested at 80×24 on generated graphs up to 50k elements. |
 | Review changes and artifacts | [`bst-review`](README.md#unified-review) | Keyboard navigation, target context, input history, attached archive or report pairs and [cache history](README.md#reviewing-cache-history). |
 | Apply dependency policy in CI | [`bst-lint`](README.md#dependency-policies-for-ci) | Configurable rules, exit thresholds and JSON witnesses. |
@@ -25,7 +24,7 @@ path. The standalone commands can share Python code and snapshot formats.
 | [Plan local builds](README.md#planning-local-builds) | `bst-plan`, `bst-build-history` | Live and saved cache states, cold simulation, critical path and parallel estimates. |
 | Inspect graph paths and select rebuild candidates | `bst-rdeps`, `bst-path`, `bst-paths`, `bst-chains`, `bst-rebuild-select` | Available. Rebuild selection reports candidates and does not execute a build. |
 | Inspect inputs, sources, artifacts and sizes | `bst-inputs`, `bst-source-files`, `bst-artifact-files`, `bst-du` | Available. Validate live project behavior and existing integrations. |
-| Browse and print a dependency tree | [`bst-browse`](README.md#navigation), [`bst-print`](README.md#headless-queries-and-inspection) | Interactive browser, text and JSON available. Legacy subcommands remain supported. |
+| Browse and print a dependency tree | [`bst-browse`](README.md#navigation), [`bst-print`](README.md#headless-queries-and-inspection) | Interactive browser, text and JSON available. |
 
 ## P0 — Graph correctness and compatibility
 
@@ -81,11 +80,11 @@ path. The standalone commands can share Python code and snapshot formats.
 - [x] [Document legacy command and output mappings](MIGRATION.md). Check pipx,
   regular Python installations, live builds, old snapshots, CI and interactive use.
 - [x] Migrate the headless smoke script and CAS consumers. Check for legacy
-  invocations in CI. Announce a compatibility period of at least one release.
+  invocations in CI.
 - [x] Review the package name independently. Keep the existing distribution
   and Python namespace for installs and imports.
-- [ ] After the transition period, check downstream users, announce removal
-  and retire the compatibility dispatcher in a separate change.
+- [x] Remove the `bst-tree` executable, dispatcher and compatibility options.
+  Verify that pip and pipx only expose the standalone graph commands.
 
 ## P4 — Local build planning
 

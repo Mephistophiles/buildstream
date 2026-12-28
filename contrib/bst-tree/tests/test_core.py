@@ -17,7 +17,8 @@ import subprocess
 import pytest
 
 from bst_tree.adapter import FIELDS, capture, parse_report
-from bst_tree.cli import main
+from bst_tree.browse import main as browse
+from bst_tree.diff_cli import graph_main
 from bst_tree.diff import compare, has_changes, render_flat, render_tree
 from bst_tree.model import DETAIL_FIELDS, Graph, read_snapshot, write_snapshot
 
@@ -154,12 +155,12 @@ def test_cli_diff_exit_codes(tmp_path, capsys):
     new.nodes["app.bst"]["key"] = "a" * 64
     write_snapshot(old, a)
     write_snapshot(new, b)
-    assert main(["diff", str(a), str(b), "--check", "--format", "json"]) == 1
+    assert graph_main([str(a), str(b), "--check", "--format", "json"]) == 1
     assert json.loads(capsys.readouterr().out)["summary"]["nodes_modified"] == 1
-    assert main(["diff", str(a), str(b)]) == 0
-    assert main(["diff", str(a), str(a), "--check"]) == 0
-    assert main(["diff", str(a), str(tmp_path / "missing")]) == 2
-    assert main(["browse", "app.bst"]) == 2
+    assert graph_main([str(a), str(b)]) == 0
+    assert graph_main([str(a), str(a), "--check"]) == 0
+    assert graph_main([str(a), str(tmp_path / "missing")]) == 2
+    assert browse(["app.bst"]) == 2
 
 
 def test_cli_flat_diff_shares_exact_parameter_changes(tmp_path, capsys):
@@ -181,8 +182,8 @@ def test_cli_flat_diff_shares_exact_parameter_changes(tmp_path, capsys):
     write_snapshot(old, a)
     write_snapshot(new, b)
 
-    args = ["diff", str(a), str(b), "--check", "--color", "never"]
-    assert main(args) == 1
+    args = [str(a), str(b), "--check", "--color", "never"]
+    assert graph_main(args) == 1
     assert capsys.readouterr().out.splitlines() == [
         "Packages: +1 -1 ~3 | edges: +1 -1 ~1",
         '~ app.bst | deps: ~ compiler.bst [build -> build/run], + extra.bst [run] | @1 | vars/CFLAGS: "-O2" -> "-O3"',
@@ -194,7 +195,7 @@ def test_cli_flat_diff_shares_exact_parameter_changes(tmp_path, capsys):
         "Shared parameter changes:",
         '  @1 env/CFLAGS: "-O2" -> "-O3"',
     ]
-    assert main([*args, "--format", "flat", "--structure-only"]) == 1
+    assert graph_main([*args, "--format", "flat", "--structure-only"]) == 1
     output = capsys.readouterr().out
     assert "CFLAGS" not in output
     assert "sub:lib.bst" not in output
@@ -251,8 +252,8 @@ def test_cli_filtered_cache_changes(tmp_path, capsys, output_format, selection):
     a, b = tmp_path / "a.json", tmp_path / "b.json"
     write_snapshot(old, a)
     write_snapshot(new, b)
-    args = ["diff", str(a), str(b), "--check", "--format", output_format, *selection]
-    assert main(args) == 0
+    args = [str(a), str(b), "--check", "--format", output_format, *selection]
+    assert graph_main(args) == 0
     output = capsys.readouterr().out
     assert "new-cache-key" not in output
     if output_format == "json":
@@ -314,7 +315,7 @@ def test_structure_only_reorganization(tmp_path, capsys):
     a, b = tmp_path / "a.json", tmp_path / "b.json"
     write_snapshot(old, a)
     write_snapshot(new, b)
-    assert main(["diff", str(a), str(b), "--structure-only", "--format", "json", "--check"]) == 1
+    assert graph_main([str(a), str(b), "--structure-only", "--format", "json", "--check"]) == 1
     assert json.loads(capsys.readouterr().out) == delta
 
 
@@ -330,7 +331,7 @@ def test_structure_only_reorganization(tmp_path, capsys):
 )
 def test_invalid_diff_filters(selection):
     with pytest.raises(SystemExit) as error:
-        main(["diff", "old.json", "new.json", *selection])
+        graph_main(["old.json", "new.json", *selection])
     assert error.value.code == 2
 
 
@@ -421,8 +422,8 @@ def test_cli_color_and_reverse(tmp_path, capsys, monkeypatch, mode, tty, no_colo
     a, b = tmp_path / "a.json", tmp_path / "b.json"
     write_snapshot(old, a)
     write_snapshot(new, b)
-    args = ["diff", str(a), str(b), "--reverse", "--color", mode, "--check"]
-    assert main(args) == 1
+    args = [str(a), str(b), "--reverse", "--color", mode, "--check"]
+    assert graph_main(args) == 1
     output = capsys.readouterr().out
     assert ("\033[" in output) == expected
     assert "Reverse dependencies" in output
@@ -430,7 +431,7 @@ def test_cli_color_and_reverse(tmp_path, capsys, monkeypatch, mode, tty, no_colo
         assert "\033[31m- run -> none\033[0m" in output
         assert "\033[33m~ compiler.bst\033[0m" in output
         assert "\033[32mtrue\033[0m" in output
-    assert main([*args, "--format", "json"]) == 1
+    assert graph_main([*args, "--format", "json"]) == 1
     output = capsys.readouterr().out
     assert "\033[" not in output
     assert json.loads(output) == compare(old, new)

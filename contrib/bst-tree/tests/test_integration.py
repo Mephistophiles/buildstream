@@ -312,7 +312,9 @@ def test_live_headless_artifact_inspection(tmp_path, monkeypatch, capsys):
         (source / "added").write_text("new file\n")
         inspector.execute(["build", "--", "import.bst"])
         # Exercise the installed public CLI contract through every headless query.
-        from bst_tree.cli import main
+        from bst_tree.headless import query_main
+        from bst_tree.headless_inspection import main_artifact_files, main_inputs, main_source_files
+        from bst_tree.size import main as size_main
         import json
 
         (elements / "app.bst").write_text("kind: manual\nruntime-depends:\n- import.bst\n")
@@ -322,24 +324,21 @@ def test_live_headless_artifact_inspection(tmp_path, monkeypatch, capsys):
             ("paths", ["import.bst", "app.bst"]),
         ):
             capsys.readouterr()
-            assert main([command, *arguments, "-C", str(project), "--format", "json"]) == 0
+            assert query_main(command, [*arguments, "-C", str(project), "--format", "json"]) == 0
             report = json.loads(capsys.readouterr().out)
             assert report["query"] == command
             if command == "rdeps":
                 assert report["consumers"] == ["app.bst"]
             elif command == "paths":
                 assert report["paths"][0]["nodes"] == ["app.bst", "import.bst"]
-        assert main(["inspect", "import.bst", "-C", str(project), "--format", "json"]) == 0
+        assert main_inputs(["import.bst", "-C", str(project), "--format", "json"]) == 0
         assert "config" in json.loads(capsys.readouterr().out)["details"]
         assert (
-            main(
+            main_source_files(
                 [
-                    "inspect",
                     "import.bst",
                     "-C",
                     str(project),
-                    "--section",
-                    "sources",
                     "--checkout",
                     "--files",
                     "--path",
@@ -355,14 +354,11 @@ def test_live_headless_artifact_inspection(tmp_path, monkeypatch, capsys):
         assert sources["preview"]["text"] == "new\n"
         assert "import/config" in [f["path"] for f in sources["files"]]
         assert (
-            main(
+            main_artifact_files(
                 [
-                    "inspect",
                     "import.bst",
                     "-C",
                     str(project),
-                    "--section",
-                    "artifacts",
                     "--path",
                     "config",
                     "--format",
@@ -373,7 +369,7 @@ def test_live_headless_artifact_inspection(tmp_path, monkeypatch, capsys):
         )
         artifact = json.loads(capsys.readouterr().out)
         assert artifact["preview"]["text"] == "new\n" and artifact["pulled"] is False
-        assert main(["size", "import.bst", "-C", str(project), "--format", "json"]) == 0
+        assert size_main(["import.bst", "-C", str(project), "--format", "json"]) == 0
         sizes = json.loads(capsys.readouterr().out)
         assert sizes["coverage"]["complete"] and sizes["total"]["file_bytes"] == 13
     finally:
@@ -386,8 +382,7 @@ def test_live_headless_artifact_inspection(tmp_path, monkeypatch, capsys):
 def test_live_point_to_point_path(tmp_path, monkeypatch, capsys):
     import json
 
-    from bst_tree.cli import main
-    from bst_tree.headless import main_print
+    from bst_tree.headless import main_path, main_print
     from bst_tree.lint import main as lint
 
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
@@ -398,9 +393,9 @@ def test_live_point_to_point_path(tmp_path, monkeypatch, capsys):
     (elements / "app.bst").write_text("kind: stack\ndepends:\n- mid.bst\n")
     (elements / "mid.bst").write_text("kind: stack\ndepends:\n- lib.bst\n")
     (elements / "lib.bst").write_text("kind: stack\n")
-    assert main(["path", "app.bst", "lib.bst", "-C", str(tmp_path)]) == 0
+    assert main_path(["app.bst", "lib.bst", "-C", str(tmp_path)]) == 0
     assert capsys.readouterr().out.strip() == "app.bst -> mid.bst -> lib.bst"
-    assert main(["path", "lib.bst", "app.bst", "-C", str(tmp_path)]) == 1
+    assert main_path(["lib.bst", "app.bst", "-C", str(tmp_path)]) == 1
     assert "No paths" in capsys.readouterr().out
 
     assert main_print(["app.bst", "-C", str(tmp_path), "--match", "lib", "--format", "json"]) == 0

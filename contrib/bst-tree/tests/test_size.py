@@ -15,7 +15,7 @@ import json
 import threading
 import pytest
 from bst_tools_core.archive import Archive
-from bst_tree.cli import main
+from bst_tree.size import main
 from bst_tree.model import Graph, write_snapshot
 from bst_tree.size import size_report
 import io
@@ -63,7 +63,7 @@ def test_offline_size_cli_snapshot_budget_and_missing(tmp_path, capsys):
     g = graph()
     snapshot = tmp_path / "graph.json"
     write_snapshot(g, snapshot)
-    args = ["size", "--snapshot", str(snapshot), "--format", "json"]
+    args = ["--snapshot", str(snapshot), "--format", "json"]
     for name in g.nodes:
         path = archive(tmp_path / (name + ".tar"), [(name, b"data")])
         args += ["--archive", name, str(path)]
@@ -72,5 +72,5 @@ def test_offline_size_cli_snapshot_budget_and_missing(tmp_path, capsys):
     assert report["total"]["file_bytes"] == 12 and report["total"]["content_unique_bytes"] == 4
     assert main(args[:-3]) == 2
     assert json.loads(capsys.readouterr().out)["coverage"]["missing"] == ["shared"]
-    assert main(["size", "--archive", "a", str(tmp_path / "a.tar")]) == 0
+    assert main(["--archive", "a", str(tmp_path / "a.tar")]) == 0
     assert "4 B" in capsys.readouterr().out

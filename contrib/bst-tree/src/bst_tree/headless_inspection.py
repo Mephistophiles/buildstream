@@ -37,14 +37,13 @@ INSPECT_COMMANDS = {
 }
 
 
-def configure_parser(parser, section=None):
-    parser.description = INSPECT_COMMANDS[section][1] if section else "Inspect a live element."
+def configure_parser(parser, section):
+    parser.description = INSPECT_COMMANDS[section][1]
     parser.add_argument("element", help="Element name, including junction-qualified names")
-    if section is None:
-        parser.add_argument("--section", choices=tuple(INSPECT_COMMANDS), default="build")
+    parser.set_defaults(section=section)
+    if section == "build":
+        parser.set_defaults(path=None)
     else:
-        parser.set_defaults(section=section)
-    if section != "build":
         parser.add_argument("--path", metavar="PATH", help="Preview an exact relative regular-file path")
         parser.add_argument(
             "--limit",
@@ -53,18 +52,17 @@ def configure_parser(parser, section=None):
             metavar="BYTES",
             help="Maximum bytes read for a text preview (default: 256 KiB)",
         )
-    if section in (None, "sources"):
+    if section == "sources":
         parser.add_argument("--files", action="store_true", help="List source files, including hidden files")
         parser.add_argument(
             "--checkout",
             action="store_true",
             help="Create a temporary source checkout with build scripts; may fetch sources",
         )
-    if section in (None, "artifacts"):
+    if section == "artifacts":
         parser.add_argument(
             "--pull", action="store_true", help="Pull this artifact without dependencies before listing"
         )
-    parser.set_defaults(path=None, files=False, checkout=False, pull=False)
     project_arguments(parser)
 
 
@@ -234,14 +232,6 @@ def run_inspection(args):
         path = PurePosixPath(args.path)
         if path.is_absolute() or not path.parts or ".." in path.parts or "\x00" in args.path:
             raise ValueError("--path requires a relative file path inside the selected tree")
-    if args.section == "build" and (args.path is not None or args.files):
-        raise ValueError("--path and --files apply to sources or artifacts, not build configuration")
-    if args.checkout and args.section != "sources":
-        raise ValueError("--checkout requires --section sources")
-    if args.pull and args.section != "artifacts":
-        raise ValueError("--pull requires --section artifacts")
-    if args.files and args.section != "sources":
-        raise ValueError("--files requires --section sources; artifact files are listed automatically")
     runner = CliRunner(args.timeout, args.output_limit)
     inspector = ProjectInspector(args.directory, args.option, run=runner, cancel=runner.cancel)
     try:
