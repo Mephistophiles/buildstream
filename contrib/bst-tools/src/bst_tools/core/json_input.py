@@ -21,6 +21,7 @@ import sys
 DOCUMENT_LIMIT = 64 * 1024 * 1024
 RECORD_LIMIT = 8 * 1024 * 1024
 BATCH_LIMIT = 256 * 1024 * 1024
+NESTING_LIMIT = 256
 
 
 def _limit(value):
@@ -57,11 +58,30 @@ def _finite(text):
     return value
 
 
+def _check_depth(value):
+    # CPython versions differ in the nesting accepted by the JSON decoder.
+    # Store only one iterator per open container, even for wide arrays.
+    stack = [iter((value,))]
+    while stack:
+        for child in stack[-1]:
+            if isinstance(child, (dict, list)):
+                if len(stack) > NESTING_LIMIT:
+                    raise ValueError(f"JSON nesting exceeds {NESTING_LIMIT} levels")
+                stack.append(iter(child.values() if isinstance(child, dict) else child))
+                break
+        else:
+            stack.pop()
+
+
 def decode(raw):
     try:
         if isinstance(raw, bytes):
             raw = raw.decode("utf-8")
-        return json.loads(raw, object_pairs_hook=_object, parse_float=_finite, parse_constant=_finite)
+        value = json.loads(raw, object_pairs_hook=_object, parse_float=_finite, parse_constant=_finite)
+        # Each nested container needs at least two delimiters.
+        if len(raw) > 2 * NESTING_LIMIT:
+            _check_depth(value)
+        return value
     except RecursionError as exc:
         raise ValueError("JSON nesting too deep") from exc
 

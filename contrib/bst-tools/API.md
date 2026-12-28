@@ -180,7 +180,8 @@ if not summary["coverage"]["complete"]:
 ## Input limits and saved evidence
 
 Readers reject duplicate object keys, non-finite numbers (including
-overflowing exponents), malformed UTF-8 and truncated JSON. Versions and
+overflowing exponents), malformed UTF-8 and truncated JSON. JSON objects
+and arrays can nest up to 256 levels in these readers. Versions and
 references are checked by the reader for each format.
 
 | Input | Default limit |

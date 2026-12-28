@@ -36,7 +36,6 @@ from bst_tools.tree.trace import records
         b'{"a":',
         b"{}{}",
         b'["\xff"]',
-        b"[" * 10000 + b"]" * 10000,
     ],
 )
 def test_invalid_document(raw):
@@ -99,3 +98,14 @@ def test_cli_imports_exit_two(tmp_path, capsys):
     assert trace(["--replay", str(path), "--json"]) == 2
     output = capsys.readouterr()
     assert "Truncated" in output.err and not output.out
+
+
+@pytest.mark.parametrize("opening,closing", [(b"[", b"]"), (b'{"x":', b"}")])
+def test_nesting_boundary(opening, closing):
+    limit = reader.NESTING_LIMIT
+    raw = opening * limit + b'"/[]/"' + closing * limit
+    reader.document(BytesIO(raw))
+    with pytest.raises(ValueError, match="nesting"):
+        reader.document(BytesIO(opening + raw + closing))
+    with pytest.raises(ValueError, match="nesting"):
+        reader.document(BytesIO(opening * 10000 + closing * 10000))
