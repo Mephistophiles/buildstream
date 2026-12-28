@@ -15,7 +15,7 @@ path. The standalone commands can share Python code and snapshot formats.
 | --- | --- | --- |
 | Capture a graph and input provenance | `bst-snapshot`, `bst-origin` | Available. Verify existing captures and CI scripts before retiring the legacy invocations. |
 | Compare closure membership and declared edge changes | `bst-closure-diff` | Standalone TUI, text and JSON available. Tested at 80×24 on generated graphs up to 50k elements. |
-| Review changes and artifacts | [`bst-review`](README.md#unified-review) | Keyboard navigation, target context, input history and attached archive or report pairs. |
+| Review changes and artifacts | [`bst-review`](README.md#unified-review) | Keyboard navigation, target context, input history, attached archive or report pairs and [cache history](README.md#reviewing-cache-history). |
 | Apply dependency policy in CI | [`bst-lint`](README.md#dependency-policies-for-ci) | Configurable rules, exit thresholds and JSON witnesses. |
 | Compare graph structure and explain key changes | `bst-graph-diff`, `bst-key-explain` | [Group changes by cause](README.md#group-changes-by-candidate-cause) in text, JSON and the diff inspector. |
 | Explain dependency membership | [`bst-why`](README.md#why-a-dependency-is-present) | Per-target roles, shortest paths, introducing edges and optional YAML locations. |
@@ -142,3 +142,15 @@ path. The standalone commands can share Python code and snapshot formats.
   log keys from snapshot-supported prefixes and exclude ambiguous matches.
 - [x] Add dated windows, JSON output, CI checks and coverage for headless
   installs, warm caches, remote pulls and repeated builds in isolated caches.
+
+## P9 — Interactive cache review
+
+- [x] Open ordered snapshot and log pairs with `bst-review --run`. Share audit
+  classifications and date windows with `bst-cache-audit`.
+- [x] Filter repeats, pulls and unverified jobs. Inspect whole runs including
+  warm-cache and incomplete sessions. Page and search across all results.
+- [x] Compare a repeat to its earlier matching build or its preceding run.
+  Follow the element to keys, inputs and paths, reset plans for the selected
+  pair and bind the ending log. Preserve the audit cursor and filters.
+- [x] Check navigation at 80×24 and 140×36, changing roots, stale input
+  files and searches beyond the first 200 rows.

@@ -109,24 +109,27 @@ class DiffExplorer(App):
         grouped=False,
     ):
         super().__init__()
-        self.old, self.new = old, new
         self.fields = fields
-        self.adjacency = semantic_model.adjacency if semantic_model else (old.adjacency(), new.adjacency())
-        self.report = analyze(old, new, fields=fields, limit=100, grouped=grouped)
         self.grouped = grouped
+        self.show_all = show_all
+        self.full_context = False
+        self.show_history = history
+        self.semantic_start = semantic
+        self.semantic_scope = semantic_scope
+        self.semantic_targets = semantic_targets
+        self.set_comparison(old, new, semantic_model, labels)
+
+    def set_comparison(self, old, new, semantic_model, labels, report=None):
+        self.old, self.new = old, new
+        self.adjacency = semantic_model.adjacency if semantic_model else (old.adjacency(), new.adjacency())
+        self.report = report or analyze(old, new, fields=self.fields, limit=100, grouped=self.grouped)
         self.group_filter = "all"
         self.records = {r["name"]: r for r in self.report["records"]}
-        self.show_all = show_all
         self.labels = labels
         self.targets = set(old.targets) | set(new.targets)
         self.category = "all"
         self.selected_name = None
-        self.full_context = False
-        self.show_history = history
         self.row_names = []
-        self.semantic_start = semantic
-        self.semantic_scope = semantic_scope
-        self.semantic_targets = semantic_targets
         self.semantic_model = semantic_model
 
     def compose(self) -> ComposeResult:
@@ -187,12 +190,15 @@ class DiffExplorer(App):
     def visible_names(self, names):
         return names
 
-    async def on_mount(self):
+    def initialize_table(self):
         self.sub_title = f"{self.labels[0]} → {self.labels[1]}"
         self.query_one(DataTable).add_columns("Element", "Evidence")
         self.populate()
         self.query_one(DataTable).focus()
         self.query_one("#body").set_class(self.size.width < 110, "compact")
+
+    async def on_mount(self):
+        self.initialize_table()
         if self.semantic_start:
             await self.action_semantic()
 

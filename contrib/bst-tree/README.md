@@ -39,7 +39,7 @@ Installing the `bst-tree` package puts these executables on PATH.
 | [`bst-print`](#headless-queries-and-inspection) | Print a scoped tree as text or JSON, optionally filtering by name |
 | [`bst-browse`](#navigation) | Explore a tree with search, paths, reverse navigation and live inspection |
 | `bst-snapshot` | Capture a portable JSON dependency graph and optional inputs |
-| [`bst-review`](#unified-review) | Review target dependencies, resolved inputs, cache keys and artifact files in one terminal |
+| [`bst-review`](#unified-review) | Review target dependencies, resolved inputs, cache keys, artifact files and [cache history](#reviewing-cache-history) |
 | [`bst-lint`](#dependency-policies-for-ci) | Check graph policies in CI using a live project or snapshot |
 | `bst-graph-diff` | Compare element attributes, declared edges and targets |
 | `bst-closure-diff` | Compare dependency reachability and build/runtime roles per target |
@@ -515,6 +515,7 @@ Use `--all` to include unchanged dependencies.
 | `Shift+K` | Inspect old and new cache keys, observed evidence and possible downstream consumers. |
 | `f`, `c` | Open an individual section, including snapshot context, or toggle full diff context. |
 | `p` | Compare build plans and optional observed jobs. Use `x` to toggle differences, `/` to search, Enter or Shift+K for keys and `i` for inputs. |
+| `b` | Return to cache history in `--run` mode, keeping the filter and cursor. |
 | `a` | Open the selected element's attached artifact comparison. |
 | Enter, Esc, `q` | Focus details, return to the list or quit. |
 
@@ -546,6 +547,51 @@ list, `/` filters paths and Enter opens a bounded text diff. Use `v` to scroll
 metadata, then Esc to return to the list and Esc again to return to the same
 element. Saved bst-diff v1 reports show only the file records, analyses and
 optional text diffs actually captured in the report.
+
+### Reviewing cache history
+
+Open the same ordered snapshot and log pairs as [bst-cache-audit](#auditing-cache-efficiency)
+directly in the terminal. Use a strict **pre-build** snapshot for every log.
+The optional `--days` window uses dates at the start of snapshot filenames.
+
+```sh
+bst-review --run runs/2026-12-01.json runs/2026-12-01.log \
+           --run runs/2026-12-02.json runs/2026-12-02.log \
+           --run runs/2026-12-03.json runs/2026-12-03.log --days 7
+```
+
+The cache screen lists successful jobs with repeats first, longest first
+within each group. The top summary covers the whole audit regardless of
+search, selected target or scope. The evidence column distinguishes matching
+full keys from snapshot-supported prefixes. For a repeated build it describes
+the match between jobs. The details show the selected job's own log key,
+total repeated time for that element and key, and cache state changes since
+the immediately preceding run.
+
+| Key on the cache screen | Action |
+| --- | --- |
+| `r`, `p`, `u`, `0` | Show repeats, pulls, unverified jobs or all successful jobs. |
+| `s` | Show runs in chronological order, including failed, incomplete and fully cached runs. |
+| `/`, Esc | Search all pages for an element, key or snapshot. Esc returns focus to the list. |
+| `j`, `k`, `[`, `]` | Move by row or by page. |
+| Enter, `Shift+K`, `i`, `d` | Compare the indicated snapshots and open keys, inputs or dependency paths. Enter on a run opens its comparison at a target. |
+| `v` | Switch between the earlier matching build and the immediately preceding run. |
+| Esc from the list | Return to the current comparison without changing it. |
+
+For a repeated build, Enter compares against the audit's `prior_build_run`.
+For example, after a key changes from A to B and back to A, the third build
+can be compared to the first, or to the second with `v`. Other jobs and
+run rows use the immediately preceding snapshot. A first run or a repeat
+within one run can compare a snapshot to itself. The header shows the pair.
+Press `p` in the comparison to inspect the plans and the ending run's log.
+Press `b` to return to the same cache row and search.
+
+Review starts with the latest pair behind the cache screen. Job navigation
+selects a covering root and widens scope when needed. A log-only job with
+no path from the review roots remains visible in the audit. Keep snapshots
+and logs unchanged while browsing. If a selected file changes, restart the
+review. Use the fixed two-snapshot mode for `--actual`, `--archives` and
+`--artifact-report`, which bind evidence to a specific pair.
 
 ## Dependency policies for CI
 
@@ -1428,6 +1474,9 @@ for snapshot in runs/*.json; do
 done
 bst-cache-audit "${pairs[@]}" --days 7 --format json --check > cache-report.json
 ```
+
+Open the same pairs with `bst-review "${pairs[@]}" --days 7` for
+[interactive cache history](#reviewing-cache-history).
 
 The optional `--days` window follows [the series date rules](#recurring-rebuild-costs).
 Only runs in the window count, including the first one. Use `--deps` to match

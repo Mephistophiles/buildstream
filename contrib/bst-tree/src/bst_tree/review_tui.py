@@ -66,14 +66,16 @@ class ReviewApp(DiffExplorer):
         ("i", "show('inputs')", "Inputs"),
         Binding("K", "show('keys')", "Keys", key_display="Shift+K"),
         ("p", "plans", "Plans"),
+        ("b", "cache", "Cache"),
         ("a", "artifacts", "Artifacts"),
         Binding("enter", "focus_detail", "Details", show=False, priority=True),
     ]
 
     def __init__(
         self, old, new, *, targets=None, scope="all", artifacts=None,
-        plan_targets=None, planning=None, build_log=None, **kwargs
+        plan_targets=None, planning=None, build_log=None, series=None, **kwargs
     ):
+        self.series = series
         self.plan_targets = plan_targets
         self.planning = planning or {}
         self.build_log = build_log
@@ -86,6 +88,10 @@ class ReviewApp(DiffExplorer):
         common = [n for n in self.roots if n in old.nodes and n in new.nodes]
         super().__init__(old, new, semantic_model=SemanticDiff(old, new, common), **kwargs)
         self.update_context()
+
+    def on_mount(self):
+        if self.series is not None:
+            self.call_after_refresh(self.action_cache)
 
     def context_controls(self):
         with Horizontal(id="review-controls"):
@@ -158,9 +164,12 @@ class ReviewApp(DiffExplorer):
 
     def populate(self):
         super().populate()
+        extra = (
+            "b cache · p plans" if self.series is not None
+            else f"{len(self.in_scope.intersection(self.artifacts))} artifact pairs"
+        )
         self.query_one("#summary", Static).update(
-            f"{len(self.row_names)} listed · {len(self.in_scope)} in scope · {len(self.effects)} closure changes · "
-            f"{len(self.in_scope.intersection(self.artifacts))} artifact pairs"
+            f"{len(self.row_names)} listed · {len(self.in_scope)} in scope · {len(self.effects)} closure changes · {extra}"
         )
 
     @on(Select.Changed, "#review-target")
@@ -177,7 +186,9 @@ class ReviewApp(DiffExplorer):
             self.populate()
 
     def check_action(self, action, parameters):
-        if action in ("show", "pick", "artifacts", "plans", "focus_detail"):
+        if action == "cache" and self.series is None:
+            return False
+        if action in ("show", "pick", "artifacts", "plans", "cache", "focus_detail"):
             if len(self.screen_stack) > 1 or isinstance(self.focused, Input):
                 return False
             if action == "focus_detail":
@@ -225,6 +236,27 @@ class ReviewApp(DiffExplorer):
             self.query_one("#cause", Select).value = "all"
         self.populate()
         self.query_one("#elements", DataTable).focus()
+
+    def action_cache(self):
+        from .review_cache import CacheScreen
+
+        self.push_screen(CacheScreen(self.series), self.follow_cache)
+
+    async def follow_cache(self, selection):
+        if not selection:
+            return
+        self.set_comparison(*selection.model.graphs, selection.model, selection.labels, selection.report)
+        self.build_log, self.plans = selection.log, None
+        self.roots, self.target = selection.roots, selection.target
+        self.plan_selection = self.selected_name = selection.name
+        self.update_context()
+        if selection.name and selection.name not in self.in_scope:
+            self.scope = "all"
+            self.update_context()
+        await self.recompose()
+        self.initialize_table()
+        if selection.name:
+            self.action_show(selection.section)
 
     def action_plans(self):
         from .review_plans import PlanScreen

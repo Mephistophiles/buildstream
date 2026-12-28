@@ -16,21 +16,32 @@
 import json
 from pathlib import Path
 
+from bst_tools_core.cli import positive_int
+
 from .build_history import read_history
 from .build_log import read_log
+from .cache_audit import audit
 from .cli_common import command
 from .diff_cli import require_terminal, snapshots
+from .model import read_snapshot, snapshot_window
 from .plan import planning_arguments
 from .semantic import SCOPES
 
 
 def configure(parser):
-    parser.description = "Review target dependencies, inputs, keys and optional artifact comparisons together."
-    parser.add_argument("old", metavar="BEFORE")
-    parser.add_argument("new", metavar="AFTER")
+    parser.description = "Review two snapshots or explore cache history with repeated --run SNAPSHOT LOG pairs."
+    parser.add_argument("old", metavar="BEFORE", nargs="?")
+    parser.add_argument("new", metavar="AFTER", nargs="?")
     parser.add_argument(
-        "--target", action="append", help="Inspect this exact root (repeatable, first opens initially)"
+        "--run",
+        dest="runs",
+        action="append",
+        nargs=2,
+        metavar=("SNAPSHOT", "LOG"),
+        help="Review cache activity across strict pre-build snapshots and logs, oldest first (repeatable)",
     )
+    parser.add_argument("--days", type=positive_int, help="Look back N days from the last dated --run snapshot")
+    parser.add_argument("--target", action="append", help="Inspect this exact root (repeatable, first opens initially)")
     planning_arguments(parser.add_argument_group("Build plans (p)"))
     parser.add_argument("--scope", choices=SCOPES, default="all", help="Initial root-relative scope")
     parser.add_argument("--all", action="store_true", help="Include unchanged elements in scope")
@@ -102,16 +113,68 @@ def attachments(args, names):
     return result
 
 
+class ReviewSeries:
+    """Retain the audit, loading only the comparison selected in the UI."""
+
+    def __init__(self, pairs, days, deps):
+        if any("-" in pair for pair in pairs):
+            raise ValueError("Interactive review needs snapshot and log files, not stdin")
+        paths, _ = snapshot_window([p for p, _ in pairs], days)
+        self.files = {str(p): self.stamp(p) for pair in pairs[-len(paths) :] for p in pair}
+        self.report = audit(pairs, days=days, deps=deps, limit=None)
+        self.runs = self.report["runs"]
+        self.check(self.files)
+        self.totals = {(r["element"], r["key"]): r for r in self.report["ranking"]}
+        self.jobs = [(i, j) for i, run in enumerate(self.runs, 1) for j in run["jobs"]]
+        self.jobs.sort(key=lambda pair: ("repeat" not in pair[1], -pair[1]["seconds"], pair[1]["element"], pair[0]))
+        self.selection = ("all" if self.jobs else "runs", "", 0, False)
+
+    @staticmethod
+    def stamp(path):
+        info = Path(path).stat()
+        return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns
+
+    def check(self, paths):
+        for path in paths:
+            if self.stamp(path) != self.files[path]:
+                raise ValueError(f"File changed since audit. Restart bst-review to reload {path}")
+
+    def load(self, before, after):
+        # Run numbers are one-based, as in bst-cache-audit JSON.
+        first, last = self.runs[before - 1], self.runs[after - 1]
+        paths = first["snapshot"], last["snapshot"], last["log"]
+        self.check((*paths, first["log"]))
+        old = read_snapshot(paths[0])
+        new = read_snapshot(paths[1]) if paths[1] != paths[0] else old
+        log = read_log(paths[2])
+        self.check((*paths, first["log"]))
+        labels = (f"#{before} {Path(paths[0]).name}", f"#{after} {Path(paths[1]).name}")
+        return old, new, log, labels
+
+
 def run(args):
     require_terminal(args)
-    old, new = snapshots(args)
+    if args.runs:
+        if args.old or args.new or args.actual or args.archives or args.artifact_report:
+            raise ValueError("--run supplies its own comparison and logs. Attach artifacts in two-snapshot mode.")
+    elif not args.old or not args.new or args.days:
+        raise ValueError("Supply BEFORE AFTER or --run SNAPSHOT LOG pairs. --days requires --run.")
+    if args.jobs and not args.build_history:
+        raise ValueError("--jobs requires --build-history")
+    series = None
+    if args.runs:
+        series = ReviewSeries(args.runs, args.days, args.deps or "run")
+        end = len(series.runs)
+        old, new, log, labels = series.load(max(1, end - 1), end)
+    else:
+        old, new = snapshots(args)
+        log = None
+        labels = Path(args.old).name, Path(args.new).name
     targets = list(dict.fromkeys(args.target or sorted(set(old.targets) | set(new.targets))))
     missing = set(targets) - (old.nodes.keys() | new.nodes.keys())
     if missing:
         raise ValueError("Unknown review targets: " + ", ".join(sorted(missing)))
     artifacts = attachments(args, old.nodes.keys() | new.nodes.keys())
-    if args.jobs and not args.build_history:
-        raise ValueError("--jobs requires --build-history")
     if args.actual == "-":
         raise ValueError("Interactive review needs stdin for the terminal. Supply a log file.")
     if args.actual and not args.cold and new.cache_state is None:
@@ -134,10 +197,11 @@ def run(args):
             targets=targets,
             plan_targets=args.target,
             planning=planning,
-            build_log=read_log(args.actual) if args.actual else None,
+            build_log=read_log(args.actual) if args.actual else log,
+            series=series,
             scope=args.scope or "all",
             artifacts=artifacts,
-            labels=(Path(args.old).name, Path(args.new).name),
+            labels=labels,
             show_all=args.all,
             history=args.history,
             grouped=args.group_by == "cause",
