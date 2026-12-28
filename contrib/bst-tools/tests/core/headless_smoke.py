@@ -36,7 +36,7 @@ assert report_schema("bst-elf")["x-contract"]["mode"] == "elf-dependencies"
 assert "jsonschema" not in sys.modules
 
 scripts = {ep.name for ep in distribution("bst-tools").entry_points if ep.group == "console_scripts"}
-assert len(scripts) == 32 and "bst-tree" not in scripts
+assert len(scripts) == 33 and "bst-tree" not in scripts
 assert not (Path(sys.executable).parent / "bst-tree").exists()
 
 for removed in ("bst_tools.tree.cli", "bst_tools.tree.artifacts", "bst_tools.tree.artifact_cli", "bst_tools.tree.artifact_tui", "bst_tools.tree.artifact_process"):
@@ -71,6 +71,11 @@ for argv, extra in [
 with tempfile.TemporaryDirectory() as temporary:
     root = Path(temporary)
     trace = Path(__file__).resolve().parents[1] / "tree/contracts/trace.jsonl"
+    doctor = run_tool("bst-doctor", "--trace", str(trace), "--json")
+    assert doctor.returncode == 0, doctor.stderr
+    diagnosis = json.loads(doctor.stdout)
+    assert diagnosis["journal"]["attempts"] == 1
+    assert any(item["id"] == "trace.adapter" and item["status"] == "blocked" for item in diagnosis["checks"])
     observed = run_tool("bst-trace", "--replay", "-", "--format", "json", input=trace.read_text())
     assert observed.returncode == 0, observed.stderr
     assert json.loads(observed.stdout)["attempts"][0]["inputs"][0]["provider"] == "lib.bst"

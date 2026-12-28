@@ -49,3 +49,26 @@ def test_foreign_command_prevents_any_link_changes(tmp_path, foreign):
         assert other.read_text() == "unrelated"
     else:
         assert other.readlink() == tmp_path / "another-environment"
+
+
+def test_legacy_rollback_retires_only_owned_doctor_link(tmp_path):
+    from importlib.metadata import distribution
+
+    names = {e.name for e in distribution("bst-tools").entry_points if e.group == "console_scripts"}
+    directory = tmp_path / "bin"
+    venvs = tmp_path / "venvs"
+    for package in ("bst-tools", "bst-cas"):
+        scripts = venvs / package / "bin"
+        scripts.mkdir(parents=True)
+        for name in names:
+            if name != "bst-doctor" or package == "bst-tools":
+                (scripts / name).touch(mode=0o755)
+    publish(venvs, directory, "migrate")
+    doctor = directory / "bst-doctor"
+    assert doctor.is_symlink()
+    publish(venvs, directory, "rollback")
+    assert not doctor.is_symlink()
+    assert (directory / "bst-print").resolve() == venvs / "bst-cas/bin/bst-print"
+    doctor.write_text("unrelated")
+    publish(venvs, directory, "rollback")
+    assert doctor.read_text() == "unrelated"

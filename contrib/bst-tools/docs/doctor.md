@@ -1,0 +1,94 @@
+# Diagnose bst-tools and file tracing
+
+Run `bst-doctor` on the **same Linux worker and in the same environment**
+as `bst-trace`. After updating this checkout, pipx users can reinstall
+the recorder and the doctor together with
+`./contrib/install-bst-tools.sh --force --trace`.
+
+## Make a support report
+
+```sh
+# Quick checks, including BuildBox selection. No project build.
+bst-doctor
+
+# Use the original private JSON Lines file and an isolated test build.
+bst-doctor --probe --trace run.jsonl -o doctor.json
+
+# If there is no journal, test the worker alone.
+bst-doctor --probe -o worker.json
+
+# Optional local log analysis and an exact element filter.
+bst-doctor --trace run.jsonl --element app.bst --log build.stderr --json
+
+# On another machine, skip all host probes.
+bst-doctor --offline --trace run.jsonl --json
+```
+
+`--trace` takes the journal produced by `bst-trace -o run.jsonl`. A
+`bst-trace --json` summary is a different document. Supply `-` for one
+input to read stdin. A selected element filters attempts. The original
+build exit code and dropped record count still describe the entire run.
+
+**Share only the reviewed doctor report.** The journal and task logs can
+contain project names, credentials and other private data. The doctor
+uses fixed check IDs, explanations and suggested actions. It includes
+package versions, OS and CPU family, counters and up to eight numeric
+attempt IDs per gap category. It excludes element names, keys, command
+lines, environment values, host and artifact paths and raw tool output.
+Unknown gap labels are grouped under `other`. Log markers are clues and
+can also occur in messages printed by a project.
+
+`-o FILE` (also `--report FILE`) writes JSON to a **new** file with mode
+0600 or more restrictive permissions. Use a fresh name on each run.
+`--json` or `-o -` prints JSON on stdout. No report is uploaded.
+To map the sample attempt numbers back to project elements locally, use
+`bst-trace --replay run.jsonl`.
+
+## Interpret the checks
+
+| Signal | What to check next |
+| --- | --- |
+| `trace.adapter` blocked | Linux and BuildStream 2.8.0 in the recorder's Python environment. Check the trace extra and project plugins |
+| `trace.runner` | Which buildbox-run the adapter chose. A PATH executable can shadow the bundled copy |
+| `trace.bind-mount` | The current runner's advertised capability. A successful capability query leaves runtime permissions untested |
+| `trace.missing-bind-mount` | The runner during that recorded action lacked the capability. Check which runner was selected on that worker |
+| `trace.missing-sandbox-strace` | BuildStream could not find strace in the action's virtual filesystem on its PATH. Stage a native tracer and its libraries as build dependencies |
+| `trace.sandbox-path-unset` | Check the consumer's effective environment with `bst-inputs` locally |
+| `trace.missing-strace-or-bind-mount` | Older journals collapsed two causes. Stage records can narrow this down. Only a fresh recording with the updated recorder can distinguish both checks directly |
+| `trace.buildbox-run-failed` | The runner failed while a mount was requested. Inspect local stderr with `--log` before attributing the failure to the mount |
+| `trace.socket` or `trace.fifo` | Check local IPC permissions, temporary filesystem and path length |
+| `trace.remote` or `trace.remote-cache` | The local observer deliberately skipped this action. Consult worker diagnostics or reproduce in a local test build |
+| `trace.cache`, `trace.hooks` or `trace.no-actions` | No fresh observed file action for this case. Use `--file-access` on a build that will execute |
+| `trace.event-loss` or `trace.unresolved-syscalls` | Inspect the journal limit and coverage. Relative paths and missing descriptor annotations can leave gaps |
+| `probe.run` OK and project tracing blocked | The synthetic fixture worked. Inspect the project's staged tools, command environment and remote execution settings separately |
+
+The general checks also cover the base offline readers, CAS configuration,
+optional Python extras, the provenance launcher and external tools for
+search and artifact comparisons. Presence checks do not run project
+plugins, validate a CAS index or guarantee compatibility with a given project.
+
+## What runs locally
+
+The default checks inspect packages and tool availability, try a private
+FIFO and Unix socket, load the pinned trace hooks in a child process and
+ask BuildStream's selected runner for its capabilities and version. As with
+a build, use a trusted PATH. No project targets are loaded or built.
+`--offline` only analyzes the supplied files and reports basic platform
+and reader versions.
+
+`--probe` additionally creates a temporary local BuildStream project,
+private configuration, home and empty cache. It stages the host system's
+sh, mkdir and strace with libraries located by ldd. A real
+`bst-trace --file-access` action must deliver a matching read of a
+known file through the FIFO. The host strace installation is needed for
+this experiment. In a real project the staged tool comes from that
+project. The probe never clears caches or retries user builds.
+
+`--timeout` sets the per-process time limit for the test build (60 seconds
+by default). Short helper checks use at most 5 or 10 seconds each.
+`--max-bytes` limits each evidence file to 64 MiB by default.
+Exit 0 means the report was produced, including when a feature is missing.
+With `--check`, blocked or inconclusive trace checks and log findings exit 1.
+Missing optional analyzers and unresolved syscall lines alone do not fail
+that check. Invalid options, unreadable evidence and write errors exit 2.
+The doctor still produces a report for invalid evidence when possible.

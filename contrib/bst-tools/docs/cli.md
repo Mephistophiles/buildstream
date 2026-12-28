@@ -1,8 +1,10 @@
 # Command-line conventions and CAS migration
 
-All 32 commands come from the same `bst-tools` wheel. Use `--version` to
+All 33 commands come from the same `bst-tools` wheel. Use `--version` to
 identify that wheel and `--help` for the options supported by a command.
 Help and version queries work without BuildStream or optional extras.
+
+For feature checks and a private trace support report, see [bst-doctor](doctor.md).
 
 ## Finding the next command
 

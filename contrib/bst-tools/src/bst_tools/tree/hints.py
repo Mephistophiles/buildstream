@@ -92,7 +92,19 @@ def coverage(report):
         print("  Events were lost. Increase --max-bytes on the next recording.", file=sys.stderr)
     if "remote-cache" in gaps or "remote" in gaps:
         print("  Remote execution or cache access prevented local tracing. Check the worker logs.", file=sys.stderr)
-    if "missing-strace-or-bind-mount" in gaps or ("unavailable" in gaps and "remote-cache" not in gaps):
+    specific = {
+        "missing-bind-mount": "BuildBox does not advertise bind-mount. Check the selected buildbox-run with bst-doctor.",
+        "missing-sandbox-strace": "strace was not found on the sandbox PATH. Stage it as a build dependency.",
+        "sandbox-path-unset": "Set PATH in the sandbox so BuildStream can find strace.",
+        "buildbox-run-failed": "BuildBox failed with the observer requested. Inspect stderr or run bst-doctor --probe.",
+        "trace-fifo-failed": "Cannot create or open the trace FIFO. Check temporary directory permissions.",
+    }
+    for reason, message in specific.items():
+        if reason in gaps:
+            print("  " + message, file=sys.stderr)
+    if "missing-strace-or-bind-mount" in gaps or (
+        "unavailable" in gaps and "remote-cache" not in gaps and not gaps.intersection(specific)
+    ):
         print(
             "  Tracing unavailable. Stage strace in the sandbox and check BuildBox bind-mount support.", file=sys.stderr
         )
@@ -123,6 +135,24 @@ def trace(args, report):
         print("Offline replay. No build ran during this command.", file=sys.stderr)
     print("Next steps", file=sys.stderr)
     coverage(report)
+    if saved and any(
+        set(row["gaps"])
+        & {
+            "unavailable",
+            "missing-strace-or-bind-mount",
+            "missing-bind-mount",
+            "missing-sandbox-strace",
+            "buildbox-run-failed",
+            "trace-fifo-failed",
+            "sandbox-path-unset",
+            "remote",
+            "no-matched-syscalls",
+        }
+        for row in report["attempts"]
+    ):
+        suggest(
+            "Create a shareable diagnostic summary", "bst-doctor", "--trace", filename(source), *limits(args), "--json"
+        )
     if report["exit_code"]:
         failure(args, report, replay)
         return

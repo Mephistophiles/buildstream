@@ -294,6 +294,16 @@ config:
     (project / "tools/usr/bin/strace").unlink()
     unavailable = trace("unavailable", target, "--syscalls")
     assert unavailable["actions"][0]["mode"] == "unavailable" and not unavailable["inputs"]
+    assert "missing-sandbox-strace" in unavailable["gaps"]
+    assert "missing-bind-mount" not in unavailable["gaps"]
+
+    # A healthy local probe and a consumer without strace can coexist.
+    result = run("bst-doctor", "--probe", "--trace", str(root / "unavailable.jsonl"), "--json")
+    diagnosis = json.loads(result.stdout)
+    checks = {item["id"]: item["status"] for item in diagnosis["checks"]}
+    assert checks.get("trace.missing-sandbox-strace") == "blocked", diagnosis
+    assert checks.get("trace.bind-mount") == "ok" and checks.get("probe.run") == "ok", diagnosis
+    assert target not in result.stdout and str(root) not in result.stdout and "NO_RAW_ARG" not in result.stdout
 
 
 if __name__ == "__main__":

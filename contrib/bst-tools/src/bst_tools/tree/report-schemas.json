@@ -20,6 +20,7 @@
     {"$ref": "#/$defs/bst-closure-diff-v1"},
     {"$ref": "#/$defs/bst-lint-v1"},
     {"$ref": "#/$defs/bst-plan-v1"},
+    {"$ref": "#/$defs/bst-doctor-v1"},
     {"$ref": "#/$defs/bst-trace-v1"},
     {"$ref": "#/$defs/bst-usage-v1"},
     {"$ref": "#/$defs/bst-sbom-v1"},
@@ -968,6 +969,54 @@
           "path": {"type": "string", "pattern": "^/"},
           "provider": {"type": ["string", "null"]},
           "artifact": {"type": ["string", "null"]}
+        }
+      }
+    },
+    "doctorCounts": {
+      "type": "object", "additionalProperties": {"type": "integer", "minimum": 0}
+    },
+    "bst-doctor-v1": {
+      "type": "object", "additionalProperties": false,
+      "required": ["format_version", "query", "versions", "platform", "offline", "probe_requested", "journal", "checks"],
+      "properties": {
+        "format_version": {"const": 1},
+        "query": {"const": "doctor"},
+        "versions": {"type": "object", "required": ["bst-tools", "python"], "additionalProperties": {"type": ["string", "null"]}},
+        "platform": {
+          "type": "object", "additionalProperties": false, "required": ["os", "arch"],
+          "properties": {"os": {"type": "string"}, "arch": {"type": "string"}}
+        },
+        "offline": {"type": "boolean"},
+        "probe_requested": {"type": "boolean"},
+        "journal": {
+          "type": ["object", "null"], "additionalProperties": false,
+          "required": ["observer", "bst_version", "exit_code", "dropped", "attempts", "statuses", "modes", "operations", "gaps", "sample_attempts", "staged_strace_attempts"],
+          "properties": {
+            "observer": {"enum": ["legacy", "basic", "file-access"]},
+            "bst_version": {"type": "string"},
+            "exit_code": {"type": "integer", "minimum": 0},
+            "dropped": {"type": ["integer", "null"], "minimum": 0},
+            "attempts": {"type": "integer", "minimum": 0},
+            "staged_strace_attempts": {"type": "integer", "minimum": 0},
+            "statuses": {"$ref": "#/$defs/doctorCounts"},
+            "modes": {"$ref": "#/$defs/doctorCounts"},
+            "operations": {"$ref": "#/$defs/doctorCounts"},
+            "gaps": {"$ref": "#/$defs/doctorCounts"},
+            "sample_attempts": {"type": "object", "additionalProperties": {"type": "array", "maxItems": 8, "items": {"type": "integer","minimum": 0}}}
+          }
+        },
+        "checks": {
+          "type": "array",
+          "items": {
+            "type": "object", "additionalProperties": false,
+            "required": ["id", "status", "detail", "action"],
+            "properties": {
+              "id": {"type": "string", "pattern": "^[a-z0-9.-]+$"},
+              "status": {"enum": ["ok", "warning", "blocked", "unknown", "skipped"]},
+              "detail": {"type": "string"},
+              "action": {"type": ["string", "null"]}
+            }
+          }
         }
       }
     },

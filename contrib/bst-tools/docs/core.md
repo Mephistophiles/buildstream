@@ -35,7 +35,8 @@ all destinations before replacing links individually. A regular file or a
 link to a foreign installation blocks the switch, including with `--force`.
 Review `pipx list` and resolve conflicts first. The script keeps both
 environments. To restore a complete previous suite with all 32 executables,
-run `./contrib/install-bst-tools.sh --rollback`. Run `--migrate` to switch
+run `./contrib/install-bst-tools.sh --rollback`. Rollback removes the
+new suite’s own `bst-doctor` link when the legacy environment lacks it. Run `--migrate` to switch
 forward again. Neither operation moves the CAS index or provenance runtime.
 For manual pip installations use a new virtual environment so uninstalling an
 old wheel cannot remove a shared command or the compatibility package.

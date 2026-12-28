@@ -32,6 +32,11 @@ EXAMPLES = {
         ("Estimate pending work without building", "image.bst"),
         ("Compare predictions with a build log", "--snapshot graph.json --actual build.log"),
     ],
+    "bst-doctor": [
+        ("Check installed features and trace prerequisites", "--format text"),
+        ("Explain a saved trace without rebuilding", "--trace ../run.jsonl --json"),
+        ("Test an isolated build and save a private report", "--probe --trace ../run.jsonl -o doctor.json"),
+    ],
     "bst-trace": [
         ("Record a real build in a new file outside source directories", "-o ../run.jsonl app.bst"),
         ("Record file reads with strace staged in the sandbox", "--file-access -o ../files.jsonl app.bst"),

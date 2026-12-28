@@ -27,9 +27,15 @@ def publish(venvs, directory, mode):
     sources = {current} if mode == "install" else {current, legacy}
     names = sorted(ep.name for ep in distribution("bst-tools").entry_points if ep.group == "console_scripts")
     changes = []
+    retire = []
     for name in names:
         link = directory / name
         target = destination / name
+        # The retained 32-command environment predates bst-doctor.
+        if mode == "rollback" and name == "bst-doctor" and not target.exists():
+            if link.is_symlink() and link.resolve() == current / name:
+                retire.append(link)
+            continue
         if not target.is_file() or not os.access(target, os.X_OK):
             raise SystemExit(f"Missing executable {target}. No links changed.")
         if link.is_symlink():
@@ -48,7 +54,9 @@ def publish(venvs, directory, mode):
             (staged / link.name).symlink_to(target)
         for link, _ in changes:
             (staged / link.name).replace(link)
-    print(f"Using {len(names)} commands from {destination} in {directory}")
+        for link in retire:
+            link.unlink()
+    print(f"Using {sum((destination / name).is_file() for name in names)} commands from {destination} in {directory}")
 
 
 if __name__ == "__main__":

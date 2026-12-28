@@ -11,6 +11,16 @@ build used. The second is where a particular library went, including copies
 embedded in other binaries. Both require file identities and evidence from the
 same build. Keep observations separate from declared graph edges.
 
+## Diagnose missing file observations
+
+Use [bst-doctor](docs/doctor.md) to check the selected BuildBox runner
+and analyze a journal. The v1 writer now emits separate `missing-bind-mount`,
+`missing-sandbox-strace` and `sandbox-path-unset` gaps. Older
+`missing-strace-or-bind-mount` records remain ambiguous. A runtime
+`buildbox-run-failed` records a failed launch with instrumentation requested.
+A `trace-fifo-failed` records failure to create or open the temporary pipe.
+Neither includes exception text.
+
 ## Trace v1
 
 The installed command writes a [JSON Lines journal](tests/tree/contracts/trace.jsonl).

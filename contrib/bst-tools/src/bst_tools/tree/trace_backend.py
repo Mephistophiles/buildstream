@@ -128,8 +128,12 @@ def channel(attempt):
     # Only the FIFO is mounted. No trace file is created inside a build or artifact.
     with tempfile.TemporaryDirectory(prefix="bst-trace-") as directory:
         fifo = Path(directory) / "events"
-        os.mkfifo(fifo, 0o600)
-        fd = os.open(fifo, os.O_RDWR | os.O_NONBLOCK)
+        try:
+            os.mkfifo(fifo, 0o600)
+            fd = os.open(fifo, os.O_RDWR | os.O_NONBLOCK)
+        except OSError:
+            attempt.emit("gap", reason="trace-fifo-failed")
+            raise
         stop = threading.Event()
         reader = threading.Thread(target=drain, args=(fd, stop, attempt), daemon=True)
         try:
@@ -143,9 +147,23 @@ def channel(attempt):
             os.close(fd)
 
 
+def observer_gaps(sandbox, env):
+    """Report each unmet prerequisite without disclosing the sandbox PATH."""
+    if sandbox.re_remote:
+        return ["remote-cache"]
+    gaps = []
+    if "bind-mount" not in sandbox._capabilities:
+        gaps.append("missing-bind-mount")
+    if not env or not env.get("PATH"):
+        gaps.append("sandbox-path-unset")
+    elif not sandbox._has_command("strace", env):
+        gaps.append("missing-sandbox-strace")
+    return gaps
+
+
 def install(journal, syscalls, file_access=False):
     from buildstream import Element
-    from buildstream._exceptions import CachedFailure
+    from buildstream._exceptions import CachedFailure, SandboxError
     from buildstream._scheduler.queues import QueueStatus
     from buildstream._scheduler.queues.buildqueue import BuildQueue
     from buildstream._scheduler.queues.pullqueue import PullQueue
@@ -263,9 +281,11 @@ def install(journal, syscalls, file_access=False):
         attempt = getattr(current, "attempt", None)
         if not attempt or not syscalls:
             return local_run(self, command, flags=flags, cwd=cwd, env=env)
-        if self.re_remote or "bind-mount" not in self._capabilities or not self._has_command("strace", env):
+        gaps = observer_gaps(self, env)
+        if gaps:
             attempt.mode = "unavailable"
-            attempt.emit("gap", reason="remote-cache" if self.re_remote else "missing-strace-or-bind-mount")
+            for reason in gaps:
+                attempt.emit("gap", reason=reason)
             return local_run(self, command, flags=flags, cwd=cwd, env=env)
         attempt.mode = "syscalls"
         with channel(attempt) as output:
@@ -295,6 +315,13 @@ def install(journal, syscalls, file_access=False):
         if attempt and attempt.pipe:
             source, dest = attempt.pipe
             argv = [*argv, f"--bind-mount={source}:{dest}"]
+            try:
+                return launch(self, argv, *args, **kwargs)
+            except (SandboxError, OSError):
+                # The mount was requested. A runner failure alone cannot prove
+                # that the mount (rather than another setup step) failed.
+                attempt.emit("gap", reason="buildbox-run-failed")
+                raise
         return launch(self, argv, *args, **kwargs)
 
     def wrap_execute(execute, remote):

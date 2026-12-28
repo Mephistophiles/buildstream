@@ -1,5 +1,10 @@
 [
   {
+    "argv": ["bst-doctor", "--offline", "--trace", "trace.jsonl", "--format", "json"],
+    "exit": 0,
+    "expect": {"/query": "doctor", "/journal/modes/syscalls": 1, "/journal/operations/openat": 1}
+  },
+  {
     "argv": ["bst-impact", "--snapshot", "after.json", "--suggest-build", "app.bst", "--trace", "tool-only.jsonl", "--build-history", "history.json", "--format", "json"],
     "exit": 0,
     "expect": {

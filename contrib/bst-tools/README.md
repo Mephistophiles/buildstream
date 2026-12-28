@@ -1,6 +1,6 @@
 # BuildStream tools
 
-One `bst-tools` wheel installs 32 standalone commands for dependency graphs,
+One `bst-tools` wheel installs 33 standalone commands for dependency graphs,
 build traces, artifact contents, ownership, ELF dependencies and local cache
 analysis. Python 3.10+ is required. Live project queries use `bst` and the
 project's plugins on PATH. Offline graph and archive queries require neither.
@@ -63,6 +63,7 @@ report the extra or external analyzer they need when invoked.
 | [`bst-why`](#why-a-dependency-is-present) | Show roles, shortest paths, introducing edges and captured YAML locations |
 | [`bst-impact`](#impact-analysis-and-removal-simulation) | Find consumers, simulate removals and compare reachability and keys |
 | [`bst-optimize`](#finding-expensive-dependencies) | Rank rebuild costs for one graph or a [snapshot series](#recurring-rebuild-costs) and simulate dependency edits |
+| [`bst-doctor`](docs/doctor.md) | Check features, diagnose trace failures and save a private support report |
 | [`bst-trace`](#tracing-local-builds) | Record build attempts, staged providers and optional local syscall observations, or replay a saved trace |
 | [`bst-usage`](#reviewing-build-dependency-usage) | Find unobserved build inputs and trace files to providers and consumers |
 | [`bst-sbom`](#following-libraries-into-an-image) | Search shipped images and link evidence, publish [release manifests](docs/releases.md), export SPDX and check for new unresolved providers |
@@ -1650,6 +1651,11 @@ and cannot establish functional safety. `--jobs` and `--check` apply only
 to single graphs.
 
 ### Tracing local builds
+
+For a failed observer, use [bst-doctor](docs/doctor.md) on the same worker.
+`bst-doctor --probe --trace run.jsonl -o doctor.json` tests a disposable
+project and summarizes the original journal without exporting raw paths.
+Omit `--trace run.jsonl` if no recording survived.
 
 `bst-trace` runs a real strict, non-interactive `bst build`. Live recording uses private
 BuildStream 2.8.0 hooks on Linux. Install the trace extra and any project

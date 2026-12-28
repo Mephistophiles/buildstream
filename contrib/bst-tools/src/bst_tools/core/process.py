@@ -61,7 +61,7 @@ class CommandRunner:
             if self.process is not None:
                 kill_group(self.process)
 
-    def __call__(self, arguments, *, timeout=120, limit=1024 * 1024, stdout_file=None, cwd=None):
+    def __call__(self, arguments, *, timeout=120, limit=1024 * 1024, stdout_file=None, cwd=None, env=None):
         with self.serial:
             with self.lock:
                 if self.cancelled.is_set():
@@ -69,6 +69,7 @@ class CommandRunner:
                 process = subprocess.Popen(
                     arguments,
                     cwd=cwd,
+                    env=env,
                     stdin=subprocess.DEVNULL,
                     stdout=stdout_file if stdout_file is not None else subprocess.PIPE,
                     stderr=subprocess.PIPE,

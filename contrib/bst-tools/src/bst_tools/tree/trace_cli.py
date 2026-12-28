@@ -28,7 +28,7 @@ from bst_tools.core.cli import positive_int
 from . import hints
 from .cli_common import command
 from .model import read_snapshot
-from .trace import DEFAULT_LIMIT, RECORD_LIMIT, RESERVE, encode, render, replay
+from .trace import DEFAULT_LIMIT, LIVE_BST_VERSION, RECORD_LIMIT, RESERVE, encode, render, replay
 
 
 def configure(parser):
@@ -91,8 +91,8 @@ def record(args):
         bst_version = version("BuildStream")
     except PackageNotFoundError as exc:
         raise ValueError("Install the trace extra bst-tools[trace] in the bst-trace environment") from exc
-    if bst_version != "2.8.0":
-        raise ValueError("The live adapter requires BuildStream 2.8.0 in the bst-trace environment")
+    if bst_version != LIVE_BST_VERSION:
+        raise ValueError(f"The live adapter requires BuildStream {LIVE_BST_VERSION} in the bst-trace environment")
     header = encode(
         {
             "kind": "run",
