@@ -187,6 +187,29 @@ def witnesses(lines):
     return sorted(found)
 
 
+def attribute(target, rows, paths):
+    """Join only unambiguous positive observations in the single-action fixture."""
+    stages = [row for row in rows if row["kind"] == "stage" and row["element"] == target]
+    result = []
+    for path in sorted(set(paths)):
+        owners = [
+            stage
+            for stage in stages
+            if any(str(Path("/") / stage["destination"] / member) == path for member in stage["paths"])
+        ]
+        owner = owners[0] if len(owners) == 1 else None
+        result.append(
+            {
+                "element": target,
+                "operation": "execve" if path.startswith("/usr/bin/") else "openat",
+                "path": path,
+                "provider": owner["provider"] if owner else None,
+                "artifact": owner["artifact"] if owner else None,
+            }
+        )
+    return result
+
+
 def trial(root, target, mode, trace):
     project = root / "project"
     cache = root / ("baseline" if mode == "plain" else "observed")
@@ -242,6 +265,12 @@ def trial(root, target, mode, trace):
         "seconds": round(seconds, 3),
         "max_rss_kib": int(rss.read_text().strip()) if rss.exists() else None,
         "coverage": {"plain": "disabled", "cold": "partial", "warm": "unknown"}[mode],
+        "reason": {
+            "plain": "baseline",
+            "cold": "selected syscalls only" if trace else "BuildStream hooks only",
+            "warm": "cache hit without execution",
+        }[mode],
+        "inputs": attribute(target, rows, seen),
         "event_bytes": events.stat().st_size,
         "syscall_bytes": raw_size,
         "observed": sorted(set(seen)),
@@ -276,6 +305,8 @@ def experiment(compile_code=True, trace=True):
                 "/usr/include/used.h",
             }, cold["observed"]
             assert not warm["observed"]
+            for item in cold["inputs"]:
+                assert item["provider"] == ("used.bst" if item["operation"] == "openat" else "tools.bst"), item
     return results
 
 

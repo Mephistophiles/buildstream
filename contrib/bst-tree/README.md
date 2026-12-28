@@ -69,7 +69,7 @@ Each executable has its own `--help`. The `bst-tree` distribution provides the
 has been removed. See the [migration guide](MIGRATION.md) for replacements.
 
 The [architecture review](ARCHITECTURE.md) and [roadmap](roadmap.md) cover
-the next steps, including a [proposal for build tracing and SBOM analysis](BUILD_TRACE.md).
+the [Linux build tracing experiment and planned SBOM analysis](BUILD_TRACE.md).
 
 Use `bst-print` in scripts and `bst-browse` in a terminal.
 The print command keeps the existing `query: "tree"` JSON format and streams text
@@ -693,7 +693,8 @@ bst-lint --snapshot after.json --baseline before.json --strict-context --format 
 The optional guard requires strict keys and matching project name,
 BuildStream version and explicit project options, including the architecture
 when passed with `--option`. Missing or conflicting evidence exits 2 even
-with `--fail-on never`. With this guard, timing budgets also require
+with `--fail-on never`. With this guard, size budgets
+require full matching keys for measured artifacts and timing budgets require
 [context-bound history](#estimating-rebuild-time). Without the guard,
 cross-configuration review is allowed. JSON `baseline.context` gives
 `matching`, `conflicting` or `unknown` per field. Text warns on conflicts.

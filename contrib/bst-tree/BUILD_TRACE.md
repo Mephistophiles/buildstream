@@ -1,7 +1,8 @@
 # Observing inputs and following libraries through a build
 
-Design proposal for [P16–P18](roadmap.md). The commands below are working
-names. No collector or SBOM exporter ships with this revision.
+The [Linux experiment](benchmarks/trace_build.py) runs on a generated
+project. General-purpose tracing, usage analysis and SBOM export are
+proposals for [P16–P18](roadmap.md). Command names remain provisional.
 
 The first question is whether a dependency supplied anything a particular
 build used. The second is where a particular library went, including copies
@@ -9,6 +10,43 @@ embedded in other binaries. Both require file identities and evidence from the
 same build. Keep observations separate from declared graph edges.
 
 ## First experiment
+
+The [Linux CI probe](../../.github/workflows/bst-tree.yml) builds a compose
+target and a manual element on BuildStream 2.8.0. It records actual stage
+results, shell requests and BuildBox actions. For the manual element it
+instruments just the Ninja command inside the sandbox. Private hooks run in
+a separate fixture process. See the [reproduction guide](benchmarks/README.md#build-trace-probe).
+
+In [one CI run](https://github.com/Mephistophiles/buildstream/actions/runs/52269021444/job/161641078556)
+two requests (`true` and `ninja`) produced one action. Both `used.bst` and
+`unused.bst` staged their headers. The trace showed successful executions
+of Ninja, Clang and LLD from `tools.bst` and a successful open of
+`/usr/include/used.h`. The depfile listed that header. The LLD map showed
+`probe.o` contributing to `linked.o`. This is a relocatable link test.
+Archive selection and runtime dependencies remain open work.
+
+| Manual build | Wall time | Peak RSS (KiB) | Hook bytes | Syscall log bytes |
+| --- | ---: | ---: | ---: | ---: |
+| Clean, ordinary | 0.765 s | 57,696 | 0 | 0 |
+| Clean, observed | 0.866 s | 58,164 | 1,912 | 6,646 |
+| Warm, observed | 0.465 s | 57,492 | 0 | 0 |
+
+All three runs had identical element keys, artifact directory digests and
+file hashes. These single measurements check feasibility only. The warm run
+executed no action, so it supplies no new usage evidence. The absence of an
+open for `unused.h` on this fixture alone cannot justify removing an edge.
+
+**Collector boundary.** Following the entire BuildStream client with
+`strace -ff` caused the BuildBox FUSE stager to exit in
+[an earlier run](https://github.com/Mephistophiles/buildstream/actions/runs/52268732262/job/161640111038).
+Instrumenting the generated Ninja invocation avoided that interference.
+Both clean builds stage the same tools, including strace. This experiment
+changes the sandbox command and thus can change its action digest.
+Only the generated project uses this technique. Raw syscall text enters
+its disposable job log, so a production backend needs redaction at capture
+and an independent output channel.
+
+## Extending the experiment
 
 Run a small project through `bst build` on Linux with
 [BuildBox](../../src/buildstream/sandbox/_sandboxbuildboxrun.py).

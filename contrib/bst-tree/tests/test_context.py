@@ -185,3 +185,19 @@ def test_scoped_history_pipeline(tmp_path):
     api.write_snapshot(graph, path)
     assert collect([*args, "--snapshot", path]) == 2
     assert Path(output).read_bytes() == original
+
+
+def test_size_measurements_need_full_keys_in_strict_mode(tmp_path):
+    graph, _ = snapshot(tmp_path)
+    rules = [{"id": "size", "type": "size-growth", "max-increase": 0, "severity": "error"}]
+
+    def compare(strict):
+        size = {name: (node["kind"], node["key"], 5) for name, node in graph.nodes.items()}
+        return api.lint(graph, rules, baseline=graph, sizes=(size, size), strict_context=strict)
+
+    assert not compare(True)["failed"]
+    for key in (None, "aa"):
+        graph.nodes["app.bst"]["key"] = key
+        assert not compare(False)["failed"]
+        with pytest.raises(ValueError, match="full key"):
+            compare(True)

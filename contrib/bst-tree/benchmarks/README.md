@@ -202,3 +202,35 @@ The same **milliseconds / peak MiB** convention applies.
 On the live pair, processing every history block in the packed files took
 longer than reading plain JSON. The lower peak memory and faster selective
 reads matter most for queries that can skip the provenance section.
+
+## Build trace probe
+
+Use an isolated Linux test environment with BuildStream 2.8.0, BuildBox,
+bubblewrap, Clang, LLD, Ninja and strace installed. The fixture copies
+distribution binaries from `/usr/bin` or `/bin` and their shared libraries.
+The Linux CI job installs these packages. GNU time adds peak RSS when
+available. Run from the repository root with Python assertions enabled.
+
+```sh
+python3 contrib/bst-tree/benchmarks/trace_build.py --stage-only
+python3 contrib/bst-tree/benchmarks/trace_build.py
+```
+
+The first invocation composes two header artifacts without running a shell.
+The second builds a tiny C object and links it with LLD. Use `--no-strace`
+to isolate the BuildStream hooks when syscall tracing is unavailable.
+The same tool inventory is staged for both compilation modes.
+
+Each invocation compares independent ordinary and observed builds and a
+warm repeat. JSON on stdout includes per-run timings, identity, file hashes,
+stage records and positive input observations. A failed build, mismatched
+outputs or a missing expected witness fails the experiment. The probe counts
+bytes in the hook stream and syscall lines separately. The timing window
+covers the build command, excluding checkout and log analysis.
+
+The fixture uses one compilation action with known paths and no overlapping
+providers. The observer retains only allowlisted paths in the report.
+The temporary BuildStream job log contains raw fixture syscall output.
+The project and its private caches are removed at the end of the run.
+Keep the probe isolated from real projects and shared artifact remotes.
+See [results and limitations](../BUILD_TRACE.md#first-experiment).

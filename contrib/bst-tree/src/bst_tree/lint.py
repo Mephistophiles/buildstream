@@ -314,7 +314,9 @@ def check(graph, rules, targets=None, fail_on="error", *, baseline=None, history
         findings, existing, resolved = _partition(before, after, old_cycles, new_cycles)
         for item in findings:
             item["changed_edge"] = _changed_edge(baseline, graph, item)
-        metrics = compare_metrics(baseline, graph, budgets, applied, history, sizes)
+        metrics = compare_metrics(
+            baseline, graph, budgets, applied, history, sizes, strict_context=strict_context
+        )
         findings.extend(row for row in metrics if row["exceeded"])
         comparison = {
             "baseline": {

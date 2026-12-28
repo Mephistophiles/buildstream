@@ -12,7 +12,7 @@ contain or require a given library.
 | Order | Outcome | Depends on |
 | --- | --- | --- |
 | P15 · complete | Trust saved reports and detect incompatible CI evidence | Existing v1 contracts |
-| P16 · first experiment | Observe a real `bst build` and measure coverage | Can start alongside P15 |
+| P16 · in progress | Observe a real `bst build` and measure coverage | Local experiment verified |
 | P17 · dependency review | Explain use of each staged dependency | P15 identity checks and P16 traces |
 | P18 · SBOM | Follow static and shared libraries into an image | P16 identities and P17 file attribution |
 | P19 · internal boundaries | Remove two import cycles | Independent, split out while touching affected modules |
@@ -43,16 +43,18 @@ context mismatch and cannot silently influence a strict timing estimate.
 
 ## P16 — Observe local builds
 
-Follow the [capture experiment](BUILD_TRACE.md#first-experiment). Begin with
-a single Linux BuildBox backend and a small Ninja project using Clang and LLD.
+The [first experiment](BUILD_TRACE.md#first-experiment) runs in Linux CI.
+It uses one BuildBox action and a generated Ninja project with Clang and LLD.
 
-- [ ] Capture actual staged owners and command batches, then compare them
+- [x] Capture actual staged owners and command batches, then compare them
   with child process, file access and linker observations. Record gaps.
 - [ ] Define a versioned, bounded trace with per-attempt coverage and
   redaction. Provide offline replay fixtures and a proposed `bst-trace` CLI.
-- [ ] Compare clean runs with tracing off and on. Measure time, peak RSS,
-  bytes and event loss. Test a warm cache, a failed retry, concurrent jobs,
-  an interrupted run and remote execution without worker evidence.
+- [x] Compare ordinary, traced and warm runs. Record wall time, peak RSS
+  when available, trace bytes, element keys and output digests.
+- [ ] Measure event loss. Exercise retries, concurrent actions, interruption
+  and remote execution without worker evidence. Replace the disposable
+  fixture log with a bounded channel that redacts data before persistence.
 
 **Done when** a nested compiler and linker can be attributed to the right
 element and staged input. The deterministic fixture retains identical keys

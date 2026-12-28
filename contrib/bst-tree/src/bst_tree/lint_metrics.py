@@ -18,10 +18,10 @@ import math
 from decimal import Decimal
 from fnmatch import fnmatchcase
 
+from .context import key_evidence
 from .costs import Work, ordered_graph, rebuild_costs
 from .plan import plan
 from .traversal import reachable
-
 
 _LIMITS = {"max-increase", "max-percent"}
 METRICS = {
@@ -62,7 +62,7 @@ def read_sizes(path):
         raise ValueError(f"{path}: expected a complete bst-du --scope run JSON report")
     sizes = {}
     for row in data["elements"]:
-        if not isinstance(row, dict) or not isinstance(row.get("own"), dict):
+        if not isinstance(row, dict) or not isinstance(row.get("own"), dict) or "file_bytes" not in row["own"]:
             raise ValueError(f"{path}: invalid bst-du element")
         name, size = row.get("element"), row["own"].get("file_bytes")
         if (
@@ -79,13 +79,19 @@ def read_sizes(path):
     return sizes
 
 
-def _bytes(graph, names, report):
+def _bytes(graph, names, report, strict_context):
     # Recompute membership per selected root, counting shared artifacts once.
     total = 0
     for name in sorted(names):
         node = graph.nodes[name]
         if name not in report or report[name][:2] != (node["kind"], node["key"]):
             raise ValueError(f"Missing or mismatched bst-du measurement for {name}")
+        if (
+            strict_context
+            and node["kind"] not in ("stack", "junction")
+            and key_evidence(node["key"], report[name][1]) != "full"
+        ):
+            raise ValueError(f"Unknown artifact identity for {name}. A full key is required with --strict-context")
         total += report[name][2]
     return total
 
@@ -132,7 +138,7 @@ def _row(rule, root, before, after, unit, **details):
     }
 
 
-def compare_metrics(old, new, rules, applied, history, sizes):
+def compare_metrics(old, new, rules, applied, history, sizes, *, strict_context=False):
     rows = []
     graphs = old, new
     adjacency = None
@@ -164,7 +170,9 @@ def compare_metrics(old, new, rules, applied, history, sizes):
                 if sizes is None:
                     raise ValueError("size-growth requires --baseline-size and --size")
                 if totals is None:
-                    totals = [_bytes(g, names, report) for g, names, report in zip(graphs, runtime, sizes)]
+                    totals = [
+                        _bytes(g, names, report, strict_context) for g, names, report in zip(graphs, runtime, sizes)
+                    ]
                 rows.append(_row(rule, root, *totals, "bytes"))
             elif kind == "critical-path-growth":
                 if critical is None:
