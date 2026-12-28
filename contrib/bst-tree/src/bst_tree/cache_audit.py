@@ -22,6 +22,7 @@ from bst_tools_core.cli import positive_int
 
 from .build_log import compare_log, paired_runs
 from .cli_common import command
+from .context import key_evidence
 from .explain import build_inputs
 from .model import DETAIL_FIELDS, same_value, snapshot_window
 from .plan import plan
@@ -34,12 +35,9 @@ def _full(key):
 def _identity(job, keys):
     """Treat short log keys as supporting evidence only, even when unique in this series."""
     key, logged = job["key"], job["logged_key"]
-    if not _full(key) or not re.fullmatch("[0-9a-f]{1,64}", logged):
-        return "missing"
-    if not key.startswith(logged):
-        return "mismatch"
-    if key == logged:
-        return "full"
+    evidence = key_evidence(key, logged)
+    if evidence != "prefix":
+        return evidence
     matches = keys[job["element"]]
     next_index = bisect_left(matches, logged) + 1
     if next_index < len(matches) and matches[next_index].startswith(logged):

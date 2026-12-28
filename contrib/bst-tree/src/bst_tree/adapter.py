@@ -17,6 +17,7 @@ import json
 import re
 import subprocess
 import uuid
+from pathlib import Path
 
 from ruamel.yaml import YAML
 from ruamel.yaml.error import YAMLError
@@ -27,6 +28,22 @@ from bst_tools_core.project import command_base, parse_records, report_template
 from bst_tools_core.process import CliRunner
 
 FIELDS = ("name", "kind", "full-key", "source-info", "workspaced", "build-deps", "runtime-deps")
+
+
+def _project_name(directory):
+    # bst show has no project-name field. Only trust a literal root name.
+    start = Path(directory or ".").resolve()
+    for parent in (start, *start.parents):
+        try:
+            with (parent / "project.conf").open(encoding="utf-8") as stream:
+                config = YAML(typ="safe").load(stream)
+        except FileNotFoundError:
+            continue
+        except (OSError, YAMLError, ValueError):
+            return None
+        name = config.get("name") if isinstance(config, dict) else None
+        return name if isinstance(name, str) and name.strip() else None
+    return None
 
 
 def _fields(detailed, cache_state):
@@ -130,6 +147,9 @@ def capture(
         parsed[2] if detailed else None,
         cache_state=parsed[-1] if cache_state else None,
     )
+    project = _project_name(directory)
+    if project:
+        graph.metadata["project"] = project
     if provenance:
         from .provenance import validate_report
 

@@ -18,7 +18,8 @@ import sys
 from contextlib import nullcontext
 from pathlib import Path
 
-from .model import read_snapshot, same_value
+from .context import series_context
+from .model import read_snapshot
 
 # The default format uses elapsed (whole seconds). Also accept elapsed-us.
 # Nested plugin activities can say SUCCESS too. Only the scheduler prints
@@ -112,11 +113,7 @@ def paired_runs(pairs, *, level="graph"):
         seen_logs.add(identity)
         try:
             graph = read_snapshot(snapshot, level=level)
-            if graph.metadata.get("strict") is not True:
-                raise ValueError("Strict snapshot required")
-            current = {k: graph.metadata.get(k) for k in ("bst_version", "options")}
-            if previous is not None and not same_value(previous, current):
-                raise ValueError("BuildStream version or project options differ")
+            current = series_context(graph.metadata, previous)
             log = read_log(path)
         except (ValueError, OSError) as exc:
             raise ValueError(f"{snapshot} / {path}: {exc}") from exc

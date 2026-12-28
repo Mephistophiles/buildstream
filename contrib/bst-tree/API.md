@@ -13,7 +13,8 @@ relative to [the fixtures directory](tests/contracts).
   and optional arguments can be added. Import public names explicitly.
   Implementation modules, private helpers and UI classes may change.
 - Choose the JSON contract by **executable name and integer `format_version`**.
-  Snapshot versions 1, 2 and 3 are supported. All other reports use version 1.
+  Snapshot versions 1, 2 and 3 and build history versions 1 and 2 are
+  supported. All other reports use version 1.
   An API version, a distribution version and a packed snapshot's
   `storage_version` are separate numbers.
 - Producers can add optional report fields. Consumers should read the fields
@@ -69,8 +70,8 @@ report changes to the requested target set where applicable.
 | `explain_keys(old, new, *, history=False, grouped=False, ...)`, `explain_why(graph, element, *, targets=None, scope="all")` | Candidate key-change evidence or dependency paths and introducing declarations. |
 | `consumers(graph, element)`, `compare_impact(old, new)`, `removal_impact(graph, ...)`, `has_impact(report)` | Impact reports and their CI predicate. Pass `targets` and `scope` to select a view. |
 | `simulate(graph, *, targets=None, remove=(), remove_edges=(), remove_roles=())` | Graph with in-memory edits. Edges are pairs. Role edits are triples of consumer, dependency and `build` or `run`. The result clears cache observations. |
-| `policy(path=None)`, `lint(graph, rules, targets=None, fail_on="error", *, baseline=None, history=None, sizes=None)` | Load policy rules and evaluate them. `sizes` takes a pair of `read_sizes(path)` results, baseline first. Use `failed` for CI. |
-| `read_history(path)`, `estimate(elements, history)` | Validated measurement rows and estimates from successful job medians. Pass the rows as `history` to planners and optimizers. |
+| `policy(path=None)`, `lint(graph, rules, targets=None, fail_on="error", *, baseline=None, history=None, sizes=None, strict_context=False)` | Load policy rules and evaluate them. `sizes` takes a pair of `read_sizes(path)` results, baseline first. Use `failed` for CI. With `strict_context=True`, missing or conflicting context raises `ValueError` before policy evaluation. |
+| `read_history(path)`, `estimate(elements, history)` | History v1 rows are unscoped. For v2, each returned row carries the shared `context`. Pass rows intact as `history` to planners and optimizers. Mixed contexts raise `ValueError`. |
 | `plan(graph, targets=None, *, deps="run", cold=False, retry_failed=False, history=None, jobs=None)` | Predicted jobs and optional timing. Capture cache state or request a cold plan. A worker count requires history. |
 | `analyze_runs(pairs, ...)`, `audit(pairs, ...)` | Timing and cache reports. Supply chronological pairs of snapshot paths and distinct main log paths. |
 | `optimize(graph, targets=None, ...)`, `trends(paths, targets=(), ...)` | Single-graph rankings or trends across ordered strict snapshots. Both accept `history`, `limit`, `explain` and explicit removals. Single graphs support `suggest=True` or `suggest_build=consumer`. |

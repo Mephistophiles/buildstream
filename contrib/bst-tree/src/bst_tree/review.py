@@ -18,7 +18,7 @@ from pathlib import Path
 
 from bst_tools_core.cli import positive_int
 
-from .build_history import read_history
+from .build_history import check_history, read_history
 from .build_log import read_log
 from .cache_audit import audit
 from .cli_common import command
@@ -188,6 +188,8 @@ def run(args):
         "jobs": args.jobs,
         "history": read_history(args.build_history) if args.build_history else None,
     }
+    if planning["history"]:
+        check_history(planning["history"], (old, new))
     from .review_tui import ReviewApp
 
     return (

@@ -6,6 +6,7 @@
     {"$ref": "#/$defs/bst-snapshot-v2"},
     {"$ref": "#/$defs/bst-snapshot-v3"},
     {"$ref": "#/$defs/bst-build-history-v1"},
+    {"$ref": "#/$defs/bst-build-history-v2"},
     {"$ref": "#/$defs/bst-print-v1"},
     {"$ref": "#/$defs/bst-rdeps-v1"},
     {"$ref": "#/$defs/bst-paths-v1"},
@@ -190,6 +191,25 @@
       "required": ["format_version", "measurements"],
       "properties": {"format_version": {"const": 1}, "measurements": {"type": "array", "items": {"$ref": "#/$defs/measurement"}}}
     },
+    "bst-build-history-v2": {
+      "type": "object",
+      "required": ["format_version", "context", "measurements"],
+      "properties": {
+        "format_version": {"const": 2},
+        "context": {
+          "type": "object",
+          "required": ["project", "bst_version", "options", "strict"],
+          "properties": {
+            "project": {"type": "string", "minLength": 1},
+            "bst_version": {"type": "string", "minLength": 1},
+            "options": {"type": "object", "additionalProperties": {"type": "string"}},
+            "strict": {"const": true}
+          }
+        },
+        "measurements": {"type": "array", "items": {"$ref": "#/$defs/measurement"}}
+      }
+    },
+    "contextStatus": {"enum": ["matching", "conflicting", "unknown"]},
     "estimate": {
       "type": "object",
       "required": [
@@ -855,6 +875,16 @@
           "type": "object",
           "required": ["new", "existing", "resolved"],
           "properties": {
+            "context": {
+              "type": "object",
+              "required": ["project", "bst_version", "options", "strict"],
+              "properties": {
+                "project": {"$ref": "#/$defs/contextStatus"},
+                "bst_version": {"$ref": "#/$defs/contextStatus"},
+                "options": {"$ref": "#/$defs/contextStatus"},
+                "strict": {"$ref": "#/$defs/contextStatus"}
+              }
+            },
             "new": {"type": "integer", "minimum": 0},
             "existing": {"type": "array", "items": {"$ref": "#/$defs/finding"}},
             "resolved": {"type": "array", "items": {"$ref": "#/$defs/finding"}}

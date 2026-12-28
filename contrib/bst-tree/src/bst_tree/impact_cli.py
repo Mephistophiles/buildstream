@@ -84,12 +84,13 @@ def analyze(args):
             raise ValueError("Use --target with --compare and omit simulated edits and positional elements")
         if pair == ["-", "-"]:
             raise ValueError("Only one snapshot may be read from stdin")
-        report = compare_impact(_load(pair[0]), _load(pair[1]), targets=args.target or None, scope=args.scope)
+        old, new = map(_load, pair)
+        report = compare_impact(old, new, targets=args.target or None, scope=args.scope)
         if args.build_history:
             from .build_history import estimate, read_history
 
             changed = {key["name"] for row in report["targets"] for key in row["observed_keys"]["changed"]}
-            report["estimate"] = estimate(sorted(changed), read_history(args.build_history))
+            report["estimate"] = estimate(sorted(changed), read_history(args.build_history), graphs=(old, new))
         return report
 
     if args.build_history:

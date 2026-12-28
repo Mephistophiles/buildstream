@@ -278,7 +278,10 @@ def analyze_runs(pairs, *, targets=(), deps="run", cold=False, retry_failed=Fals
         if runs:
             row["rerun"] = _rerun(runs[-1], row, prior, data)
         if data:
-            samples.extend(e for e in data[1].values() if e["action"] == "build")
+            context = samples[0].get("context") if samples else None
+            for event in data[1].values():
+                if event["action"] == "build":
+                    samples.append(dict(event, context=context) if context else event)
         runs.append(row)
         prior = data
     return {

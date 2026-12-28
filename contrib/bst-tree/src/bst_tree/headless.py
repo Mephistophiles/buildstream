@@ -285,7 +285,7 @@ def run_graph_query(args):
         if args.command == "rebuild":
             from .rebuild import render_rebuild
 
-            return render_rebuild(report, args)
+            return render_rebuild(report, args, graph)
         if args.command in ("tree", "rdeps") and args.format == "text":
             for line in tree_lines(report):
                 print(line)

@@ -16,6 +16,7 @@
 from collections import Counter, defaultdict
 
 from .build_history import estimate
+from .context import require_context, series_context
 from .costs import Work, dominated_work, ordered_graph, rank
 from .impact import simulate
 from .model import read_snapshot, same_value, snapshot_window
@@ -105,11 +106,7 @@ def _replay(new, roots, selected, incoming, edits, unmatched):
 def _load(path, roots, context):
     try:
         graph = read_snapshot(path, level="details")
-        if graph.metadata.get("strict") is not True:
-            raise ValueError("Strict keys are required for --series")
-        current = {k: graph.metadata.get(k) for k in ("bst_version", "options")}
-        if context is not None and not same_value(current, context):
-            raise ValueError("BuildStream version or project options differ across snapshots")
+        current = series_context(graph.metadata, context)
         missing = set(roots) - graph.nodes.keys()
         if missing:
             raise ValueError("Missing selected targets: " + ", ".join(sorted(missing)))
@@ -124,11 +121,11 @@ def trends(
     paths, span = snapshot_window(paths, days)
     if len(paths) < 2:
         raise ValueError("--series requires at least two snapshots in the selected window")
-    samples = history or []
-    medians = estimate((r["element"] for r in samples), samples)["elements"]
-    costs = {name: Work(1, 1, row["median_seconds"]) for name, row in medians.items()}
     roots = sorted(set(targets))
     old, context, (order, previous, parents) = _load(paths[0], roots, None)
+    samples = history or []
+    medians = estimate((r["element"] for r in samples), samples, graphs=(old,))["elements"]
+    costs = {name: Work(1, 1, row["median_seconds"]) for name, row in medians.items()}
     if not roots:
         roots = sorted(set(old.targets))
     edits = {(n,) for n in remove} | {tuple(e) for e in remove_edges} | {tuple(e) for e in remove_roles}
@@ -140,7 +137,9 @@ def trends(
     seen = explain in parents
     details = old.details is not None
     for path in paths[1:]:
-        new, _, (order, adjacency, current) = _load(path, roots, context)
+        new, context, (order, adjacency, current) = _load(path, roots, context)
+        if samples and samples[0].get("context"):
+            require_context(samples[0]["context"], new.metadata)
         if not targets and set(new.targets) != set(roots):
             raise ValueError(f"{path}: snapshot targets differ, select common roots with --target")
         details = details and new.details is not None

@@ -683,6 +683,25 @@ root list. No project files or snapshots are rewritten.
 ### Checking regressions against a baseline
 
 Pass a graph snapshot to `--baseline`. Use the same policy for both sides.
+
+For like-for-like CI checks use the following command.
+
+```sh
+bst-lint --snapshot after.json --baseline before.json --strict-context --format json
+```
+
+The optional guard requires strict keys and matching project name,
+BuildStream version and explicit project options, including the architecture
+when passed with `--option`. Missing or conflicting evidence exits 2 even
+with `--fail-on never`. With this guard, timing budgets also require
+[context-bound history](#estimating-rebuild-time). Without the guard,
+cross-configuration review is allowed. JSON `baseline.context` gives
+`matching`, `conflicting` or `unknown` per field. Text warns on conflicts.
+
+New captures record the literal name in the nearest readable `project.conf`
+when available. Older snapshots can lack this field. Context equality
+does not account for implicit host defaults, user configuration or worker
+performance. Pass architecture and other relevant options explicitly.
 For example, save `before.json` on the base revision, then run the comparison
 on the proposed revision with the same project options.
 
@@ -1609,6 +1628,9 @@ with `%{elapsed-us}`. Use `-` for log stdin in headless mode. The comparison
 requires `--from-plan` or `--snapshot` so cache changes caused by the run
 cannot silently replace the prediction. Saved plans retain their own options.
 Plans created before key capture can still be compared by exact element name.
+Replay normalizes omitted keys to JSON `null`. Invalid required fields,
+inconsistent action groups and malformed estimates exit 2 before comparison.
+Optional extension fields survive replay.
 
 The JSON output keeps the prediction and adds `actual`. Its `elements` map
 includes per-element outcomes, logged key prefixes, counts and elapsed
@@ -1810,6 +1832,26 @@ bst-build-history --merge timings.json run-2.log -o timings.json
 bst-rebuild-select image.bst vfs.bst --snapshot graph.json --build-history timings.json
 bst-impact before.json after.json --build-history timings.json --format json
 ```
+
+For CI, bind the timings to the strict snapshot of the build that produced
+the log. Keep each snapshot paired with its own log when merging.
+
+```sh
+bst-snapshot image.bst --option arch aarch64 --cache-state -o before.json
+bst --option arch aarch64 --log-file arm.log build image.bst
+bst-build-history --snapshot before.json arm.log -o arm.json
+bst-plan --snapshot before.json --build-history arm.json
+```
+
+This writes history v2. Each successful job must match an element in the
+snapshot by full name and have a matching full key or logged prefix. A
+prefix alone cannot establish artifact identity. The history records the
+project, explicit options, BuildStream version and strictness once. Estimates
+and merges reject different or unknown contexts for these samples, while
+allowing keys to change across builds. Without `--snapshot`, collection
+selects v1 and pools timings by element name only. The two formats cannot
+be merged together. Recollect older logs against their original snapshots
+to bind them to a context.
 
 `bst-build-history` accepts multiple logs or `-` for stdin. It reads successful
 scheduler build jobs in the BuildStream 2.8 default message format, including

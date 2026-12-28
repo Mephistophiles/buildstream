@@ -2,7 +2,7 @@
 
 P0–P14 are complete. See the [previous roadmap](https://github.com/Mephistophiles/buildstream/blob/4e524613094d612ee8e3859f2f59ad78fa7a9bff/contrib/bst-tree/roadmap.md)
 for delivered features and the [architecture review](ARCHITECTURE.md) for
-the evidence behind this plan. All items below are proposed work.
+the evidence behind this plan. Checked items have shipped on the branch.
 
 The next goal is to follow a dependency from declaration through staging,
 actual use and linking into a shipped image. A user should be able to ask
@@ -11,7 +11,7 @@ contain or require a given library.
 
 | Order | Outcome | Depends on |
 | --- | --- | --- |
-| P15 · first fix | Trust saved reports and detect incompatible CI evidence | Existing v1 contracts |
+| P15 · complete | Trust saved reports and detect incompatible CI evidence | Existing v1 contracts |
 | P16 · first experiment | Observe a real `bst build` and measure coverage | Can start alongside P15 |
 | P17 · dependency review | Explain use of each staged dependency | P15 identity checks and P16 traces |
 | P18 · SBOM | Follow static and shared libraries into an image | P16 identities and P17 file attribution |
@@ -24,20 +24,20 @@ requiring BuildStream, a local CAS, tracing privileges or a TUI for replay.
 
 ## P15 — Report integrity and comparable evidence
 
-- [ ] Start with the [saved-plan reproduction](ARCHITECTURE.md#a1-a-successful-comparison-can-produce-invalid-json--p15).
+- [x] Start with the [saved-plan reproduction](ARCHITECTURE.md#a1-a-successful-comparison-can-produce-invalid-json--p15).
   Validate the required fields, types and group invariants before comparing.
   Normalize a missing legacy element key to `null`. Preserve unknown additions.
-- [ ] Exercise saved inputs through the installed command and validate every
+- [x] Exercise saved inputs through the installed command and validate every
   successful JSON result against its published schema. Cover partial plans,
   older name-only plans, malformed fields and mismatched log keys.
-- [ ] Define shared matching, conflicting and unknown outcomes for project
+- [x] Define shared matching, conflicting and unknown outcomes for project
   context, options, strictness, BuildStream version and artifact identity.
   Add an opt-in context check for `bst-lint --baseline`. Keep intentional
   cross-configuration comparisons available.
-- [ ] Tag new timing samples with context using a versioned format. Keep v1
+- [x] Tag new timing samples with context using a versioned format. Keep v1
   readable and make pooling across unknown contexts explicit.
 
-**Done when** malformed plans exit 2, valid deviations under `--check` exit 1
+**Verified** — malformed plans exit 2, valid deviations under `--check` exit 1
 and consistent plans exit 0. A mixed-architecture fixture exposes the
 context mismatch and cannot silently influence a strict timing estimate.
 

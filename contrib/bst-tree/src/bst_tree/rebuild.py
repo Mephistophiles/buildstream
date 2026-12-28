@@ -54,11 +54,11 @@ def rebuild_report(graph, target, changed):
     }
 
 
-def render_rebuild(report, args):
+def render_rebuild(report, args, graph):
     if args.build_history:
         from .build_history import estimate, read_history, render_estimate
 
-        report["estimate"] = estimate(report["elements"], read_history(args.build_history), edges=report["edges"])
+        report["estimate"] = estimate(report["elements"], read_history(args.build_history), edges=report["edges"], graphs=(graph,))
         if args.format == "elements":
             print(render_estimate(report["estimate"]), file=sys.stderr)
     if args.format == "json":

@@ -24,8 +24,9 @@ from ruamel.yaml import YAML
 from ruamel.yaml.error import YAMLError
 
 from .adapter import capture
-from .build_history import read_history
+from .build_history import check_history, read_history
 from .cli_common import command, project_arguments
+from .context import compare_context, require_context
 from .input_diff import location
 from .lint_metrics import METRICS, compare_metrics, read_sizes, validate_budget
 from .model import read_snapshot
@@ -283,7 +284,7 @@ def _sort_key(item):
     return item["target"], item["id"], item.get("from", ""), item.get("to", ""), item["scope"]
 
 
-def check(graph, rules, targets=None, fail_on="error", *, baseline=None, history=None, sizes=None):
+def check(graph, rules, targets=None, fail_on="error", *, baseline=None, history=None, sizes=None, strict_context=False):
     if fail_on not in ("error", "warning", "never"):
         raise ValueError(f"Unknown lint failure threshold: {fail_on}")
     roots = sorted(set(graph.targets if targets is None else targets))
@@ -294,10 +295,16 @@ def check(graph, rules, targets=None, fail_on="error", *, baseline=None, history
     budgets = [r for r in rules if r["type"] in METRICS]
     comparison = {}
     if baseline is None:
+        if strict_context:
+            raise ValueError("--strict-context requires --baseline")
         if budgets or history is not None or sizes is not None:
             raise ValueError("Growth rules and measurements require --baseline")
         findings = _scan(graph, rules, roots, applied)
     else:
+        if strict_context:
+            require_context(baseline.metadata, graph.metadata)
+        if history is not None:
+            check_history(history, (baseline, graph), strict=strict_context)
         absent = set(roots) - baseline.nodes.keys()
         if absent:
             raise ValueError("Targets missing from baseline: " + ", ".join(sorted(absent)))
@@ -311,6 +318,7 @@ def check(graph, rules, targets=None, fail_on="error", *, baseline=None, history
         findings.extend(row for row in metrics if row["exceeded"])
         comparison = {
             "baseline": {
+                "context": compare_context(baseline.metadata, graph.metadata),
                 "new": len(findings),
                 "existing": sorted(existing, key=_sort_key),
                 "resolved": sorted(resolved, key=_sort_key),
@@ -345,6 +353,9 @@ def render(report, limit=None):
     if "baseline" in report:
         limit = limit or 20
         delta = report["baseline"]
+        conflicts = [k for k, v in delta["context"].items() if v == "conflicting"]
+        if conflicts:
+            lines.append("Warning: baseline context differs in " + ", ".join(conflicts))
         lines.append(
             f"Baseline: {delta['new']} new, {len(delta['existing'])} existing, {len(delta['resolved'])} resolved"
         )
@@ -398,6 +409,9 @@ def configure(parser):
     parser.add_argument("--snapshot", metavar="FILE", help="Read a saved graph (- for stdin)")
     parser.add_argument(
         "--baseline", metavar="FILE", help="Only fail on new findings vs this graph snapshot (- for stdin)"
+    )
+    parser.add_argument(
+        "--strict-context", action="store_true", help="Require comparable baseline, snapshot and timing contexts"
     )
     parser.add_argument("--baseline-size", metavar="FILE", help="Baseline bst-du JSON report for size-growth")
     parser.add_argument("--size", metavar="FILE", help="Current bst-du JSON report for size-growth")
@@ -454,6 +468,7 @@ def run(args):
         baseline=baseline,
         history=history,
         sizes=sizes,
+        strict_context=args.strict_context,
     )
     print(
         json.dumps(result, ensure_ascii=False, indent=2, sort_keys=True)

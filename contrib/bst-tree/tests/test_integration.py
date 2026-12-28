@@ -42,6 +42,7 @@ def test_live_buildstream(tmp_path, monkeypatch):
     (elements / "app.bst").write_text("kind: manual\ndepends:\n- lib.bst\n")
     (elements / "lib.bst").write_text("kind: stack\n")
     old = capture(["app.bst"], directory=project)
+    assert old.metadata["project"] == "tree-test"
     assert old.targets == ["app.bst"]
     assert set(old.nodes) == {"app.bst", "lib.bst"}
     assert old.edges["app.bst", "lib.bst"] == {"build", "run"}
@@ -93,6 +94,11 @@ def test_live_buildstream(tmp_path, monkeypatch):
     inspector.execute(["--config", str(timing_config), "--log-file", str(log), "build", "--", "import.bst"])
     assert collect([str(log), "-o", str(timings)]) == 0
     assert [row["element"] for row in read_history(timings)] == ["import.bst"], log.read_text()
+    scoped = tmp_path / "scoped.json"
+    pre = tmp_path / "pre.json"
+    write_snapshot(before_build, pre)
+    assert collect([str(log), "--snapshot", str(pre), "-o", str(scoped)]) == 0
+    assert plan(before_build, history=read_history(scoped))["estimate"]["covered"] == 1
     actual = compare_log(predicted, read_log(log))
     assert actual["consistent"], (actual, log.read_text())
     before_path = tmp_path / "before-build.json"

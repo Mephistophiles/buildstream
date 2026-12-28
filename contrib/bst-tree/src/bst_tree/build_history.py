@@ -22,12 +22,18 @@ from statistics import median
 
 from .build_log import events
 from .cli_common import command
-from .model import write_json
+from .context import build_context, key_evidence, require_context
+from .model import read_snapshot, write_json
 
 
-def measurements(lines):
+def measurements(lines, graph=None):
     for event in events(lines):
         if event["action"] == "build" and event["status"] == "SUCCESS":
+            if graph is not None:
+                node = graph.nodes.get(event["element"])
+                evidence = key_evidence(node.get("key") if node else None, event["key"])
+                if evidence not in ("prefix", "full"):
+                    raise ValueError(f"{event['element']}: {evidence} key evidence for history snapshot")
             yield {field: event[field] for field in ("element", "seconds", "resolution_seconds")}
 
 
@@ -35,10 +41,15 @@ def validate(data):
     if (
         not isinstance(data, dict)
         or type(data.get("format_version")) is not int
-        or data["format_version"] != 1
+        or data["format_version"] not in (1, 2)
         or not isinstance(data.get("measurements"), list)
     ):
-        raise ValueError("Expected build history format_version 1 with a measurements array")
+        raise ValueError("Expected build history format_version 1 or 2 with a measurements array")
+    if data["format_version"] == 2:
+        context = data.get("context")
+        if not isinstance(context, dict):
+            raise ValueError("Missing build history context")
+        require_context(context, context)
     for index, row in enumerate(data["measurements"]):
         if not isinstance(row, dict) or set(row) - {"element", "seconds", "resolution_seconds"}:
             raise ValueError(f"Invalid build history measurement {index}")
@@ -54,6 +65,8 @@ def validate(data):
             value = row.get(field, 0 if field == "resolution_seconds" else None)
             if type(value) not in (int, float) or not 0 <= value <= timedelta.max.total_seconds():
                 raise ValueError(f"Invalid {field} in build history measurement {index}")
+    if data["format_version"] == 2:
+        return [dict(row, context=context) for row in data["measurements"]]
     return data["measurements"]
 
 
@@ -62,8 +75,31 @@ def read_history(path):
         return validate(json.load(stream))
 
 
-def estimate(elements, history, *, edges=None):
+def check_history(history, graphs=(), *, strict=False):
+    """Reject mixed or incompatible samples before calculating any medians."""
+    context = history[0].get("context") if history else None
+    if context is None:
+        if strict or any("context" in row for row in history):
+            raise ValueError("Unscoped or mixed build history. Collect with bst-build-history --snapshot")
+        return
+    if not isinstance(context, dict) or not context:
+        raise ValueError("Invalid history context")
+    require_context(context, context)
+    for row in history:
+        other = row.get("context")
+        if other is not context:
+            if not isinstance(other, dict):
+                raise ValueError("Mixed build history contexts")
+            require_context(context, other)
+    for graph in graphs:
+        require_context(context, graph.metadata)
+
+
+def estimate(elements, history, *, edges=None, graphs=()):
     """Sum medians once per selected element. Only project a full selection with complete coverage."""
+    if not isinstance(history, (tuple, list)):
+        history = list(history)
+    check_history(history, graphs)
     names = list(dict.fromkeys(elements))
     samples = defaultdict(list)
     for row in history:
@@ -143,6 +179,7 @@ def render_estimate(result):
 def configure(parser):
     parser.description = "Collect successful build durations from BuildStream --log-file logs."
     parser.add_argument("logs", nargs="+", metavar="LOG", help="Main log in default format (- reads stdin)")
+    parser.add_argument("--snapshot", metavar="FILE", help="Bind log timings to a strict snapshot (history v2)")
     parser.add_argument("--merge", metavar="FILE", help="Include an existing history, using only new logs as inputs")
     parser.add_argument("-o", "--output", default="-", metavar="FILE", help="Replace atomically (default: stdout)")
 
@@ -150,19 +187,36 @@ def configure(parser):
 def run(args):
     if args.logs.count("-") > 1:
         raise ValueError("Only one log may be read from stdin")
-    rows = read_history(args.merge) if args.merge else []
+    if args.snapshot == "-" and "-" in args.logs:
+        raise ValueError("Only one input may use stdin")
+    if args.snapshot and args.output != "-" and Path(args.snapshot).resolve() == Path(args.output).resolve():
+        raise ValueError("Output must differ from the history snapshot")
+    graph = read_snapshot(args.snapshot, level="graph") if args.snapshot else None
+    data = {"format_version": 2 if graph else 1, "measurements": []}
+    if graph:
+        data["context"] = build_context(graph.metadata)
+        require_context(data["context"], data["context"])
+    rows = data["measurements"]
+    if args.merge:
+        with open(args.merge, encoding="utf-8") as stream:
+            previous = json.load(stream)
+        validate(previous)
+        if previous["format_version"] != data["format_version"]:
+            raise ValueError("Cannot merge scoped and unscoped history")
+        if graph:
+            require_context(previous["context"], data["context"])
+        rows.extend(previous["measurements"])
     for path in args.logs:
         if path == "-":
-            new = list(measurements(sys.stdin))
+            new = list(measurements(sys.stdin, graph))
         else:
             if args.output != "-" and Path(path).resolve() == Path(args.output).resolve():
                 raise ValueError("Output must differ from the input log")
             with open(path, encoding="utf-8") as stream:
-                new = list(measurements(stream))
+                new = list(measurements(stream, graph))
         if not new:
             print(f"bst-build-history: {path}: no successful build jobs recognized", file=sys.stderr)
         rows.extend(new)
-    data = {"format_version": 1, "measurements": rows}
     validate(data)
     if args.output == "-":
         print(json.dumps(data, ensure_ascii=False, sort_keys=True, indent=2))
