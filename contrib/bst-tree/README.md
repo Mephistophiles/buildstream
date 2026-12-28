@@ -54,6 +54,7 @@ Installing the `bst-tree` package puts these executables on PATH.
 | [`bst-why`](#why-a-dependency-is-present) | Show roles, shortest paths, introducing edges and captured YAML locations |
 | [`bst-impact`](#impact-analysis-and-removal-simulation) | Find consumers, simulate removals and compare reachability and keys |
 | [`bst-optimize`](#finding-expensive-dependencies) | Rank rebuild costs for one graph or a [snapshot series](#recurring-rebuild-costs) and simulate dependency edits |
+| [`bst-trace`](#tracing-local-builds) | Record build attempts, staged providers and optional local syscall observations, or replay a saved trace |
 | [`bst-plan`](#planning-local-builds) | Estimate pending work and [analyze build time across runs](#analyzing-build-time-across-runs) |
 | [`bst-cache-audit`](#auditing-cache-efficiency) | Measure pre-build availability, successful pulls and repeated builds across runs |
 | [`bst-build-history`](#estimating-rebuild-time) | Collect successful job timings for rebuild and impact estimates |
@@ -1539,7 +1540,67 @@ pulls and scheduling. The model omits the initial cost of editing declarations
 and cannot establish functional safety. `--jobs` and `--check` apply only
 to single graphs.
 
-### Planning local builds
+### Tracing local builds
+
+`bst-trace` runs a real strict, non-interactive `bst build`. Live recording uses private
+BuildStream 2.8.0 hooks on Linux. Install the trace extra and any project
+plugins in the **same Python environment** as the command. From the
+repository root, use
+
+```sh
+python3 -m pip install ./contrib/bst-tools-core './contrib/bst-tree[trace]'
+```
+
+With the shared pipx suite, use `pipx inject bst-cas 'BuildStream==2.8.0'`
+and inject the required plugins there too. Offline replay needs only the base
+graph package. It never imports BuildStream or runs a build.
+
+```sh
+# Use a fresh output path outside the project's local source directories.
+bst-trace -C /project --option arch aarch64 -o run.jsonl image.bst
+bst-trace --replay run.jsonl
+bst-trace --replay run.jsonl --element lib.bst --format json
+bst-trace --replay run.jsonl --snapshot graph.json --format json
+```
+
+The default records staging, shell or tool requests, execution actions
+and cache decisions. It leaves the build commands unchanged. Use
+`--config FILE`, `--deps run|build|all|none`, repeated `--option NAME VALUE`
+and `--retry-failed` to select the build. The output file must be new.
+Use `--format json` for the summary on stdout. Build progress goes to stderr.
+
+For a trusted local project whose build sandbox already provides strace,
+enable the additional observer on a build that will actually execute.
+
+```sh
+bst-trace -C /project --syscalls -o observed.jsonl app.bst
+bst-trace --replay observed.jsonl --element app.bst
+```
+
+This wraps local BuildBox actions with the sandbox's `strace`. It changes
+the execution command and can affect timing or the action digest. Use an
+isolated cache for experiments. The command never clears a cache or edits
+YAML. Installing strace on the host alone is insufficient. Unsupported
+backends and missing tools are reported as gaps. If a staged tracer fails
+during execution, the build failure is preserved.
+
+The observer reports successful `execve` and `openat` calls on absolute
+paths matched against staged files, once per operation, path and action.
+An open can be a probe. Reported providers are candidates based on paths.
+Integration, symlinks, overwrites and later writes can change the bytes
+seen by the process. Multiple staged providers give an unresolved owner.
+A cache hit supplies no fresh usage evidence. **Never infer an unused
+dependency or a linked library from these events alone.**
+
+The journal is private to the writing user on creation and contains
+project element names, keys, artifact references and file paths.
+Treat it as project data. Raw shell arguments, environment values and
+unmatched syscall paths are excluded. The optional snapshot check requires
+strict keys matching each selected attempt and its staged providers.
+It cannot verify file contents or unrecorded work. Read the
+[format and coverage notes](BUILD_TRACE.md#trace-v1) before using reports in CI.
+
+## Planning local builds
 
 Use `bst-plan` to estimate work for the current project or for a saved
 cache state. It reads `bst --strict show` and never runs a build, removes

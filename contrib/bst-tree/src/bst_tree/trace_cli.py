@@ -50,7 +50,7 @@ def configure(parser):
 
 
 def build_command(args):
-    argv = ["--no-colors", "--strict"]
+    argv = ["--no-colors", "--no-interactive", "--strict"]
     if args.directory:
         argv.extend(["-C", args.directory])
     if args.config:

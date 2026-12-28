@@ -76,10 +76,12 @@ def drain(fd, stop, attempt):
     buf = b""
     skip = False
     missed = 0
+    poll = select.poll()
+    poll.register(fd, select.POLLIN)
     while True:
-        if not select.select([fd], [], [], 0.05)[0]:
+        if not poll.poll(50):
             # Check once more after observing completion of the action.
-            if stop.is_set() and not select.select([fd], [], [], 0)[0]:
+            if stop.is_set() and not poll.poll(0):
                 break
             continue
         buf += os.read(fd, 65536)
@@ -140,6 +142,8 @@ def install(journal, syscalls):
     from buildstream.sandbox._sandboxremote import SandboxRemote
 
     assemble = Element._assemble
+    assembled = Element._assemble_done
+    pending = {}
     stage = Element._stage_artifact
     status = BuildQueue.status
     pull = PullQueue._pull_or_skip
@@ -150,10 +154,22 @@ def install(journal, syscalls):
     sequence = itertools.count(1)
     skipped = set()
 
+    def files_digest(element):
+        proto = element._get_artifact()._get_proto()
+        digest = proto.files if proto else None
+        return f"{digest.hash}/{digest.size_bytes}" if digest and digest.hash else None
+
     def begin(element, state):
         name = element._get_full_name()
         index = next(sequence)
-        journal.emit("attempt", index, element=name, key=element._get_cache_key(), status=state)
+        journal.emit(
+            "attempt",
+            index,
+            element=name,
+            key=element._get_cache_key(),
+            status=state,
+            digest=files_digest(element) if state in ("cached", "pulled") else None,
+        )
         return Attempt(journal, index)
 
     def queue_status(self, element):
@@ -177,16 +193,24 @@ def install(journal, syscalls):
             attempt.emit("finish", status="failed")
             raise
         else:
-            proto = self._get_artifact()._get_proto()
-            digest = proto.files if proto else None
-            attempt.emit(
-                "finish",
-                status="success",
-                digest=f"{digest.hash}/{digest.size_bytes}" if digest and digest.hash else None,
-            )
+            # The scheduler loads the new artifact proto only after the worker
+            # returns. Release its staged paths before waiting for that callback.
+            pending[self] = attempt.index
             return result
         finally:
             current.attempt = None
+
+    def done(self, successful):
+        result = assembled(self, successful)
+        index = pending.pop(self, None)
+        if index is not None:
+            journal.emit(
+                "finish",
+                index,
+                status="success" if successful else "failed",
+                digest=files_digest(self) if successful else None,
+            )
+        return result
 
     def staged(self, sandbox, **kwargs):
         result = stage(self, sandbox, **kwargs)
@@ -257,6 +281,7 @@ def install(journal, syscalls):
         return execute_action
 
     Element._assemble = build
+    Element._assemble_done = done
     Element._stage_artifact = staged
     BuildQueue.status = queue_status
     PullQueue._pull_or_skip = staticmethod(pulled)

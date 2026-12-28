@@ -12,7 +12,7 @@ contain or require a given library.
 | Order | Outcome | Depends on |
 | --- | --- | --- |
 | P15 · complete | Trust saved reports and detect incompatible CI evidence | Existing v1 contracts |
-| P16 · in progress | Observe a real `bst build` and measure coverage | Local experiment verified |
+| P16 · local v1 | Observe a real `bst build` and measure coverage | Standalone collector and offline replay |
 | P17 · dependency review | Explain use of each staged dependency | P15 identity checks and P16 traces |
 | P18 · SBOM | Follow static and shared libraries into an image | P16 identities and P17 file attribution |
 | P19 · internal boundaries | Remove two import cycles | Independent, split out while touching affected modules |
@@ -48,13 +48,15 @@ It uses one BuildBox action and a generated Ninja project with Clang and LLD.
 
 - [x] Capture actual staged owners and command batches, then compare them
   with child process, file access and linker observations. Record gaps.
-- [ ] Define a versioned, bounded trace with per-attempt coverage and
-  redaction. Provide offline replay fixtures and a proposed `bst-trace` CLI.
+- [x] Ship [bst-trace](README.md#tracing-local-builds) with bounded v1
+  recording, per-attempt coverage, redaction and offline replay fixtures.
 - [x] Compare ordinary, traced and warm runs. Record wall time, peak RSS
   when available, trace bytes, element keys and output digests.
-- [ ] Measure event loss. Exercise retries, concurrent actions, interruption
-  and remote execution without worker evidence. Replace the disposable
-  fixture log with a bounded channel that redacts data before persistence.
+- [x] Count dropped records and unresolved syscall lines. Test retries and
+  multiple targets in CI. Exercise interleaving, interruptions and unavailable
+  remote evidence with offline tests. Filter the live stream through a FIFO.
+- [x] Check cancellation and missing sandbox tools on a live Linux runner.
+  Remote worker-side tracing remains deferred.
 
 **Done when** a nested compiler and linker can be attributed to the right
 element and staged input. The deterministic fixture retains identical keys

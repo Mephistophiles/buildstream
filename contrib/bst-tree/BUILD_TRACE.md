@@ -1,13 +1,64 @@
 # Observing inputs and following libraries through a build
 
-The [Linux experiment](benchmarks/trace_build.py) runs on a generated
-project. General-purpose tracing, usage analysis and SBOM export are
-proposals for [P16–P18](roadmap.md). Command names remain provisional.
+[bst-trace](README.md#tracing-local-builds) records and replays local
+builds. The [Linux experiment](benchmarks/trace_build.py) is the original
+prototype on a generated project. Usage analysis and SBOM export remain
+proposals for [P17–P18](roadmap.md).
 
 The first question is whether a dependency supplied anything a particular
 build used. The second is where a particular library went, including copies
 embedded in other binaries. Both require file identities and evidence from the
 same build. Keep observations separate from declared graph edges.
+
+## Trace v1
+
+The installed command writes a [JSON Lines journal](tests/contracts/trace.jsonl).
+Each line is one object. Replay reads this stream sequentially. The
+[report schema](src/bst_tree/report-schemas.json) describes the separate
+`--format json` summary. Stream order determines the order of stage events
+within an attempt. Concurrent attempts may interleave.
+
+| Record | Interpretation |
+| --- | --- |
+| `run` | Format version, run ID, BuildStream version, targets and whether syscalls were requested |
+| `attempt` | Run-local attempt number, junction-qualified element, full key when known, initial status and optional artifact directory digest |
+| `stage` | Provider name, artifact reference and a batch of normalized destination paths from the actual staging result |
+| `request` | Allowlisted executable name or `other`. Multiple requests can share one action. |
+| `action` | Attempt-local sequence, command digest and observation mode |
+| `input` | First positive witness for a staged path and operation in this action |
+| `gap` | Missing capability, unmatched observations or unresolved syscall lines |
+| `finish` | Outcome of a started attempt and optional CAS files digest. Cached and pulled attempts have no finish record. |
+| `stats`, `end` | Dropped journal record count and build exit status |
+
+The base collector leaves execution alone. With `--syscalls`, the worker
+binds a temporary FIFO into each eligible BuildBox action. A reader filters
+the syscall stream in memory. Raw observations never pass through the
+artifact log. The probe inside the sandbox can affect execution and is
+suitable for trusted projects only. Treat the results as diagnostic data,
+not attestation. Remote actions and local actions using a remote action
+cache are left uninstrumented.
+
+Coverage is `partial` for positive matches and `unknown` otherwise.
+An attempt can have observations and gaps at the same time. `unresolved`
+counts syscall lines the reader could not map, including relative paths.
+Other paths outside the stage inventory are omitted. These counters do
+not measure operations invisible to the tracer. A successful open does
+not prove a read, and a loader opening a library during compilation does
+not prove that the linked output contains it.
+
+The cap is 64 MiB by default, with a 64 KiB maximum per record. Set
+`--max-bytes N` on capture and replay to change the total. After the
+first oversized event, the journal retains a valid prefix, counts omitted
+records and reserves space for the footer. The build continues. Check
+`dropped`, per-attempt gaps and `exit_code` before using any evidence.
+Missing worker statistics after abnormal termination give `dropped: null`.
+Replay rejects an absent final status. Use `--replay -` for stdin.
+
+The [installed CLI test](benchmarks/trace_live.py) checks the clean artifact
+against an ordinary build, verifies offline replay, and exercises multiple
+targets, warm cache, byte limits, failure, retry, interruption and missing strace. The tests in
+[test_trace.py](tests/test_trace.py) also cover interleaving, malformed
+input, unavailable and remote actions, redaction and interruption handling.
 
 ## First experiment
 
@@ -42,9 +93,8 @@ open for `unused.h` on this fixture alone cannot justify removing an edge.
 Instrumenting the generated Ninja invocation avoided that interference.
 Both clean builds stage the same tools, including strace. This experiment
 changes the sandbox command and thus can change its action digest.
-Only the generated project uses this technique. Raw syscall text enters
-its disposable job log, so a production backend needs redaction at capture
-and an independent output channel.
+Only the original prototype uses the disposable job log for raw syscall
+text. The installed command uses the separate FIFO described above.
 
 ## Extending the experiment
 
@@ -82,9 +132,9 @@ cannot supply trustworthy descendant coverage, ship import and replay first
 and mark command-only traces partial. Preserve the normal sandbox, build
 result and exit status. Never inject trace data into the install root.
 
-## Data boundary
+## Future evidence for usage and SBOM
 
-The proposed `bst-trace` command writes a versioned manifest plus a stream of events.
+Extend the v1 journal as more evidence becomes available.
 Analysis must work offline with a snapshot and these files. Avoid expanding
 every file operation into a snapshot edge. Keep these records joinable.
 

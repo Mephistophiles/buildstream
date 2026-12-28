@@ -50,7 +50,14 @@ class Journal:
                 # Stop at a valid prefix. Never invent an owner from a partial stage.
                 self.dropped += 1
                 return False
-            self.stream.write(line)
+            try:
+                written = self.stream.write(line)
+            except OSError:
+                written = 0
+            if written != len(line):
+                # Keep draining the FIFO even when the filesystem is full.
+                self.dropped += 1
+                return False
             self.remaining -= len(line)
             return True
 
@@ -117,7 +124,8 @@ def _attempt(row):
         "element": _text(row.get("element")),
         "key": key,
         "status": status,
-        "digest": None,
+        "digest": _text(row["digest"]) if row.get("digest") is not None else None,
+        "unresolved": 0,
         "requests": [],
         "actions": [],
         "staged": Counter(),
@@ -126,13 +134,15 @@ def _attempt(row):
     }
 
 
-def _update(item, owners, row):
+def _update(item, owners, row, graph=None):
     kind = row["kind"]
     if item["status"] != "started":
         raise ValueError("Event after closed trace attempt")
     if kind == "stage":
         provider = _text(row.get("provider"))
         artifact = _text(row.get("artifact"))
+        if graph is not None:
+            _check_snapshot(graph, {"element": provider, "key": artifact.rsplit("/", 1)[-1]})
         paths = row.get("paths")
         if not isinstance(paths, list):
             raise ValueError("Invalid stage paths")
@@ -166,7 +176,10 @@ def _update(item, owners, row):
             {"action": action, "operation": operation, "path": path, "provider": provider, "artifact": artifact}
         )
     elif kind == "gap":
-        item["gaps"].append(_text(row.get("reason")))
+        reason = _text(row.get("reason"))
+        item["gaps"].append(reason)
+        if reason == "unresolved-syscalls":
+            item["unresolved"] += _number(row.get("count"))
     elif kind == "finish":
         item["status"] = _choice(row.get("status"), ("success", "failed"))
         if row.get("digest") is not None:
@@ -210,9 +223,10 @@ def replay(stream, *, limit=DEFAULT_LIMIT, element=None, graph=None):
             elif index not in attempts:
                 raise ValueError("Trace event without attempt")
             else:
-                _update(attempts[index], owners[index], row)
-    if exit_code is None:
-        raise ValueError("Incomplete trace, missing build exit status")
+                item = attempts[index]
+                _update(item, owners[index], row, graph if not element or item["element"] == element else None)
+    if exit_code is None or (exit_code == 0 and dropped is None):
+        raise ValueError("Incomplete trace, missing build exit status or statistics")
     selected = []
     for item in attempts.values():
         if element and item["element"] != element:
@@ -251,6 +265,8 @@ def render(report):
             f"#{row['attempt']} {row['element']}   {row['status']}   {len(row['actions'])} actions"
             f"   coverage {row['coverage']} ({gaps})"
         )
+        if row["unresolved"]:
+            lines.append(f"  unresolved syscall lines   {row['unresolved']}")
         for provider, count in sorted(row["staged"].items()):
             lines.append(f"  staged  {provider}   {count} paths")
         for item in row["inputs"]:

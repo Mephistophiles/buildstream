@@ -919,6 +919,7 @@
         "key": {"type": ["string", "null"], "pattern": "^[0-9a-f]{64}$"},
         "digest": {"type": ["string", "null"]},
         "status": {"enum": ["success", "failed", "unfinished", "cached", "pulled"]},
+        "unresolved": {"type": "integer", "minimum": 0},
         "requests": {"type": "array", "items": {"type": "string"}},
         "staged": {"type": "object", "additionalProperties": {"type": "integer", "minimum": 0}},
         "coverage": {"enum": ["partial", "unknown"]},

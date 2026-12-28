@@ -47,6 +47,10 @@ def run_tool(name, *args, input=None):
 
 with tempfile.TemporaryDirectory() as temporary:
     root = Path(temporary)
+    trace = Path(__file__).resolve().parents[2] / "bst-tree/tests/contracts/trace.jsonl"
+    observed = run_tool("bst-trace", "--replay", "-", "--format", "json", input=trace.read_text())
+    assert observed.returncode == 0, observed.stderr
+    assert json.loads(observed.stdout)["attempts"][0]["inputs"][0]["provider"] == "lib.bst"
     archives = []
     for name in ("before", "after"):
         path = root / (name + ".tar")

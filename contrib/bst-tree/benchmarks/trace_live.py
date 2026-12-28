@@ -15,8 +15,11 @@
 
 import json
 import os
+import shutil
+import signal
 import subprocess
 import tempfile
+import time
 from pathlib import Path
 
 from trace_build import fixture, write
@@ -25,6 +28,7 @@ from trace_build import fixture, write
 def check(root):
     project = root / "project"
     target = fixture(project, True)
+    shutil.copy2("/usr/bin/sleep", project / "tools/usr/bin/sleep")
     env = dict(os.environ, XDG_CONFIG_HOME=str(root / "config"), XDG_DATA_HOME=str(root / "data"))
 
     def run(*args, cache="observed", success=True):
@@ -61,11 +65,18 @@ def check(root):
         assert report == json.loads(run("bst-trace", "--replay", str(path), "--format", "json").stdout)
         assert b"NO_RAW_ARG" not in path.read_bytes()
         print(label, report, flush=True)
+        if label == "cold":
+            for name in (target, "parallel.bst"):
+                item = next(a for a in report["attempts"] if a["element"] == name)
+                assert any(i["provider"] == "used.bst" for i in item["inputs"])
+                assert not any(i["provider"] == "unused.bst" for i in item["inputs"])
         return next(a for a in report["attempts"] if a["element"] == element)
 
     run("bst", "build", target, cache="plain")
     expected = identity("plain")
-    cold = trace("cold", target, "--syscalls")
+    write(project / "elements/parallel.bst", (project / "elements" / target).read_text())
+    cold = trace("cold", target, "--syscalls", "parallel.bst")
+    assert [cold["key"], cold["digest"]] == expected.split(), expected
     assert expected == identity("observed")
     assert len(cold["actions"]) == 1 and cold["requests"] == ["sh", "sh"]
     inputs = {(row["operation"], row["path"]): row["provider"] for row in cold["inputs"]}
@@ -75,9 +86,33 @@ def check(root):
     assert ("openat", "/usr/include/unused.h") not in inputs
     warm = trace("warm", target, "--syscalls")
     assert warm["status"] == "cached" and warm["coverage"] == "unknown" and not warm["inputs"]
+    assert warm["digest"] == cold["digest"]
     hooks = trace("hooks", target, cache="hooks")
     assert hooks["actions"][0]["mode"] == "hooks" and not hooks["inputs"]
     assert expected == identity("hooks")
+    log = run("bst", "artifact", "log", target).stdout
+    assert "execve(" not in log and "openat(" not in log
+
+    snapshot = root / "graph.json"
+    run("bst-snapshot", target, "-o", str(snapshot))
+    replay = run(
+        "bst-trace",
+        "--replay",
+        str(root / "cold.jsonl"),
+        "--element",
+        target,
+        "--snapshot",
+        str(snapshot),
+        "--format",
+        "json",
+    )
+    assert json.loads(replay.stdout)["attempts"] == [cold]
+
+    # Reuse the same cached inputs but give a second consumer a very small journal.
+    write(project / "elements/small.bst", (project / "elements" / target).read_text())
+    limited = root / "limited.jsonl"
+    result = run("bst-trace", "--max-bytes", "1024", "-o", str(limited), "small.bst", "--format", "json")
+    assert limited.stat().st_size <= 1024 and json.loads(result.stdout)["dropped"] > 0
 
     write(
         project / "elements/bad.bst",
@@ -93,6 +128,29 @@ config:
     for label, flags in (("bad", []), ("retry", ["--retry-failed"])):
         failed = trace(label, "bad.bst", "--syscalls", *flags, success=False)
         assert failed["status"] == "failed"
+
+    # Wait for the child inside the actual sandbox before interrupting the CLI.
+    bad = (project / "elements/bad.bst").read_text()
+    write(project / "elements/wait.bst", bad.replace("test NO_RAW_ARG = failure", "sleep 30"))
+    path = root / "interrupted.jsonl"
+    with subprocess.Popen(
+        ["bst-trace", "--syscalls", "-o", str(path), "wait.bst"],
+        cwd=project,
+        env=dict(env, XDG_CACHE_HOME=str(root / "observed")),
+    ) as process:
+        deadline = time.monotonic() + 25
+        while not path.exists() or b'"path":"/usr/bin/sleep"' not in path.read_bytes():
+            assert process.poll() is None and time.monotonic() < deadline, "Missing sleep witness"
+            time.sleep(0.1)
+        process.send_signal(signal.SIGINT)
+        assert process.wait(timeout=25) == 130
+    report = json.loads(run("bst-trace", "--replay", str(path), "--format", "json").stdout)
+    assert report["exit_code"] == 130
+
+    # A missing optional tracer must leave the original action runnable.
+    (project / "tools/usr/bin/strace").unlink()
+    unavailable = trace("unavailable", target, "--syscalls")
+    assert unavailable["actions"][0]["mode"] == "unavailable" and not unavailable["inputs"]
 
 
 if __name__ == "__main__":
