@@ -81,8 +81,11 @@ report the extra or external analyzer they need when invoked.
 The supported Python interface remains `bst_tree.api` v1. The old `bst-tree`
 dispatcher stays removed. See the [migration guide](MIGRATION.md).
 
-The [architecture review](ARCHITECTURE.md) and [roadmap](roadmap.md) cover
-the [Linux build tracing experiment and planned SBOM analysis](BUILD_TRACE.md).
+See the [suite architecture review](ARCHITECTURE.md) and
+[next stages](roadmap.md#next-stages). The [SBOM guide](docs/sbom.md)
+shows how to track three nested images today and which records are needed
+to attribute them to repositories. See the [Linux tracing experiment](BUILD_TRACE.md)
+for the limits of build observations.
 
 Use `bst-print` in scripts and `bst-browse` in a terminal.
 The print command keeps the existing `query: "tree"` JSON format and streams text
@@ -1890,6 +1893,9 @@ memory. Use trusted archive sizes. See the [link evidence design](BUILD_TRACE.md
 and the [Linux fixture](benchmarks/sbom_live.py).
 
 ### Searching multiple images
+
+Try the [offline three-image exercise](docs/sbom.md#three-image-exercise)
+to distinguish an embedded tar, a loose copy and a repacked image.
 
 Use `--report NAME JSON` to search saved native inventories without reopening
 tar files, maps or build inputs. Give each image a unique label. Supply one

@@ -1,13 +1,231 @@
-# BuildStream dependency analysis roadmap
+# BuildStream tools roadmap
 
-P0–P14 are complete. See the [previous roadmap](https://github.com/Mephistophiles/buildstream/blob/4e524613094d612ee8e3859f2f59ad78fa7a9bff/contrib/bst-tree/roadmap.md)
-for delivered features and the [architecture review](ARCHITECTURE.md) for
-the evidence behind this plan. Checked items have shipped on the branch.
+The [P24 architecture audit](ARCHITECTURE.md) covers all 32 commands.
+The next goal is to answer **which repositories and releases consume this
+output, where its bytes survive, and what evidence supports each hop**.
+Start with the [three-image exercise](docs/sbom.md#three-image-exercise).
+The examples work on P24. The release queries below are planned.
 
-P21 delivers a single wheel with 32 standalone executables and the supported
-Python API. P22 shares artifact access across commands. P23 integrates ELF,
-SBOM, usage and artifact review. P24 shares CLI options and keeps the
-legacy CAS commands as in-process aliases.
+## Next stages
+
+| Phase | Deliverable | Depends on |
+| --- | --- | --- |
+| P25 | Reliable saved reports and stream contracts | P24 |
+| P26 | Actionable help and trace diagnostics | P24, parallel |
+| P27 | Portable producer, output and input records | P25 |
+| P28 | Exact archive containment and reverse paths | P27 |
+| P29 | Cross-repository import and release queries | P27, P28 for combined paths |
+| P30 | Exploded images, transforms and trace correlation | P28, P29 |
+| P31 | Incremental offline search for large release sets | P28, P29 |
+| P32 | Release comparisons, CI policy and interactive review | P29, P30 for assembly claims |
+| P33 | Suite-wide dependency boundaries and shared analysis | P24, incremental |
+
+**First usable milestone — P27 + P28.** Starting with three tar files and
+their native reports, return the nested image1 → image2 → image3 path and
+the reverse explanation without access to any repository. **Second milestone
+— P29.** Add pinned repository records so the same query can name the
+upstream release and every *known* downstream consumer. Missing repositories
+must appear explicitly. P30 adds evidence for bytes that changed form.
+P31 is an optimization, never a prerequisite for a correct small query.
+
+Keep standalone commands, [API v1](API.md), snapshot formats 1–3, trace
+v1, independent per-image searches, JSON Lines framing and the
+[CAS compatibility window](docs/cli.md#compatibility-window). Preserve old
+fixtures. New evidence is opt-in. Offline use must work without BuildStream,
+a live repository, a local CAS, tracing privileges or Textual.
+
+## P25 — Validate imported evidence before reuse
+
+[Findings A7 and A8](ARCHITECTURE.md#findings-and-priorities)
+
+- [ ] Fix the negative and inconsistent `lto_gaps` and `script_gaps`
+  reproductions in both saved search and baseline paths. Validate rows,
+  types and references before propagation. Derive counters when sufficient
+  evidence exists. Preserve the meaning of absent optional v1 tables.
+- [ ] Introduce bounded readers for profiles, saved plans, history, sizes,
+  artifact reviews and imported evidence. Reject duplicate keys, non-finite
+  numbers, unsupported versions and truncated input. Keep per-record,
+  per-document and aggregate budgets distinct.
+- [ ] Add machine contracts for diff, ELF and CAS documents and for grep,
+  blame and CAS streams. Identify the command mode, version, record kind,
+  terminal summary and incomplete/error cases. Keep the existing API
+  registry usable without new runtime dependencies.
+
+**Exit test.** Mutate each counter, remove a referenced row and truncate
+a stream. Invalid imports exit 2 with a useful diagnostic. Every successful
+fixture validates against its published contract. Recheck old v1 reports
+and the minimal wheel on supported Python versions.
+
+## P26 — Show what ran and what to do next
+
+[Finding A11](ARCHITECTURE.md#a11-observation-has-no-general-output-binding)
+
+- [ ] Give all executables tested, task-based help examples. Start contextual
+  next steps with snapshot, trace and usage. Keep hints on stderr, support
+  opt-out and forced display, quote paths and omit private option values.
+- [ ] Distinguish recording a real build from offline replay. Explain cache
+  hits, lost records, unavailable tracing, a cached failure and a fresh
+  sandbox failure. Point to the affected element's task log.
+- [ ] Add SBOM hints for missing ELF analysis, unresolved roots, unbound
+  archive members and recommended next queries. Never suggest removal
+  based solely on absent evidence.
+
+**Exit test.** Exercise `make install docs` with a missing goal, cached
+failure, forced retry and corrected Makefile on a disposable project.
+Follow the suggested commands. Confirm unchanged stdout, schemas and exit
+codes with hints on and off, including JSON and redirected output.
+
+## P27 — Give each published output an identity
+
+[Findings A9 and A10](ARCHITECTURE.md#findings-and-priorities) ·
+[Record fields](docs/sbom.md#what-each-producer-should-keep)
+
+- [ ] Define a versioned release manifest referencing immutable reports by
+  digest and size. Keep repository, revision, source location, configuration,
+  architecture, build attempt, output slot, element and full key separate.
+  Let non-BuildStream producers supply explicit records.
+- [ ] Record transport bytes, inventory, native report, CAS tree and
+  individual file identities in separate fields. Define exactly which
+  bytes are hashed. Bind a native report to the archive it analyzed.
+  Label manual assertions and unverified imports.
+- [ ] Export and validate a portable directory offline. Resolve only explicit
+  local inputs. Reject escaping paths, stale references, conflicting IDs
+  and partial writes. Keep credentials, raw environments and arbitrary
+  command text out of distributable records.
+
+**Exit test.** Two repositories publish the same bytes under the same
+element name, and one publishes two architectures. Preserve all occurrences.
+Changing only the tar timestamps changes its transport digest and
+preserves its inventory digest. Changing an attached report invalidates its
+binding. An old report without producer data remains inspectable.
+
+## P28 — Trace intact images through other archives
+
+[Finding A10](ARCHITECTURE.md#a10-cross-image-lookup-stops-at-the-boundary-of-each-image)
+
+- [ ] Build an offline graph from supplied records. Start with explicit
+  parent inventories and child tar digests. Match regular members by type,
+  digest and byte length. Preserve every destination path and multiple
+  producers. Distinguish containment from equivalent extracted trees.
+- [ ] Provide forward and reverse queries through `bst-sbom` with a
+  separate versioned result. Return each hop, evidence reference, competing
+  origins, coverage and a reason for every stopped path. Keep `--report`
+  semantics unchanged. Show the shortest witness first and bound alternatives.
+- [ ] Allow opt-in inspection of supported nested tar streams. Enforce shared
+  limits on depth, expanded bytes, entries, time and output paths before
+  descending. Never run embedded code, follow host links or fetch content.
+  Mark missing, opaque, cyclic, truncated and unsupported branches.
+
+**Exit test.** The [three-image fixture](docs/sbom.md#three-image-exercise)
+produces the two-hop archive path in both directions. The loose file is an
+independent content match. Include a repeated child, repacked tar, unrelated
+identical producer, cycle, missing intermediate and expansion limit. A
+partial search cannot claim absence.
+
+## P29 — Find downstream repositories and releases
+
+- [ ] Publish the P27 record alongside each release. At consumption time
+  record the declaration location, resolved immutable revision, expected
+  artifact digest and verified input bytes. Cover junctions, pinned VCS
+  sources, downloaded release archives and explicit vendor manifests.
+- [ ] Import local bundles from several repositories into an explicit
+  release scope. Record expected revisions, outputs and collection status.
+  Detect stale reports, duplicate occurrences, variant mismatches, moving
+  tags and unresolved references. Keep repository discovery separate from
+  local analysis. No implicit crawling or authenticated network access.
+- [ ] Support lookup by source revision, output, element, digest and
+  destination path. Group by downstream repository, revision, release,
+  variant and image. Let users ask separately about declarations, verified
+  imports, build use and final containment. Preserve multiple routes.
+
+**Exit test.** Use three independent fixture repositories plus an unrelated
+consumer of identical bytes. From one upstream release list direct SDK
+imports, transitive product inclusion and a test-only build. From a shipped
+path return the producing revision and packaging steps when supported.
+An unpinned tag and a missing repository produce distinct unknowns. Changing
+a branch head after export does not change replay.
+
+## P30 — Explain copying, transformation and linking
+
+[Joining evidence](docs/sbom.md#joining-static-analysis-and-traces)
+
+- [ ] Accept packaging manifests recording source and destination digests,
+  paths, exclusions, renames, order and replacements. Preserve both the
+  history and final winner for overlays. Report a partial match when only
+  some files survive. Keep heuristic content overlap out of confirmed paths.
+- [ ] Join build attempts and staged owners to explicitly captured outputs.
+  Handle cache hits, retries, failed attempts, overlapping owners, remote
+  actions and dropped events. Preserve v1 replay. Prototype optional
+  worker evidence only where its overhead and coverage can be measured.
+- [ ] Connect existing map, ar member, LTO, script, strip and objcopy
+  evidence to release outputs. Retain archive-member ambiguity and loader
+  scope. Compare an uninstrumented build against the observed build.
+
+**Exit test.** Unpack image1, rename one file, overwrite another and drop
+a third. Recover only surviving destinations. Follow an archive member
+through a linked and stripped library into two products. Verify that an
+opened generator, discarded member, unresolved transform and sibling
+image's SONAME cannot supply a confirmed delivery path.
+
+## P31 — Scale repeated investigations
+
+[Finding A12](ARCHITECTURE.md#a12-repeated-searches-redo-work-and-expanded-archives-need-budgets)
+
+- [ ] Measure direct search on small, shared and disjoint inventories.
+  Record cold import, warm query, peak memory, expanded bytes, postings
+  visited, time to first result and index size. Include 1, 10 and 100 images.
+- [ ] Build a disposable local reverse index over report digests and reader
+  versions, with separate occurrence and evidence records. Reuse unchanged
+  reports. Update atomically, support cancellation and remove stale links.
+- [ ] Expose coverage and limits in both direct and indexed queries.
+  Retain a direct reference implementation for differential testing.
+
+**Exit test.** Indexed and direct results agree on all fixtures, including
+ties, incomplete data and cycles. A repeated unchanged query reads no tar
+payloads. Updating one report leaves unrelated reports reusable. Rebuilding
+the index from saved bundles reproduces the same answers.
+
+## P32 — Review and gate release changes
+
+- [ ] Compare like-for-like release scopes. Distinguish new consumers,
+  removals, relocated files, provider changes, provenance changes with
+  identical bytes, and lost coverage. Show old and new witnesses.
+- [ ] Add offline paths and producer verification to `bst-review`. Check
+  existing artifact attachments against available before/after identities.
+  Label manual associations. Share traversal and result data with the CLI.
+- [ ] Add opt-in CI policies for new confirmed inclusions, forbidden
+  providers and missing evidence. Keep existing ELF `--baseline --check`
+  semantics. Export references back to native records alongside SPDX.
+
+**Exit test.** A previously reported consumer disappears from collection.
+Review shows missing evidence, never a resolved violation. Proposed CI
+statuses are 0 for valid policy success, 1 for a confirmed policy finding
+and 2 for invalid or required-but-incomplete evidence. Test multiple
+architectures, profile drift, reordered input and the same bytes from a new producer.
+
+## P33 — Keep the implementation boundaries testable
+
+[Finding A13](ARCHITECTURE.md#a13-the-suite-import-check-misses-a-cas-cycle)
+
+- [ ] Move digest parsing below `cas.index` and `cas.batch`, preserving the
+  existing convenience function. Expand static cycle checks to the suite
+  and keep optional service and alias imports narrowly scoped.
+- [ ] Split parser and rendering responsibilities from lint, optimization
+  and graph queries when touched. Move reusable review calculations behind
+  headless functions. Keep the `bst_tree.api` compatibility surface.
+- [ ] Keep the release model independent of Textual, private BuildStream
+  imports, network clients and the local CAS database. Retain installation,
+  migration and rollback tests.
+
+**Exit test.** The whole package passes the static cycle check. The base
+wheel replays release evidence with no optional extras. CLI and TUI tests
+agree with headless results. No alias launches a sibling executable.
+
+## Delivered stages
+
+P0–P14 are documented in the [earlier roadmap](https://github.com/Mephistophiles/buildstream/blob/4e524613094d612ee8e3859f2f59ad78fa7a9bff/contrib/bst-tree/roadmap.md).
+P15–P24 and their original verification notes follow. Checked items have
+shipped on the branch.
 
 | Order | Outcome | Depends on |
 | --- | --- | --- |
@@ -225,6 +443,7 @@ document the supported spellings. No alias is deprecated.
 
 ## Deferred
 
-Revisit worker-side remote tracing after local coverage is measured.
-Keep runtime loader tracing, automatic dependency edits and additional
-SBOM formats outside the first implementation.
+Keep full runtime-loader observation, automatic source edits, unbounded
+repository discovery, mandatory hosted infrastructure and additional SBOM
+formats outside this sequence. Revisit them after measuring gaps in real
+release records.

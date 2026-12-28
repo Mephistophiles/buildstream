@@ -1,18 +1,223 @@
-# Architecture review after P14
+# Architecture review of bst-tools after P24
+
+Reviewed 2026-12-28 at [8e191b8](https://github.com/Mephistophiles/buildstream/tree/8e191b8b28818a54f873735e7c39491d62c8a744/contrib/bst-tools).
+[Next stages](roadmap.md#next-stages) · [Three-image SBOM exercise](docs/sbom.md#three-image-exercise) ·
+[Historical review](#historical-review-after-p14)
+
+**Decision.** Keep one wheel and standalone commands. Fix saved evidence
+validation first. Add explicit producer and consumer records beside existing
+reports, then connect them through a small offline query layer. Keep the
+declared BuildStream graph, observed execution, shipped contents and release
+relationships separately queryable. They answer different questions and
+have different rules for a negative answer.
+
+## Scope and method
+
+Reviewed the [entry points](pyproject.toml), application modules, headless
+API, optional adapters, installer, fixtures and eight bst workflows. The
+audit covers all 32 commands in the wheel. The separate MC plugin and other
+contrib utilities are outside it. The baseline is the published P24 tree.
+
+- Local suite on Python 3.12.16 with the reviewed source first on
+  `PYTHONPATH` and installed entry points. **879 tests passed and 21 were skipped.**
+  Live project, external analyzer and fork-specific cases were skipped.
+  The [baseline commit](https://github.com/Mephistophiles/buildstream/commit/8e191b8b28818a54f873735e7c39491d62c8a744)
+  also passed its 20 GitHub jobs. No production repositories or release
+  histories were used to infer adoption or coverage.
+- Counted every Python module below `src/bst_tools`, including package
+  initializers. Applied the [tree import test](tests/tree/test_imports.py)
+  resolution rules to module and function-local imports across the wheel.
+  Found 106 modules, 346 distinct directed internal imports and one cyclic
+  pair. This measures static dependencies, including optional branches.
+- Exercised saved reports, a repacked archive, three nested images, a
+  deliberately mismatched review attachment and repeated inventory search.
+  Findings below distinguish reproductions from design risks.
+
+## Command coverage
+
+| Surface | Current boundary worth keeping | Next decision |
+| --- | --- | --- |
+| `bst-snapshot`, `bst-print`, `bst-browse` | [Capture](src/bst_tools/tree/adapter.py), [storage](src/bst_tools/tree/storage.py) and graph-only reads support offline replay. | Keep portable graphs. Attach source revision and build identity separately. |
+| `bst-rdeps`, `bst-path`, `bst-paths`, `bst-chains`, `bst-why`, `bst-rebuild-select` | [Traversal](src/bst_tools/tree/traversal.py) distinguishes declared roles, scoped paths and selected targets. | Keep `--scope` local to that graph. A path through a build tool cannot prove shipment. |
+| `bst-graph-diff`, `bst-closure-diff`, `bst-key-explain`, `bst-review` | [Semantic comparison](src/bst_tools/tree/semantic.py) and [artifact sessions](src/bst_tools/diff/artifacts.py) serve complementary views. | Carry attachment identity and verification state into review. Keep analysis usable without Textual. |
+| `bst-inputs`, `bst-source-files`, `bst-artifact-files`, `bst-origin` | [Inspection](src/bst_tools/tree/headless_inspection.py) separates metadata, checkout and pull. [Origin](src/bst_tools/tree/origin.py) can replay captured provenance. | Reuse declaration locations. Record pinned source and resolved artifact separately. Exclude private build inputs from public bundles. |
+| `bst-plan`, `bst-build-history`, `bst-cache-audit` | [Context](src/bst_tools/tree/context.py) separates comparable inputs, key prefixes and full identity. Cache status is an observation. | Keep predicted, scheduled, cached and actually published outputs distinct. Bound imported plans and histories. |
+| `bst-lint`, `bst-impact`, `bst-optimize` | [Trace comparison](src/bst_tools/tree/lint_usage.py) already withholds findings on insufficient coverage. Simulations preserve the original graph. | Apply the same discipline to release changes. Isolate policy and cost functions from command rendering. |
+| `bst-cas`, `bst-du`, `bst-blame`, `bst-grep` | [Artifact access](docs/artifacts.md) shares reads and keeps multiple providers for identical trees. Grep and blame have stream summaries. | Keep observed owner, staging order, content equality and current cache availability distinct. Validate streams through their final summaries. |
+| `bst-diff`, `bst-elf` | [Diff](src/bst_tools/diff/artifacts.py) bounds external tools. [ELF](src/bst_tools/elf/analysis.py) models target loader contexts without executing files. | Publish companion report contracts. Preserve root and profile when attaching resolution evidence. |
+| `bst-trace`, `bst-usage`, `bst-sbom` | [Trace replay](src/bst_tools/tree/trace.py), [usage](src/bst_tools/tree/usage.py) and [SBOM](src/bst_tools/tree/sbom.py) retain separate evidence. | Join specific builds and packaging operations to outputs. Keep reads, links and containment distinct. |
+
+## Findings and priorities
+
+### A7. Saved SBOM search can emit an invalid success report
+
+**Correctness, P25.** Run the [three-image fixture](docs/sbom.md#three-image-exercise)
+and change only one coverage field in a copy of `image1.json`.
+
+```sh
+python3 - <<'PY'
+import json
+from pathlib import Path
+report = json.loads(Path("image1.json").read_text())
+report["coverage"]["lto_gaps"] = -1
+Path("invalid.json").write_text(json.dumps(report))
+PY
+bst-sbom --report sample invalid.json --file /usr/share/codec.dat --json > result.json
+```
+
+| Modified field, set to −1 | P24 result |
+| --- | --- |
+| `unresolved` or `unmatched_members` | Exit 2 |
+| `ambiguous_outputs` | Recomputed as 0 for this fixture |
+| `lto_gaps` or `script_gaps` | Exit 0, negative value copied into the search result |
+
+The last result fails `report_schema("bst-sbom")` under Draft 2020-12.
+[Baseline validation](src/bst_tools/tree/sbom_diff.py) checks some counts.
+[Search](src/bst_tools/tree/sbom_search.py) recomputes transformation
+ambiguity and passes the remaining coverage through. Validate nested rows
+and counters before use, including positive but inconsistent counts. Keep
+early v1 reports with absent optional fields readable. A checked inventory
+digest covers neither the link evidence nor the report as a whole.
+
+### A8. Contract and input limits vary by consumer
+
+**Correctness and resource use, P25 and P31.** [API v1](src/bst_tools/tree/api.py)
+exposes 28 command/version schema entries for 25 executables. Of the other
+seven, browse and review are interactive. CAS, diff, ELF, blame and grep
+produce machine-readable data outside this registry. Index queries and
+project searches even differ in framing under `bst-cas find`. Preserve
+that distinction in a new contract registry keyed by command, mode,
+version and framing.
+
+Snapshot storage rejects non-finite numbers and bounds expansion. Maps and
+saved SBOMs have a 64 MiB per-input cap. [Review](src/bst_tools/tree/review_bindings.py)
+reads a whole report into text. [History](src/bst_tools/tree/build_history.py),
+[saved plans](src/bst_tools/tree/plan_cli.py), [size baselines](src/bst_tools/tree/lint_metrics.py)
+and [loader profiles](src/bst_tools/elf/resolve.py) use separate JSON readers.
+Share byte accounting, duplicate-key and finite-number checks. Keep semantic
+validation per format and preserve streaming for journals and JSON Lines.
+The base wheel should still work without a schema library.
+
+### A9. Report attachment does not establish provenance
+
+**Attribution, P27 and P32.** Generated `bst-diff image1.tar image3.tar
+--archives --json` and passed the saved report to
+[attachments](src/bst_tools/tree/review_bindings.py) under an unrelated
+but selectable element. It was accepted. Both archive providers lacked
+element, key and tree. This is a legal manual association today. Treat it
+as a user assertion. Check any supplied identities against both revisions,
+reject contradictions and display the verification state.
+
+[Provider](src/bst_tools/artifacts.py) identifies a backend, element, key
+and files tree. [Capture](src/bst_tools/tree/adapter.py) can add a literal
+project name alongside version, options and strictness. Neither establishes
+a source repository, immutable revision, publication or downstream import.
+A content-addressed tree can have many owners. Its executable bits and
+links also cannot reproduce full tar mode, UID and GID metadata. A release
+record needs typed identities for each stage.
+
+### A10. Cross-image lookup stops at the boundary of each image
+
+**Primary feature gap, P27–P30.** [Selection](src/bst_tools/tree/sbom.py)
+walks backwards from shipped paths through digest, member, transform and
+root-scoped requirement edges. [Multi-image search](src/bst_tools/tree/sbom_search.py)
+applies this independently. In the fixture image3 contains image2, which
+contains image1. Searching for image1's tar digest finds image2 alone.
+Searching for the payload also finds a loose copy in image3. Neither query
+returns the two-hop path. Repacking only timestamps changed the tar digest
+and preserved the inventory digest.
+
+Keep local resolution isolated. Add an explicit cross-output edge only
+when a byte comparison, declared import or packaging record warrants that
+specific relation. A global pool of library names or file digests would
+silently transfer evidence between incompatible roots and producers.
+The [SBOM guide](docs/sbom.md) gives expected answers and counterexamples.
+
+### A11. Observation has no general output binding
+
+**Attribution and diagnostics, P26 and P30.** The private [worker](src/bst_tools/tree/trace_backend.py)
+is pinned to BuildStream 2.8.0 on Linux. It records staged paths, selected
+successful operations, build status and available output tree identities.
+Requests can be batched. There is no general copy ledger or output byte
+history. [SBOM trace matching](src/bst_tools/tree/sbom.py) accepts one
+link, filters archive opens by path and consumer, and keeps the supplied
+archive binding separate. The [SPDX projection](src/bst_tools/tree/sbom_spdx.py)
+exports files and resolved dependencies, losing build investigation detail.
+
+A recorded access can belong to a generator or a failed build. A cached
+build may produce no new observations. Preserve attempt boundaries, stage
+overlaps and missing coverage. Start with explicit packaging manifests
+from producers. Add optional trace correlation only when inputs, actions
+and output digests can be bound. Keep raw arguments and environment out of
+portable records.
+
+### A12. Repeated searches redo work and expanded archives need budgets
+
+**Scale, P28 and P31.** A local warm-file probe used a generated 2,000-file
+tar, decimal index bytes per file and a 480,435-byte indented native report.
+Called `search` with one provider digest and a generator invoking
+`read_report` for the same file under distinct names. Each image returned
+one match. The table gives the median of three calls, excluding process startup and output.
+
+| Report labels | 1 | 10 | 25 |
+| --- | ---: | ---: | ---: |
+| Elapsed milliseconds | 46 | 386 | 806 |
+
+These numbers illustrate repeated validation and traversal on one machine.
+They do not predict production throughput. [Archive scanning](src/bst_tools/core/archive.py)
+streams file contents but retains member metadata. [CAS](src/bst_tools/cas/index.py)
+already bounds directory depth and entry count. Introduce cumulative byte,
+member, depth and result budgets before recursive ingestion. Prefer a
+rebuildable reverse index over immutable reports. Keep it separate from the
+machine-local CAS index and test indexed results against direct traversal.
+
+### A13. The suite import check misses a CAS cycle
+
+**Maintainability, P33.** P21–P24 consolidated packaging, reads and alias
+dispatch. [Boundary tests](tests/core/test_boundaries.py) constrain services
+and CLI imports. The cycle check covers `tree`, which is acyclic. Extending
+it across the wheel found [cas.batch](src/bst_tools/cas/batch.py) importing
+`digest_parts` from [cas.index](src/bst_tools/cas/index.py), while
+`index.load_artifact` imports `batch.load_artifacts` lazily. This is a static
+cycle with a working runtime path. Extract the digest parser and retain the
+convenience API. Avoid another distribution split.
+
+[Lint](src/bst_tools/tree/lint.py), [optimization](src/bst_tools/tree/optimize.py)
+and [headless queries](src/bst_tools/tree/headless.py) combine library
+operations, parser setup and rendering. The API imports those modules.
+[Review plans](src/bst_tools/tree/review_plans.py) and
+[cache comparison](src/bst_tools/tree/review_cache.py) also embed reusable
+logic beside Textual widgets. Extract these functions as the first new
+consumer needs them. Require the same results via public API, CLI and TUI.
+
+## Proposed boundaries
+
+| Component | Owns | Must remain independent of |
+| --- | --- | --- |
+| Existing graph and evidence producers | Graphs, CAS reads, trace attempts, ELF contexts, link evidence, native inventories | Other repositories' execution environments |
+| Shared report readers | Format selection, bounded decoding, structural and semantic validation, diagnostics | Network, UI, release policy |
+| Release records and offline queries | Immutable occurrences, typed relationships, coverage, witnesses and reverse traversal | BuildStream internals, local CAS layout, Git hosting credentials |
+| Optional index | Derived postings and cached validation by report digest and reader version | Authority over producer identity or missing reports |
+| CLI, review and CI | Explain results and enforce explicit policies | Independent implementations of graph traversal or provenance rules |
+
+See the [roadmap](roadmap.md) for dependencies and acceptance tests. The
+following review is retained for its original reproductions and links.
+
+## Historical review after P14
 
 Reviewed on 2026-12-28 at [4e52461](https://github.com/Mephistophiles/buildstream/tree/4e524613094d612ee8e3859f2f59ad78fa7a9bff/contrib/bst-tree).
 The [roadmap](roadmap.md) tracks proposed changes. The first correctness fix
 is saved-plan validation. The largest gap in what we can explain is the step
 between declaring an input and shipping bytes from it.
 
-## P21 packaging update
+### P21 packaging update
 
 The findings below describe the P14 baseline. The [current layout](docs/core.md#package-layout)
 puts seven domains in one wheel and preserves `bst_tree.api` as a compatibility
 module. Shared code lives in `bst_tools.core`. The [boundary tests](tests/core/test_boundaries.py)
 check relative and absolute imports against the new source directories.
 
-## What to preserve
+### What to preserve
 
 | Boundary | Current responsibility | Invariant |
 | --- | --- | --- |
@@ -27,9 +232,9 @@ Keep graph reasoning here. Exchange versioned reports with ownership and ELF
 tools. Share generic subprocess support through `bst-tools-core` and use the
 optional CAS index for inventory. Keep the removed dispatcher out of this path.
 
-## Findings
+### Findings
 
-### A1. A successful comparison can produce invalid JSON · P15
+#### A1. A successful comparison can produce invalid JSON · P15
 
 [`saved_plan`](src/bst_tools/tree/plan_cli.py) checks action groups, membership and
 completeness. `run` attaches `actual` to that same input document. Required
@@ -75,7 +280,7 @@ with tempfile.TemporaryDirectory() as tmp:
 PY
 ```
 
-### A2. Different consumers assume different build contexts · P15
+#### A2. Different consumers assume different build contexts · P15
 
 With two copies of [after.json](tests/tree/contracts/after.json) differing only in
 `metadata.options.arch` (`x86_64` and `aarch64`), `api.lint` with the default
@@ -90,7 +295,7 @@ that distinguishes matching, conflicting and missing evidence. Keep historical
 name-only samples identifiable. Record the actual artifact digest separately
 from its predicted key and any log prefix.
 
-### A3. The graph stops at declared inputs · P16–P18
+#### A3. The graph stops at declared inputs · P16–P18
 
 [Build log events](src/bst_tools/tree/build_log.py) recognize scheduler outcomes.
 [Input provenance](src/bst_tools/tree/provenance.py) explains configuration and YAML
@@ -107,7 +312,7 @@ that returns a cached result. See the [trace design](BUILD_TRACE.md) for the
 proposed experiment, evidence model and limits. No executor tracing was tested
 as part of this review.
 
-### A4. Two dependency cycles cross responsibilities · P19
+#### A4. Two dependency cycles cross responsibilities · P19
 
 The 48 package modules have 161 distinct direct relative import pairs at
 module level and 179 including nested imports. The first graph is acyclic.
@@ -125,7 +330,7 @@ and comparing `Module.body` with `ast.walk`. Importing `bst_tree.api` in
 a fresh interpreter loaded 27 package submodules including the facade.
 This measures coupling. It does not measure startup latency.
 
-#### P19 follow-up
+##### P19 follow-up
 
 [Planning](src/bst_tools/tree/plan.py) computes the task graph and schedule.
 [Timing](src/bst_tools/tree/build_timing.py) uses those calculations.
@@ -146,7 +351,7 @@ check transitive dependencies of the analysis modules. The P18 tree had two
 cycles across 64 modules. The P19 tree has none across 69 modules, counting
 the package initializer. Dynamic imports by string are outside this check.
 
-### A5. Repeated graph work in review and optimization · P20
+#### A5. Repeated graph work in review and optimization · P20
 
 Constructing [ReviewApp](src/bst_tools/tree/review_tui.py) with two copies of
 `after.json` and changing the new `lib.bst` and `app.bst` keys to 64 `d`
@@ -181,7 +386,7 @@ for all selected targets. Timed and explained queries overlay the affected
 row. The batch still gets a complete simulation. See the [measurements](benchmarks/README.md#review-suggestions-and-size)
 and [regression tests](tests/tree/test_resources.py).
 
-### A6. Snapshot reads have no shared byte budget · P20
+#### A6. Snapshot reads have no shared byte budget · P20
 
 [`load_data` and `_unpack`](src/bst_tools/tree/storage.py) validate formats and
 section names. JSON and gzip decode complete documents. Packed reads can
