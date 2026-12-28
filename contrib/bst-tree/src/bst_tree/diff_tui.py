@@ -25,7 +25,7 @@ from textual.containers import Container, Horizontal, Vertical
 from textual.widgets import DataTable, Footer, Header, Input, RichLog, Select, Static, Tab, Tabs
 
 from .causes import describe
-from .explain import CATEGORY_LABELS, analyze, overview, sections, unified
+from .explain import CATEGORY_LABELS, analyze_pair, overview, sections, unified
 from .input_diff import input_changes, render_inputs
 from .result_table import ResultTable, compact_name
 
@@ -122,7 +122,9 @@ class DiffExplorer(App):
     def set_comparison(self, old, new, semantic_model, labels, report=None):
         self.old, self.new = old, new
         self.adjacency = semantic_model.adjacency if semantic_model else (old.adjacency(), new.adjacency())
-        self.report = report or analyze(old, new, fields=self.fields, limit=100, grouped=self.grouped)
+        self.report = report or analyze_pair(
+            old, new, model=semantic_model, fields=self.fields, limit=100, grouped=self.grouped
+        )
         self.group_filter = "all"
         self.records = {r["name"]: r for r in self.report["records"]}
         self.labels = labels

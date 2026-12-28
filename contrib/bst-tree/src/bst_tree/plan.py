@@ -34,10 +34,11 @@ def _action(node, state, cold, retry_failed):
     return "unknown"
 
 
-def requirements(graph, targets, deps, cold, retry_failed, *, pulled=()):
+def requirements(graph, targets, deps, cold, retry_failed, *, pulled=(), adjacency=None):
     # A cached artifact can still need runtime dependencies when staged.
     # Model those two milestones separately. Only the artifact task costs time.
-    adjacency = graph.adjacency()
+    if adjacency is None:
+        adjacency = graph.adjacency()
     if deps == "build":
         seeds = [(child, root, "build") for root in targets for child, roles in adjacency[root] if "build" in roles]
     elif deps == "all":
@@ -121,6 +122,11 @@ def _schedule(tasks, durations, jobs=None):
 
 
 def plan(graph, targets=None, *, deps="run", cold=False, retry_failed=False, history=None, jobs=None):
+    return plan_with_adjacency(graph, targets, deps=deps, cold=cold, retry_failed=retry_failed, history=history, jobs=jobs)
+
+
+def plan_with_adjacency(graph, targets, *, adjacency=None, deps="run", cold=False, retry_failed=False, history=None, jobs=None):
+    """Use a comparison-local view of the declarations when simulating edits."""
     if deps not in ("run", "build", "all", "none"):
         raise ValueError(f"Unknown build selection: {deps}")
     targets = sorted(set(targets or graph.targets))
@@ -131,7 +137,7 @@ def plan(graph, targets=None, *, deps="run", cold=False, retry_failed=False, his
         raise ValueError("No cache observations. Capture with bst-snapshot --cache-state or simulate with --cold")
     if jobs is not None and (jobs < 1 or history is None):
         raise ValueError("--jobs requires --build-history and a positive worker count")
-    rows, tasks = requirements(graph, targets, deps, cold, retry_failed)
+    rows, tasks = requirements(graph, targets, deps, cold, retry_failed, adjacency=adjacency)
     order, _ = _schedule(tasks, {})
     groups = {action: [] for action in ("build", "cached", "blocked", "unknown")}
     for name in order:

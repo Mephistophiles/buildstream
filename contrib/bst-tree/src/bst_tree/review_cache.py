@@ -24,7 +24,7 @@ from textual.binding import Binding
 from textual.screen import Screen
 from textual.widgets import DataTable, Footer, Input, RichLog, Static
 
-from .explain import analyze
+from .explain import analyze_pair
 from .result_table import ResultTable, compact_name
 from .semantic import SemanticDiff
 from .traversal import walk
@@ -49,7 +49,7 @@ def comparison(series, before, after, targets, name, section, grouped):
     if not roots:
         raise ValueError("No selected target in these snapshots.")
     common = [n for n in roots if n in old.nodes and n in new.nodes]
-    model = SemanticDiff(old, new, common)
+    model = SemanticDiff(old, new, common, with_consumers=True)
     target = next((r for r in roots if r in new.targets), roots[0])
     if name:
         for graph, adjacency in reversed(list(zip(model.graphs, model.adjacency))):
@@ -62,7 +62,7 @@ def comparison(series, before, after, targets, name, section, grouped):
                 break
         else:
             raise ValueError("No path from a selected root in either snapshot.")
-    report = analyze(old, new, limit=100, grouped=grouped)
+    report = analyze_pair(old, new, model=model, limit=100, grouped=grouped)
     return Comparison(model, report, log, labels, roots, target, name, section)
 
 

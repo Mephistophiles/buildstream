@@ -86,7 +86,7 @@ class ReviewApp(DiffExplorer):
         self.scope = scope
         self.artifacts = artifacts or {}
         common = [n for n in self.roots if n in old.nodes and n in new.nodes]
-        super().__init__(old, new, semantic_model=SemanticDiff(old, new, common), **kwargs)
+        super().__init__(old, new, semantic_model=SemanticDiff(old, new, common, with_consumers=True), **kwargs)
         self.update_context()
 
     def on_mount(self):

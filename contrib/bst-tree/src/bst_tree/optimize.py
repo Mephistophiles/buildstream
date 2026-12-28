@@ -15,6 +15,7 @@
 
 import json
 import shlex
+from dataclasses import replace
 
 from bst_tools_core.cli import positive_int
 
@@ -26,7 +27,7 @@ from .costs import Work, exclusive_costs, ordered_graph, rank, rebuild_costs
 from .impact import simulate
 from .input_diff import location
 from .model import read_snapshot
-from .plan import plan
+from .plan import plan_with_adjacency
 from .traversal import ROLES, alternatives
 from .trends import trends
 
@@ -40,8 +41,8 @@ def _work(names, costs):
     return {"elements": names, "missing": [n for n in names if not costs[n].covered], **total.fields()}
 
 
-def _cold_plan(graph, targets, history, jobs):
-    result = plan(graph, targets, cold=True, history=history, jobs=jobs)
+def _cold_plan(graph, targets, history, jobs, adjacency):
+    result = plan_with_adjacency(graph, targets, cold=True, history=history, jobs=jobs, adjacency=adjacency)
     if not result["complete"]:
         raise ValueError("Cannot compare cold plans with blocked elements: " + ", ".join(result["blocked"]))
     timing = result.get("estimate", {})
@@ -62,16 +63,24 @@ def _simulate(graph, targets, costs, remove, edges, roles):
     return simulate(graph, targets=targets, remove=remove, remove_edges=edges, remove_roles=roles)
 
 
+def _savings(before, after, lost, costs):
+    def delta(field):
+        if before[field] is not None and after.get(field) is not None:
+            return before[field] - after[field]
+        return None
+
+    return {
+        "avoided": _work(lost, costs),
+        "critical_path_saved_seconds": delta("critical_path_seconds"),
+        "scheduled_saved_seconds": delta("scheduled_seconds"),
+    }
+
+
 def _scenario(graph, edited, before, costs, history, jobs, explain, affected):
     targets = edited.targets
     order, adjacency, parents = ordered_graph(edited, targets)
     lost = sorted(costs.keys() - parents.keys())
-    after = _cold_plan(edited, targets, history, jobs)
-
-    def delta(field):
-        if before[field] is not None and after[field] is not None:
-            return before[field] - after[field]
-        return None
+    after = _cold_plan(edited, targets, history, jobs, adjacency)
 
     result = {
         "removed_elements": sorted(graph.nodes.keys() - edited.nodes.keys()),
@@ -83,9 +92,7 @@ def _scenario(graph, edited, before, costs, history, jobs, explain, affected):
         "before": before,
         "after": after,
         "jobs": jobs,
-        "avoided": _work(lost, costs),
-        "critical_path_saved_seconds": delta("critical_path_seconds"),
-        "scheduled_saved_seconds": delta("scheduled_seconds"),
+        **_savings(before, after, lost, costs),
     }
     if explain is not None:
         _, remaining = rebuild_costs(order, adjacency, parents, costs, explain)
@@ -206,14 +213,34 @@ def optimize(
             if traces is not None:
                 usage_review.effects(report["usage"], graph, graph)
             return report
-    before = _cold_plan(graph, roots, history, jobs)
+    before = _cold_plan(graph, roots, history, jobs, adjacency)
 
     def compare(roles):
         edited = _simulate(graph, roots, costs, remove, remove_edges, roles)
         return edited, _scenario(graph, edited, before, costs, history, jobs, explain, affected)
 
+    def individual_savings(child, lost):
+        # Without timing or a rebuild query, the exclusive paths are sufficient.
+        if history is None and explain is None:
+            return _savings(before, {}, lost, costs)
+        view = suggestions.without_build(adjacency, suggest_build, child)
+        after = {}
+        if history is not None:
+            after = _cold_plan(replace(graph, cache_state=None), roots, history, jobs, view)
+        result = _savings(before, after, lost, costs)
+        if explain is not None:
+            # Deletions preserve topological order. The ranking is discarded,
+            # so only propagation along the surviving edges matters here.
+            removed = set(lost)
+            kept = [name for name in order if name not in removed]
+            _, remaining = rebuild_costs(kept, view, parents, costs, explain)
+            result["rebuild_avoided"] = _work(sorted(set(affected) - set(remaining or [])), costs)
+        return result
+
     if automatic:
-        edited, report["scenario"] = suggestions.evaluate(proposal, adjacency, compare)
+        edited, report["scenario"] = suggestions.evaluate(
+            proposal, adjacency, compare, order=order, roots=roots, individual_savings=individual_savings
+        )
         if traces is not None:
             usage_review.effects(report["usage"], graph, edited)
     else:

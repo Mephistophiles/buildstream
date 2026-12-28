@@ -13,6 +13,7 @@
 #
 """Select declaration edits and verify their witnesses on the combined graph."""
 
+from collections import ChainMap, defaultdict
 from itertools import groupby
 
 from .costs import Work, rank
@@ -89,15 +90,55 @@ def validate(proposal, adjacency, edited):
                 edit["alternatives"][role] = path
 
 
-def evaluate(proposal, adjacency, compare):
+def exclusive_paths(order, adjacency, roots, consumer, *, staged):
+    """Group nodes reached exclusively through one build edge of this consumer.
+
+    Process the selected DAG in topological order. A label denotes the only
+    first hop reaching this node. None denotes a bypass or competing hops.
+    Once paths merge, no single edge removal can disconnect their successors.
+    """
+    labels = {consumer: None} if staged else dict.fromkeys(roots)
+    lost = defaultdict(list)
+    for parent in order:
+        if parent not in labels:
+            continue
+        owner = labels[parent]
+        if owner is not None:
+            lost[owner].append(parent)
+        for child, roles in adjacency[parent]:
+            if staged and ("build" if parent == consumer else "run") not in roles:
+                continue
+            if parent == consumer:
+                # A dual edge still reaches the child in the full cold graph.
+                hop = child if staged or roles == {"build"} else None
+            else:
+                hop = owner
+            if labels.setdefault(child, hop) != hop:
+                labels[child] = None
+    return lost
+
+
+def without_build(adjacency, consumer, child):
+    """Overlay only the changed row. The original graph remains reusable."""
+    row = []
+    for name, roles in adjacency[consumer]:
+        if name == child:
+            roles = roles - {"build"}
+        if roles:
+            row.append((name, roles))
+    return ChainMap({consumer: row}, adjacency)
+
+
+def evaluate(proposal, adjacency, compare, *, order, roots, individual_savings):
     """Compare every hypothesis to the original graph and replay the selected batch once."""
     edits = proposal["edits"]
     consumer = proposal["consumer"]
     roles = [(edit["from"], edit["to"], role) for edit in edits for role in edit["removed_roles"]]
     edited, combined = compare(roles)
     validate(proposal, adjacency, edited)
-    if consumer is not None:
-        inputs = reachable(adjacency, consumer, "build")
+    if consumer is not None and len(edits) > 1:
+        inputs = exclusive_paths(order, adjacency, roots, consumer, staged=True)
+        jobs = exclusive_paths(order, adjacency, roots, consumer, staged=False)
     for edit in edits:
         # Preserved roles imply the same staged inputs and cold work for any
         # subset. Build input hypotheses need independent simulations.
@@ -106,8 +147,9 @@ def evaluate(proposal, adjacency, compare):
             if len(edits) == 1:
                 edit["lost_build_inputs"] = proposal["lost_build_inputs"]
             else:
-                single, individual = compare([(consumer, edit["to"], "build")])
-                edit["lost_build_inputs"] = sorted(inputs - reachable(single.adjacency(), consumer, "build"))
+                child = edit["to"]
+                edit["lost_build_inputs"] = sorted(inputs[child])
+                individual = individual_savings(child, sorted(jobs[child]))
         edit["savings"] = {
             key: individual[key]
             for key in ("avoided", "critical_path_saved_seconds", "scheduled_saved_seconds", "rebuild_avoided")

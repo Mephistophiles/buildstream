@@ -167,6 +167,13 @@ stale answers. Share immutable indexes within a comparison and use a separate
 view for each edit. Keep full replay as a correctness oracle. Profile
 `size_report` separately on chains, where it computes closure per element.
 
+**P20 follow-up.** Review now shares one key index per side of a strict
+comparison. For build suggestions two passes label dependencies reached
+exclusively through one direct build input, first for staging and then
+for all selected targets. Timed and explained queries overlay the affected
+row. The batch still gets a complete simulation. See the [measurements](benchmarks/README.md#review-suggestions-and-size)
+and [regression tests](tests/test_resources.py).
+
 ### A6. Snapshot reads have no shared byte budget · P20
 
 [`load_data` and `_unpack`](src/bst_tree/storage.py) validate formats and
@@ -175,3 +182,9 @@ load whole sections, read arbitrarily long provenance records and spool
 non-seekable input to disk. Live subprocess limits do not bound these
 operations. Add explicit budgets and cleanup tests before reusing this
 path for large evidence files. Keep trace records independently streamable.
+
+**P20 follow-up.** [Snapshot read limits](README.md#snapshot-read-limits)
+now cover expanded JSON, the sum of selected ZIP members, individual
+provenance records and temporary disk usage for packed streams. The reader
+closes the spool on errors and cancellation. Trace replay keeps its separate
+stream and record limits.

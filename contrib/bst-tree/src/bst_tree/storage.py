@@ -18,7 +18,6 @@ import io
 import json
 import math
 import os
-import shutil
 import sys
 import tempfile
 import zipfile
@@ -46,14 +45,74 @@ def _decode(raw):
     return json.loads(raw, parse_float=_number, parse_constant=_number)
 
 
-def _unpack(stream, level):
+_CHUNK = 1024 * 1024
+
+
+def _limit(name, default):
+    raw = os.environ.get(name, str(default))
+    if not raw.isascii() or not raw.isdecimal() or len(raw) > 19 or not 0 < int(raw) < sys.maxsize:
+        raise ValueError(f"{name} must be a positive byte count below {sys.maxsize}")
+    return int(raw)
+
+
+def _copy(stream, output, limit, label):
+    remaining = limit - output.tell()
+    while chunk := stream.read(min(_CHUNK, remaining + 1)):
+        if isinstance(chunk, str):
+            chunk = chunk.encode("utf-8")
+        remaining -= len(chunk)
+        if remaining < 0:
+            raise ValueError(f"{label} exceeds {limit} bytes")
+        output.write(chunk)
+
+
+def _document(stream, limit, prefix=b""):
+    with io.BytesIO() as data:
+        if len(prefix) > limit:
+            raise ValueError(f"Expanded snapshot exceeds {limit} bytes")
+        data.write(prefix)
+        _copy(stream, data, limit, "Expanded snapshot")
+        return _decode(data.getvalue())
+
+
+class _Prefixed(io.RawIOBase):
+    """Replay the sniffed gzip header on a pipe without buffering the compressed file."""
+
+    def __init__(self, prefix, stream):
+        self.prefix = prefix
+        self.stream = stream
+
+    def readable(self):
+        return True
+
+    def readinto(self, buffer):
+        if self.prefix:
+            chunk, self.prefix = self.prefix[:len(buffer)], self.prefix[len(buffer):]
+        else:
+            chunk = self.stream.read(len(buffer))
+        buffer[:len(chunk)] = chunk
+        return len(chunk)
+
+
+def _unpack(stream, level, limit):
     with zipfile.ZipFile(stream) as archive:
         members = archive.infolist()
         if any(m.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED) or m.flag_bits & 1 for m in members):
             raise ValueError("Unsupported packed snapshot compression or encryption")
         if "graph.json" not in archive.namelist():
             raise ValueError("Missing packed snapshot graph")
-        data = _decode(archive.read("graph.json"))
+        remaining = limit
+
+        def section(name):
+            nonlocal remaining
+            # ZipExtFile bounds output by file_size. Charge only requested members.
+            remaining -= archive.getinfo(name).file_size
+            if remaining < 0:
+                raise ValueError(f"Expanded snapshot exceeds {limit} bytes at {name}")
+            return archive.open(name)
+
+        with section("graph.json") as entry:
+            data = _document(entry, limit)
         if (
             not isinstance(data, dict)
             or type(data.get("storage_version")) is not int
@@ -66,11 +125,15 @@ def _unpack(stream, level):
         if sorted(archive.namelist()) != sorted(_SECTIONS[:version]) or "details" in data or "provenance" in data:
             raise ValueError("Invalid packed snapshot sections")
         if version >= 2 and level != "graph":
-            data["details"] = _decode(archive.read("details.json"))
+            with section("details.json") as entry:
+                data["details"] = _document(entry, limit)
         if version == 3 and level == "full":
             records = {}
-            with archive.open("provenance.jsonl") as entries:
-                for line in entries:
+            record_limit = _limit("BST_SNAPSHOT_RECORD_BYTES", 64 * _CHUNK)
+            with section("provenance.jsonl") as entries:
+                while line := entries.readline(record_limit + 1):
+                    if len(line) > record_limit:
+                        raise ValueError(f"Packed provenance record exceeds {record_limit} bytes")
                     block = _decode(line)
                     if not isinstance(block, dict) or not block or not records.keys().isdisjoint(block):
                         raise ValueError("Invalid or duplicate packed provenance block")
@@ -83,28 +146,36 @@ def _unpack(stream, level):
 def load_data(path, level):
     if level not in ("graph", "details", "full"):
         raise ValueError("Unknown snapshot section selection")
+    limit = _limit("BST_SNAPSHOT_MAX_BYTES", 512 * _CHUNK)
     source = nullcontext(getattr(sys.stdin, "buffer", sys.stdin)) if path == "-" else open(path, "rb")
     try:
         with source as stream:
             if isinstance(stream, io.TextIOBase):
-                return _decode(stream.read())
-            prefix = stream.read(4)
-            if not stream.seekable():
-                if prefix.startswith(_MAGIC):
-                    # ZIP indexes live at EOF. Never extract archive paths.
-                    with tempfile.TemporaryFile() as tmp:
-                        tmp.write(prefix)
-                        shutil.copyfileobj(stream, tmp)
-                        return _unpack(tmp, level)
-                raw = prefix + stream.read()
-                return _decode(gzip.decompress(raw) if prefix.startswith(b"\x1f\x8b") else raw)
-            stream.seek(0)
+                return _document(stream, limit)
+            prefix = b""
+            while len(prefix) < 4:
+                chunk = stream.read(4 - len(prefix))
+                if not chunk:
+                    break
+                prefix += chunk
+            if prefix == _MAGIC:
+                if stream.seekable():
+                    stream.seek(0)
+                    return _unpack(stream, level, limit)
+                spool = _limit("BST_SNAPSHOT_SPOOL_BYTES", 512 * _CHUNK)
+                # ZIP needs random access. Count the prefix against the disk budget too.
+                if len(prefix) > spool:
+                    raise ValueError(f"Packed snapshot spool exceeds {spool} bytes")
+                with tempfile.TemporaryFile() as tmp:
+                    tmp.write(prefix)
+                    _copy(stream, tmp, spool, "Packed snapshot spool")
+                    tmp.seek(0)
+                    return _unpack(tmp, level, limit)
             if prefix.startswith(b"\x1f\x8b"):
-                with gzip.GzipFile(fileobj=stream, mode="rb") as decoded:
-                    return _decode(decoded.read().decode("utf-8"))
-            if prefix.startswith(_MAGIC):
-                return _unpack(stream, level)
-            return _decode(stream.read().decode("utf-8"))
+                with io.BufferedReader(_Prefixed(prefix, stream)) as raw:
+                    with gzip.GzipFile(fileobj=raw, mode="rb") as decoded:
+                        return _document(decoded, limit)
+            return _document(stream, limit, prefix)
     except (zipfile.BadZipFile, EOFError, zlib.error, NotImplementedError) as exc:
         raise ValueError(f"Invalid compressed snapshot: {exc}") from exc
 

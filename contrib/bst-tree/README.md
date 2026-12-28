@@ -136,6 +136,29 @@ all sections, including unused YAML history, run
 See the [storage benchmarks](benchmarks/README.md#snapshot-storage) for
 measurements and commands to compare formats on your own project.
 
+### Snapshot read limits
+
+Each input has independent limits. Set these environment variables to positive
+decimal byte counts to override the defaults.
+
+| Variable | Default | What counts |
+| --- | ---: | --- |
+| `BST_SNAPSHOT_MAX_BYTES` | 512 MiB | The decoded JSON document in UTF-8 bytes after decompression, or the sum of uncompressed packed sections requested by the query |
+| `BST_SNAPSHOT_RECORD_BYTES` | 64 MiB | One packed provenance line, including its newline |
+| `BST_SNAPSHOT_SPOOL_BYTES` | 512 MiB | Compressed packed input copied from a non-seekable stream to a temporary file |
+
+For example, to convert a trusted gzip snapshot with up to 1 GiB of expanded JSON, run
+
+```sh
+BST_SNAPSHOT_MAX_BYTES=1073741824 bst-snapshot --from-snapshot large.json.gz -o large.bstsnap
+```
+
+A limit violation stops conversion with exit status 2 and leaves the destination
+unchanged. Packed graph queries skip the history budget. JSON and gzip stream
+directly from stdin without a temporary file. The limits measure input bytes.
+Python objects and the ZIP directory can require additional memory.
+Trace journals have separate limits of 64 MiB by default and 64 KiB per record.
+
 ## Navigation
 
 Start `bst-browse` with `--scope all` (default), `run` or `build`. Use
@@ -1165,8 +1188,9 @@ metadata in `details`, alongside `path` and `directory`.
 The graph query and inspection commands accept `--timeout SECONDS` (default 120 per bst invocation)
 and `--output-limit BYTES` (default 32 MiB per captured stream). Overflow is an
 error rather than a silently partial graph or inspection. Cancellation and timeout
-terminate the owned subprocess group. These limits do not cap the size of a saved
-graph read from disk or stdin, or the number of source files listed locally.
+terminate the owned subprocess group. Saved graphs use separate
+[snapshot read limits](#snapshot-read-limits). The number of source files
+listed locally is unbounded.
 
 ### Path between two elements
 

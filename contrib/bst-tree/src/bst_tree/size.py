@@ -64,27 +64,38 @@ def size_report(graph, manifests, errors=()):
     expected = set(graph.nodes) - skipped
     missing = sorted(expected - manifests.keys())
 
-    def metrics(names):
-        names = set(names) - skipped
-        absent = sorted(names - manifests.keys())
-        known = names & manifests.keys()
+    def metrics(names, *, prefixes=None):
+        # Callers pass each element once. On a linear graph each prefix of
+        # the leaf-to-root order is also the complete closure of its last node.
+        absent = []
         content = {}
-        count = 0
-        total = 0
-        for name in known:
-            for entry in manifests[name].values():
-                if entry["type"] in FILE_KINDS:
-                    total += entry["size"]
-                    count += 1
-                    content[entry["sha256"]] = entry["size"]
-        return {
-            "file_bytes": None if absent else total,
-            "known_file_bytes": total,
-            "content_unique_bytes": None if absent else sum(content.values()),
-            "known_content_unique_bytes": sum(content.values()),
-            "regular_file_paths": count,
-            "missing": absent,
-        }
+        count = total = unique = 0
+
+        def result():
+            return {
+                "file_bytes": None if absent else total,
+                "known_file_bytes": total,
+                "content_unique_bytes": None if absent else unique,
+                "known_content_unique_bytes": unique,
+                "regular_file_paths": count,
+                "missing": sorted(absent),
+            }
+
+        for name in names:
+            if name in expected:
+                if name not in manifests:
+                    absent.append(name)
+                else:
+                    for entry in manifests[name].values():
+                        if entry["type"] in FILE_KINDS:
+                            size, digest = entry["size"], entry["sha256"]
+                            total += size
+                            count += 1
+                            unique += size - content.get(digest, 0)
+                            content[digest] = size
+            if prefixes is not None:
+                prefixes[name] = result()
+        return result()
 
     adjacency = graph.adjacency()
     targets = set(graph.targets)
@@ -95,6 +106,15 @@ def size_report(graph, manifests, errors=()):
         return reachable(adjacency, name, scope)
 
     closures = {root: closure(root) for root in targets}
+    linear = {}
+    if len(targets) == 1 and graph.scope != "build" and len(graph.edges) == len(graph.nodes) - 1:
+        root = graph.targets[0]
+        if len(closures[root]) == len(graph.nodes) and all(len(row) <= 1 for row in adjacency.values()):
+            chain = [root]
+            while children := adjacency[chain[-1]]:
+                chain.append(children[0][0])
+            metrics(reversed(chain), prefixes=linear)
+
     used = Counter(n for names in closures.values() for n in names)
     roots = [
         {"element": root, "closure": metrics(names), "exclusive": metrics(n for n in names if used[n] == 1)}
@@ -106,7 +126,7 @@ def size_report(graph, manifests, errors=()):
             "kind": graph.nodes[name]["kind"],
             "key": graph.nodes[name]["key"],
             "own": metrics([name]),
-            "closure": metrics(closures[name] if name in closures else closure(name)),
+            "closure": linear[name] if linear else metrics(closures[name] if name in closures else closure(name)),
         }
         for name in sorted(graph.nodes)
     ]

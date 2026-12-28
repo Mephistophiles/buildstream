@@ -4,10 +4,10 @@ P0–P14 are complete. See the [previous roadmap](https://github.com/Mephistophi
 for delivered features and the [architecture review](ARCHITECTURE.md) for
 the evidence behind this plan. Checked items have shipped on the branch.
 
-The next goal is to follow a dependency from declaration through staging,
-actual use and linking into a shipped image. A user should be able to ask
-which build inputs deserve a removal experiment and which shipped binaries
-contain or require a given library.
+P20 bounds the cost of large offline queries. P21–P24 bring the six
+application distributions and their shared library into one installable
+suite. Keep the 32 standalone executables and the supported Python API.
+A single distribution does not require a command dispatcher.
 
 | Order | Outcome | Depends on |
 | --- | --- | --- |
@@ -16,7 +16,11 @@ contain or require a given library.
 | P17 · advisory v1 | Explain use of each staged dependency | P15 identity checks and P16 traces |
 | P18 · complete | Follow static and shared libraries into an image | P16 identities and P17 file attribution |
 | P19 · complete | Separate planning, graph traversal and validation | Independent, split out while touching affected modules |
-| P20 · resource limits | Bound offline reads and reduce repeated graph work | Independent, apply reader limits before large trace imports |
+| P20 · complete | Bound offline reads and reduce repeated graph work | Independent, apply reader limits before large trace imports |
+| P21 · packaging | Consolidate seven distributions into `contrib/bst-tools` | P19 import checks and P20 baselines |
+| P22 · artifact access | Share inventory, ownership and CAS reads | P21 |
+| P23 · integrated analysis | Connect ELF, SBOM, usage and artifact review | P22 |
+| P24 · CLI consistency | Align options and retire redundant wrappers safely | P21–P23 |
 
 Keep [standalone commands](README.md#commands), [API v1](API.md), existing
 report contracts and snapshot versions 1–3. New evidence is opt-in. Avoid
@@ -126,19 +130,82 @@ are gone. The installed commands, Python API v1 and JSON contracts are unchanged
 
 ## P20 — Bound memory and repeated work
 
-- [ ] Bound expanded bytes, record size and temporary disk usage for offline
+- [x] Bound expanded bytes, record size and temporary disk usage for offline
   inputs. Test JSON, gzip, packed snapshots, trace streams and stdin. Preserve
   selective packed reads and clean up on cancellation.
-- [ ] Benchmark full `bst-review` initialization and pair changes, suggestion
+- [x] Benchmark full `bst-review` initialization and pair changes, suggestion
   replay at fixed and unlimited counts, and `bst-du` on deep chains. Publish
   wall time, peak RSS and operation counts with the [benchmarks](benchmarks/README.md).
-- [ ] Share indexes within one comparison and avoid rebuilding unaffected
+- [x] Share indexes within one comparison and avoid rebuilding unaffected
   adjacency for each proposal. Compare against full replay on random graphs.
 
-**Done when** the [review probe](ARCHITECTURE.md#a5-repeated-graph-work-in-review-and-optimization--p20)
-needs at most one key index per side, the 1,000-input case avoids full
-adjacency reconstruction per candidate, and report equality holds. Over-budget
-inputs fail explicitly without partial success or leftover temporary files.
+**Verified** — [resource tests](tests/test_resources.py) compare independent
+edits with full simulation on 60 mixed-role DAGs. Review builds one key index
+per side. Both 1,000-input runs build adjacency three times. Single chains in
+`bst-du` reuse suffix sizes. [Snapshot limits](README.md#snapshot-read-limits)
+preserve selective reads and release temporary storage on cancellation.
+
+## P21 — One distribution and independent commands
+
+- [ ] Inventory the entry points, extras, JSON fixtures, exit codes, CI jobs
+  and downstream imports of `bst-tree`, `bst-cas`, `bst-elf`, `bst-blame`,
+  `bst-grep`, `bst-diff` and `bst-tools-core`. Keep old wheels as references.
+- [ ] Use a single `contrib/bst-tools/pyproject.toml` and a `src/bst_tools`
+  package organized by domain. Keep graph, build, analysis, search, artifacts,
+  CAS, ELF and SBOM code independent of CLI and TUI modules. Preserve
+  `bst_tree.api` v1 through a compatibility module.
+- [ ] Support base, `cas`, `elf`, `tui`, `trace` and `all` installations. Load
+  protobuf, pyelftools, Textual and BuildStream only where needed. Keep
+  external analyzers optional and explain missing dependencies at invocation.
+- [ ] Migrate the [pipx installer](../install-bst-tools.sh) and CI together.
+  Check existing environments named `bst-cas`, executable ownership, upgrades,
+  rollback and clean installs before removing legacy packaging.
+
+**Done when** one wheel supplies all 32 names. Base installs run offline
+graph queries without optional packages. Full installs pass the previous
+command, API and report fixtures on supported Python versions.
+
+## P22 — Common artifact and CAS access
+
+- [ ] Give `bst-du`, `bst-elf`, `bst-blame`, `bst-grep` and artifact comparisons
+  a common API for inventories, content streams and provider identities.
+  Support local CAS, saved archives and explicit live checkout.
+- [ ] Centralize cache discovery, batch loads, digest reuse and missing-data
+  reporting. Keep indexed historical trees separate from current owners.
+  Preserve local-only behavior and expose when a checkout may fetch data.
+- [ ] Retain CAS maintenance and project-free search. Test stale records,
+  missing blobs, concurrent eviction, duplicate paths and cancellation.
+
+**Done when** equivalent inputs produce the same file identities and sizes
+across readers. Local-only operations never pull or modify cached artifacts.
+
+## P23 — Connect related analyses
+
+- [ ] Let `bst-sbom` call the ELF analyzer directly on the same inventory.
+  Keep `--elf` replay, loader profiles, root-specific resolution and explicit
+  coverage when ELF analysis is absent.
+- [ ] Share owner lookup between `bst-blame` and `bst-usage`. Retain staging
+  order, ambiguous providers and trace coverage when reasoning about use.
+- [ ] Let `bst-review` compare artifacts through the `bst-diff` library.
+  Keep saved reports and cancellation of optional external analyzers.
+
+**Done when** direct calls and saved-report replay agree on the same fixtures,
+including unresolved libraries, overlapping paths and partial evidence.
+
+## P24 — Consistent CLI and wrapper migration
+
+- [ ] Align project options, output selection, checks and diagnostics where
+  semantics agree. Preserve the difference between BuildStream `--deps`
+  selection and graph `--scope`, and between JSON Lines and JSON documents.
+- [ ] Route `bst-cas blame`, `elf`, `grep`, `grep-sources` and project-scoped
+  `find` through shared implementations. Preserve automatic CAS discovery,
+  glob normalization, output and exit status. Keep index-only `find`,
+  `index`, `index-cache`, `stats` and `prune`.
+- [ ] Publish a migration table and test legacy invocations in CI before
+  deprecating aliases. Document compatibility windows before removal.
+
+**Done when** equivalent invocations share one implementation without
+spawning sibling CLI processes, and scripts can migrate with tested examples.
 
 ## Deferred
 

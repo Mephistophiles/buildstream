@@ -142,10 +142,10 @@ def open_tui(args, old, new, fields, *, semantic_model=None):
     ).run()
 
 
-def explain(args, old, new, fields):
-    from .explain import analyze
+def explain(args, old, new, fields, *, model=None):
+    from .explain import analyze_pair
 
-    return analyze(old, new, fields=fields, limit=None if args.format == "json" else 10,
+    return analyze_pair(old, new, model=model, fields=fields, limit=None if args.format == "json" else 10,
                    history=args.history, grouped=getattr(args, "group_by", None) == "cause")
 
 
@@ -200,7 +200,7 @@ def run_closure(args):
     if dedicated_tui:
         require_terminal(args)
     old, new = snapshots(args, level="full" if args.explain else "graph")
-    model = SemanticDiff(old, new, args.target)
+    model = SemanticDiff(old, new, args.target, with_consumers=args.explain)
     scope = args.scope
     if dedicated_tui:
         from .closure_tui import ClosureDiffApp
@@ -225,13 +225,13 @@ def run_closure(args):
         open_tui(args, old, new, fields, semantic_model=model)
     elif args.format == "json":
         if args.explain:
-            report["explanation"] = explain(args, old, new, fields)
+            report["explanation"] = explain(args, old, new, fields, model=model)
         output_json(report)
     else:
         print(render_semantic(report, color=use_color(args), target_first=bool(args.target)))
         if args.explain:
             print()
-            print_explanation(explain(args, old, new, fields))
+            print_explanation(explain(args, old, new, fields, model=model))
     return 1 if args.check and has_semantic_changes(report) else 0
 
 

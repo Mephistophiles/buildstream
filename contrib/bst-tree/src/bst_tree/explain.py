@@ -43,13 +43,23 @@ def build_inputs(adjacency, name):
 
 
 def analyze(old, new, *, fields=None, limit=None, history=False, grouped=False):
+    return analyze_pair(old, new, fields=fields, limit=limit, history=history, grouped=grouped)
+
+
+def analyze_pair(old, new, *, model=None, fields=None, limit=None, history=False, grouped=False):
+    """Reuse the semantic indexes only for the exact snapshot pair they describe."""
+    if model is not None and (model.graphs[0] is not old or model.graphs[1] is not new):
+        raise ValueError("Semantic indexes belong to a different snapshot pair")
     delta = compare(old, new, fields)
     changes = {item["name"]: item for item in delta["nodes"]}
     edge_changes = {}
     for edge in delta["edges"]:
         edge_changes.setdefault(edge["from"], []).append(edge)
-    names = sorted(old.nodes.keys() | new.nodes.keys())
-    index = {name: i for i, name in enumerate(names)}
+    if model is None:
+        names = sorted(old.nodes.keys() | new.nodes.keys())
+        index = {name: i for i, name in enumerate(names)}
+    else:
+        names, index = model.names, model.index
     strict = all(g.metadata.get("strict") is True for g in (old, new))
     records = {}
     links, input_deltas = {}, {}
@@ -99,7 +109,10 @@ def analyze(old, new, *, fields=None, limit=None, history=False, grouped=False):
             records[name]["input_changes"] = inputs
             records[name]["input_change_count"] = count
     if key_parents:
-        old_graph, new_graph = KeyGraph(old, names), KeyGraph(new, names)
+        if model is not None and all(hasattr(keys, "consumers") for keys in model.keys):
+            old_graph, new_graph = model.keys
+        else:
+            old_graph, new_graph = KeyGraph(old, names), KeyGraph(new, names)
         changed_keys = sum(
             1 << index[n]
             for n in old.nodes.keys() & new.nodes.keys()

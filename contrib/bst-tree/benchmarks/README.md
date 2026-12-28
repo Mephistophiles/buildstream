@@ -251,3 +251,40 @@ llvm-ar, GCC with C++ support, gcc-ar and GNU binutils. It links C and C++
 symbols through a library script in three optimization modes. It searches
 the three saved reports together and checks that distinct debug builds
 with identical stripped contents appear only as possible origins.
+
+## Review, suggestions and size
+
+Run from `contrib/bst-tree` with the TUI extra installed. Use a fresh process
+for each case. To compare revisions, run the same script against each package
+by changing `PYTHONPATH` to point to its `src` directory.
+
+```sh
+for case in review switch top all du; do
+    python3 benchmarks/resources.py "$case" --size 1000
+done
+```
+
+The table shows medians of three runs on Linux with CPython 3.12. Time covers
+the operation after imports and fixture generation. Peak RSS includes the
+whole process. The baseline is [07fc2ea](https://github.com/Mephistophiles/buildstream/commit/07fc2ea9d8434ff739cd22a1064c69aaf421b711).
+
+| Case | Baseline ms | P20 ms | Baseline peak MiB | P20 peak MiB | Operation | Before | After |
+| --- | ---: | ---: | ---: | ---: | --- | ---: | ---: |
+| Review initialization | 42.79 | 41.11 | 39.8 | 39.3 | Key indexes | 4 | 2 |
+| Switch pair | 19.88 | 21.68 | 41.3 | 40.7 | Key indexes | 4 | 2 |
+| Suggest 10 | 119.76 | 30.78 | 27.4 | 27.2 | Adjacency builds | 35 | 3 |
+| Suggest all | 9,752.28 | 32.28 | 29.4 | 28.3 | Adjacency builds | 3,005 | 3 |
+| Size on a chain | 527.92 | 6.67 | 26.4 | 26.5 | Manifest scans | 505,505 | 5,005 |
+
+Review constructs the full app on a strict pair with changed keys. Switching
+loads an in-memory pair, installs the comparison and updates the context.
+Both exclude terminal rendering and disk I/O. Fewer index builds did not
+produce a consistent time improvement for switching.
+
+Suggestion cases use one consumer with 1,000 direct build inputs and no
+timing history or rebuild explanation. With those options, each candidate
+still requires scheduling or propagation through a modified graph. The size
+case has 1,000 edges and one distinct file per element. Branched graphs,
+multiple roots and build scope use general closure traversal. Missing-element
+lists and the report itself can still grow quadratically. Regression tests
+check work counts and report equality independently of wall time.
