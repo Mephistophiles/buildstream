@@ -526,6 +526,10 @@
             "required": ["run_id", "exit_code", "attempt", "status", "coverage", "gaps", "unresolved", "providers"],
             "properties": {
               "run_id": {"$ref": "#/$defs/bst-trace-v1/properties/run_id"},
+              "targets": {"$ref": "#/$defs/names"},
+              "bst_version": {"$ref": "#/$defs/bst-trace-v1/properties/bst_version"},
+              "action_count": {"type": "integer", "minimum": 0},
+              "observer": {"$ref": "#/$defs/observer"},
               "exit_code": {"$ref": "#/$defs/bst-trace-v1/properties/exit_code"},
               "attempt": {"$ref": "#/$defs/traceAttempt/properties/attempt"},
               "status": {"$ref": "#/$defs/traceAttempt/properties/status"},
@@ -893,6 +897,7 @@
             "path": {"$ref": "#/$defs/names"},
             "types": {"$ref": "#/$defs/edgeTypes"},
             "origin": {"anyOf": [{"type": "object"}, {"type": "null"}]},
+            "advisory": {"const": true},
             "changed_edge": {"anyOf": [{"$ref": "#/$defs/edgeEvidence"}, {"type": "null"}]}
           }
         }
@@ -914,6 +919,20 @@
           "properties": {"error": {"type": "integer", "minimum": 0}, "warning": {"type": "integer", "minimum": 0}}
         },
         "findings": {"type": "array", "items": {"$ref": "#/$defs/finding"}},
+        "usage": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["consumer", "current", "baseline", "skipped", "unknown_providers"],
+            "properties": {
+              "consumer": {"$ref": "#/$defs/elementName"},
+              "current": {"type": "array", "items": {"$ref": "#/$defs/usageReview/properties/attempts/items"}},
+              "baseline": {"type": "array", "items": {"$ref": "#/$defs/usageReview/properties/attempts/items"}},
+              "skipped": {"$ref": "#/$defs/names"},
+              "unknown_providers": {"$ref": "#/$defs/names"}
+            }
+          }
+        },
         "baseline": {
           "type": "object",
           "required": ["new", "existing", "resolved"],
@@ -936,12 +955,28 @@
         "metrics": {"type": "array", "items": {"$ref": "#/$defs/growthMetric"}}
       }
     },
+    "observer": {"enum": ["legacy", "basic", "file-access"]},
+    "fileEvents": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["action", "operation", "path", "provider", "artifact"],
+        "properties": {
+          "action": {"type": "integer", "minimum": 1},
+          "operation": {"enum": ["read", "pread64", "access", "faccessat", "newfstatat", "statx"]},
+          "path": {"type": "string", "pattern": "^/"},
+          "provider": {"type": ["string", "null"]},
+          "artifact": {"type": ["string", "null"]}
+        }
+      }
+    },
     "bst-trace-v1": {
       "type": "object",
       "required": ["format_version", "query", "run_id", "bst_version", "targets", "exit_code", "dropped", "attempts"],
       "properties": {
         "format_version": {"const": 1},
         "query": {"const": "trace"},
+        "observer": {"$ref": "#/$defs/observer"},
         "run_id": {"type": "string", "minLength": 1},
         "bst_version": {"type": "string", "minLength": 1},
         "targets": {"$ref": "#/$defs/names"},
@@ -956,6 +991,7 @@
       "properties": {
         "format_version": {"const": 1},
         "query": {"const": "usage"},
+        "observer": {"$ref": "#/$defs/observer"},
         "run_id": {"$ref": "#/$defs/bst-trace-v1/properties/run_id"},
         "bst_version": {"$ref": "#/$defs/bst-trace-v1/properties/bst_version"},
         "targets": {"$ref": "#/$defs/names"},
@@ -988,6 +1024,9 @@
         "gaps": {"$ref": "#/$defs/traceAttempt/properties/gaps"},
         "unresolved": {"$ref": "#/$defs/traceAttempt/properties/unresolved"},
         "ambiguous": {"$ref": "#/$defs/traceAttempt/properties/inputs"},
+        "ambiguous_files": {"$ref": "#/$defs/fileEvents"},
+        "integrations": {"$ref": "#/$defs/names"},
+        "action_count": {"type": "integer", "minimum": 0},
         "dependencies": {"type": "array", "items": {"$ref": "#/$defs/usageDependency"}}
       }
     },
@@ -1003,6 +1042,7 @@
         "staged_paths": {"type": "integer", "minimum": 0},
         "status": {"enum": ["observed", "via-runtime", "unobserved", "unknown"]},
         "reasons": {"type": "array", "items": {"type": "string"}},
+        "file_events": {"$ref": "#/$defs/fileEvents"},
         "inputs": {"$ref": "#/$defs/traceAttempt/properties/inputs"}
       }
     },
@@ -1019,6 +1059,8 @@
         "status": {"enum": ["success", "failed", "unfinished", "cached", "pulled"]},
         "unresolved": {"type": "integer", "minimum": 0},
         "requests": {"type": "array", "items": {"type": "string"}},
+        "integrations": {"$ref": "#/$defs/names"},
+        "file_events": {"$ref": "#/$defs/fileEvents"},
         "staged": {"type": "object", "additionalProperties": {"type": "integer", "minimum": 0}},
         "coverage": {"enum": ["partial", "unknown"]},
         "gaps": {"type": "array", "items": {"type": "string"}},

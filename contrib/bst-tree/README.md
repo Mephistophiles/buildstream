@@ -665,6 +665,7 @@ precedence and only suppress findings for the matching dependency.
 | `forbidden-dependency` | Requires `match`. Supports `exclude`, `direct: true` and `scope: all\|build\|run`. Defaults to transitive, full graph. |
 | `runtime-tool` | Requires `match`, optionally `exclude`. Follows runtime edges only. The policy names the tools explicitly. |
 | `cycle` | Reports a real loop per reachable strongly connected component in the full graph, including self loops. |
+| `unused-build-dependency` | Advisory review of direct build roles using [trace evidence](#checking-build-usage-in-ci). Optional `match` and `exclude` filter providers. |
 | `redundant-dependency` | Reviews each reachable consumer's direct declarations, separately for build and run. Optional `match` and `exclude` filter the dependency. A warning includes an alternative path with the same role. |
 
 For an offline query the default roots come from the snapshot. Explicit roots
@@ -680,11 +681,61 @@ Exit codes are **0** below the threshold, **1** for findings at or above the
 threshold, **2** for invalid configuration, graph or capture errors, and
 **130** on interruption. The default `--fail-on error` lets warnings pass.
 Use `warning` to fail on either severity or `never` to collect findings only.
+Trace advisories are reported at both thresholds and never fail a build.
 JSON includes `failed`, `summary`, the roots each rule covered in `applied`,
 and ordered `findings`. Each finding has a path, declared edge types and an
 optional YAML origin. For cycles and review candidates, `access_path` connects
 the target to the loop or declaring consumer. An unmatched rule has an empty
 root list. No project files or snapshots are rewritten.
+
+### Checking build usage in CI
+
+Capture a strict snapshot and a JSON Lines journal on each revision, using
+the same targets and explicit options. Use an isolated cache for each run
+so the consumer actually builds. See [tracing local builds](#tracing-local-builds)
+for the sandbox and installation requirements.
+
+```sh
+# On the base revision. Repeat with "after" on the proposed revision.
+bst-snapshot app.bst --option arch x86_64 -o before.json
+bst-trace --file-access --option arch x86_64 -o before.jsonl app.bst
+
+bst-lint --config contrib/bst-tree/examples/lint-usage.yml \
+    --baseline before.json --baseline-trace before.jsonl \
+    --snapshot after.json --trace after.jsonl --format json
+```
+
+Use the [example policy](examples/lint-usage.yml) to run just this check.
+With no policy, `--trace` adds `unused-build-dependency` to the usual
+graph checks. To review a single revision, omit both baseline options.
+Pass original journals from `bst-trace`. The linter uses the same replay
+and ownership checks as `bst-usage`. Repeat each trace option for multiple
+runs. One journal or snapshot may come from stdin (`-`).
+
+The check covers reachable consumers, including nested elements. A warning
+requires an unobserved direct build role in every attempt on the current
+side. New declarations and previously observed dependencies can both
+appear in `findings`. Identity includes rule, root, consumer, provider
+and build role. Existing and resolved warnings go to `baseline.existing`
+and `baseline.resolved`. A change in file use alone has `changed_edge: null`.
+A dual declaration retains its runtime role.
+
+Trace comparisons always require matching project name, BuildStream version,
+explicit options and strict mode. Each trace must match **its own** snapshot's
+keys. Across revisions keys may change. Incompatible contexts, invalid inputs
+and mismatched keys exit 2. Compare architectures in separate jobs.
+
+`usage` lists evidence and skipped comparisons per consumer. Missing attempts,
+failed builds, lost events and cached or unsupported actions suppress findings
+and apparent fixes. Both sides must have matching targets, observer, attempt
+and action counts, gaps and unresolved counts. Ambiguous owners, integration
+commands and metadata-only probes protect the affected providers. Equal
+coverage can still be partial. Investigate with `bst-usage` and verify changes
+in a disposable build.
+
+These warnings carry `advisory: true`. They count in the summary but never
+trigger exit 1, even under `--fail-on warning`. The rule only accepts
+`severity: warning`. Other policy rules retain their configured thresholds.
 
 ### Checking regressions against a baseline
 
@@ -730,7 +781,7 @@ to narrow it. Every selected target must exist in both graphs. Additional
 baseline roots are ignored. Use comparable configurations, including the
 same architecture, unless you intend to check an option change.
 
-Only **new findings** and **exceeded budgets** count toward `--fail-on`.
+Only new non-advisory findings and exceeded budgets count toward `--fail-on`.
 The baseline text report shows up to 20 rows per rule and target, with
 exceeded budgets first. Use `--limit N` to change this. Counts, exit status
 and JSON include all rows. Without `--baseline` the existing single-graph
@@ -1591,7 +1642,15 @@ YAML. Installing strace on the host alone is insufficient. Unsupported
 backends and missing tools are reported as gaps. If a staged tracer fails
 during execution, the build failure is preserved.
 
-The observer reports successful `execve` and `openat` calls on absolute
+For additional evidence, `bst-trace --file-access -o files.jsonl app.bst`
+includes syscall tracing and collects positive `read` and `pread64` results
+on annotated descriptors, plus successful `access`, `faccessat`, `newfstatat`
+and `statx` checks. This mode requires descriptor decoding with `strace -y`
+and can be slower. Only matched staged paths and operation names are kept.
+File contents are excluded. Data from memory mappings and unmatched paths
+can remain invisible. Use the same observer on both sides of CI.
+
+The basic observer reports successful `execve` and `openat` calls on absolute
 paths matched against staged files, once per operation, path and action.
 An open can be a probe. Reported providers are candidates based on paths.
 Integration, symlinks, overwrites and later writes can change the bytes
@@ -1625,7 +1684,7 @@ bst-usage - --format json <run.jsonl
 
 | Provider status | Meaning for this attempt |
 | --- | --- |
-| `observed` | An action executed a staged path or opened it successfully. An open may be a probe. |
+| `observed` | An action executed, opened or read a staged file. An open may be a probe. See `inputs` and `file_events` for the exact operations. |
 | `via-runtime` | This direct build dependency brings in another provider with an observed path. |
 | `unobserved` | Files were staged and other inputs were observed, but this provider had no matching event. Review it in this configuration. |
 | `unknown` | The report gives a reason, such as a cache hit, event loss, missing staged files, overlapping paths or an unsupported action. |

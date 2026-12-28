@@ -1,0 +1,8 @@
+version: 1
+rules:
+  - id: unused-build
+    type: unused-build-dependency
+    severity: warning
+    # targets: ["images/*.bst"]
+    # match: ["libs/*.bst"]
+    # exclude: ["libs/keep.bst"]

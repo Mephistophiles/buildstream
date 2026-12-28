@@ -41,6 +41,9 @@ def configure(parser):
     parser.add_argument("--deps", choices=("none", "build", "run", "all"))
     parser.add_argument("--retry-failed", action="store_true")
     parser.add_argument("--syscalls", action="store_true", help="Use staged strace for local BuildBox actions")
+    parser.add_argument(
+        "--file-access", action="store_true", help="Include local syscall tracing, reads and metadata checks"
+    )
     parser.add_argument("--element", help="Replay only this exact element name")
     parser.add_argument("--snapshot", help="Check replayed keys against a strict snapshot")
     parser.add_argument(
@@ -83,7 +86,8 @@ def record(args):
             "run_id": uuid.uuid4().hex,
             "bst_version": bst_version,
             "targets": args.targets,
-            "syscalls": args.syscalls,
+            "syscalls": args.syscalls or args.file_access,
+            "observer": "file-access" if args.file_access else "basic",
         }
     )
     remaining = args.max_bytes - len(header) - RESERVE
@@ -97,7 +101,7 @@ def record(args):
             str(Path(__file__).with_name("trace_backend.py")),
             str(fd),
             str(remaining),
-            "syscalls" if args.syscalls else "hooks",
+            "file-access" if args.file_access else "syscalls" if args.syscalls else "hooks",
             *build_command(args),
         ]
         # The worker inherits the terminal and receives Ctrl-C in the foreground group.
@@ -128,6 +132,7 @@ def run(args):
             or args.deps
             or args.retry_failed
             or args.syscalls
+            or args.file_access
         ):
             raise ValueError("Replay cannot use targets or build options")
         if args.snapshot == args.replay == "-":

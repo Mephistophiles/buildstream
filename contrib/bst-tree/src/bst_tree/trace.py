@@ -19,6 +19,7 @@ import threading
 from collections import Counter
 from pathlib import PurePosixPath
 
+FILE_OPERATIONS = ("read", "pread64", "access", "faccessat", "newfstatat", "statx")
 DEFAULT_LIMIT = 64 * 1024 * 1024
 RECORD_LIMIT = 64 * 1024
 RESERVE = 512  # Worker statistics and the parent process exit status.
@@ -157,6 +158,8 @@ def _update(item, owners, row, graph=None, on_stage=None):
             owners[path] = candidate
     elif kind == "request":
         item["requests"].append(_text(row.get("executable")))
+        if row.get("integration") is not None:
+            item.setdefault("integrations", []).append(_text(row["integration"]))
     elif kind == "action":
         action = _number(row.get("action"))
         if action != len(item["actions"]) + 1:
@@ -173,8 +176,9 @@ def _update(item, owners, row, graph=None, on_stage=None):
         if path not in owners:
             raise ValueError("Observation without a stage record")
         provider, artifact = owners[path]
-        operation = _choice(row.get("operation"), ("execve", "openat"))
-        item["inputs"].append(
+        operation = _choice(row.get("operation"), ("execve", "openat", *FILE_OPERATIONS))
+        events = item.setdefault("file_events", []) if operation in FILE_OPERATIONS else item["inputs"]
+        events.append(
             {"action": action, "operation": operation, "path": path, "provider": provider, "artifact": artifact}
         )
     elif kind == "gap":
@@ -191,13 +195,18 @@ def _update(item, owners, row, graph=None, on_stage=None):
         raise ValueError(f"Unknown trace event {kind!r}")
 
 
-def replay(stream, *, limit=DEFAULT_LIMIT, element=None, graph=None, on_stage=None):
+def replay(stream, *, limit=DEFAULT_LIMIT, element=None, graph=None, on_stage=None, elements=None):
+    def selected_attempt(item):
+        name = item["element"]
+        return (not element or name == element) and (elements is None or name in elements)
+
     rows = records(stream, limit)
     header = next(rows, {})
     if header.get("kind") != "run" or _number(header.get("format_version")) != 1:
         raise ValueError("Expected bst-trace run format_version 1")
     run_id = _text(header.get("run_id"))
     version = _text(header.get("bst_version"))
+    observer = _choice(header.get("observer", "legacy"), ("legacy", "basic", "file-access"))
     targets = header.get("targets")
     if not isinstance(targets, list) or not targets:
         raise ValueError("Missing trace targets")
@@ -214,25 +223,27 @@ def replay(stream, *, limit=DEFAULT_LIMIT, element=None, graph=None, on_stage=No
         elif kind == "end":
             exit_code = _number(row.get("exit_code"))
         else:
+            if kind == "input" and row.get("operation") in FILE_OPERATIONS and observer != "file-access":
+                raise ValueError("File evidence requires the file-access observer")
             index = _number(row.get("attempt"))
             if kind == "attempt":
                 if index in attempts:
                     raise ValueError("Duplicate trace attempt")
                 item = attempts[index] = _attempt(row)
-                if not element or item["element"] == element:
+                if selected_attempt(item):
                     _check_snapshot(graph, item)
                 owners[index] = {}
             elif index not in attempts:
                 raise ValueError("Trace event without attempt")
             else:
                 item = attempts[index]
-                matches = not element or item["element"] == element
+                matches = selected_attempt(item)
                 _update(item, owners[index], row, graph if matches else None, on_stage if matches else None)
     if exit_code is None or (exit_code == 0 and dropped is None):
         raise ValueError("Incomplete trace, missing build exit status or statistics")
     selected = []
     for item in attempts.values():
-        if element and item["element"] != element:
+        if not selected_attempt(item):
             continue
         if item["status"] == "started":
             item["status"] = "unfinished"
@@ -242,7 +253,7 @@ def replay(stream, *, limit=DEFAULT_LIMIT, element=None, graph=None, on_stage=No
             item["gaps"].append("event-loss")
         if not item["actions"] and item["status"] == "success":
             item["gaps"].append("no-actions")
-        item["coverage"] = "partial" if item["inputs"] else "unknown"
+        item["coverage"] = "partial" if item["inputs"] or item.get("file_events") else "unknown"
         item["gaps"] = sorted(set(item["gaps"]))
         selected.append(item)
     if element and not selected:
@@ -250,6 +261,7 @@ def replay(stream, *, limit=DEFAULT_LIMIT, element=None, graph=None, on_stage=No
     return {
         "format_version": 1,
         "query": "trace",
+        "observer": observer,
         "run_id": run_id,
         "bst_version": version,
         "targets": targets,
@@ -272,7 +284,9 @@ def render(report):
             lines.append(f"  unresolved syscall lines   {row['unresolved']}")
         for provider, count in sorted(row["staged"].items()):
             lines.append(f"  staged  {provider}   {count} paths")
-        for item in row["inputs"]:
+        for provider in sorted(set(row.get("integrations", ()))):
+            lines.append(f"  integration command   {provider}")
+        for item in row["inputs"] + row.get("file_events", []):
             lines.append(f"  {item['operation']}  {item['path']!r}   {item['provider'] or 'ambiguous provider'}")
     if not report["attempts"]:
         lines.append("No attempts observed. Input usage is unknown.")

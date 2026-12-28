@@ -118,6 +118,20 @@
     "expect": {"/targets/0/observed_keys/unknown": ["app.bst"], "/targets/0/scopes/run/added": ["lib.bst"]}
   },
   {
+    "argv": ["bst-lint", "--snapshot", "usage-graph.json", "--baseline", "usage-graph.json", "--config", "../../examples/lint-usage.yml", "--trace", "tool-only.jsonl", "--baseline-trace", "trace.jsonl", "--fail-on", "warning", "--format", "json"],
+    "exit": 0,
+    "expect": {
+      "/baseline/new": 1,
+      "/findings/0/advisory": true,
+      "/findings/0/type": "unused-build-dependency",
+      "/findings/0/to": "lib.bst",
+      "/findings/0/changed_edge": null,
+      "/usage/0/baseline/0/providers/lib.bst": "observed",
+      "/usage/0/current/0/providers/lib.bst": "unobserved",
+      "/failed": false
+    }
+  },
+  {
     "argv": ["bst-lint", "--baseline", "before.json", "--snapshot", "after.json", "--fail-on", "warning", "--format", "json"],
     "exit": 1,
     "expect": {"/failed": true, "/baseline/new": 1, "/findings/0/type": "redundant-dependency", "/findings/0/scope": "build"}

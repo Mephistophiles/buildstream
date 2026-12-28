@@ -49,30 +49,41 @@ def streams(paths):
                 yield stream
 
 
-def collect(graph, consumer, traces):
-    """Intersect unfiltered, key-checked reviews before ranking or limiting edits."""
-    attempts = []
-    eligible = {child for (parent, child), kinds in graph.edges.items() if parent == consumer and "build" in kinds}
+def collect_attempts(graph, traces, *, consumer=None, consumers=None):
+    """Replay once per journal, retaining only direct provider statuses and coverage."""
+    attempts = {}
     runs = set()
     for stream in traces:
-        usage = analyze(stream, graph=graph, consumer=consumer)
+        usage = analyze(stream, graph=graph, consumer=consumer, consumers=consumers)
         run_id = usage["run_id"]
         if run_id in runs:
             raise ValueError(f"Duplicate trace run: {run_id}")
         runs.add(run_id)
         for item in usage["attempts"]:
             statuses = {row["provider"]: row["status"] for row in item["dependencies"] if "build" in row["roles"]}
-            eligible.intersection_update(name for name, status in statuses.items() if status == "unobserved")
-            attempts.append(
+            attempts.setdefault(item["element"], []).append(
                 {
                     "run_id": run_id,
+                    "bst_version": usage["bst_version"],
+                    "observer": usage["observer"],
+                    "targets": sorted(usage["targets"]),
                     "exit_code": usage["exit_code"],
-                    **{k: item[k] for k in ("attempt", "status", "coverage", "gaps", "unresolved")},
+                    **{k: item[k] for k in ("attempt", "status", "coverage", "gaps", "unresolved", "action_count")},
                     "providers": statuses,
                 }
             )
-    if not attempts:
+    if not runs:
         raise ValueError("Trace review requires at least one matching attempt")
+    return attempts, runs
+
+
+def collect(graph, consumer, traces):
+    """Intersect unfiltered, key-checked reviews before ranking or limiting edits."""
+    by_consumer, _ = collect_attempts(graph, traces, consumer=consumer)
+    attempts = by_consumer[consumer]
+    eligible = set(attempts[0]["providers"])
+    for item in attempts:
+        eligible.intersection_update(name for name, status in item["providers"].items() if status == "unobserved")
     return {
         "advisory": True,
         "consumer": consumer,

@@ -23,6 +23,7 @@ from bst_tools_core.cli import positive_int
 from ruamel.yaml import YAML
 from ruamel.yaml.error import YAMLError
 
+from . import lint_usage
 from .adapter import capture
 from .build_history import check_history, read_history
 from .cli_common import command, project_arguments
@@ -32,9 +33,11 @@ from .lint_metrics import METRICS, compare_metrics, read_sizes, validate_budget
 from .model import read_snapshot
 from .semantic import SCOPES
 from .traversal import components, path_to, walk
+from .usage_review import streams
 
 TYPES = {
     **METRICS,
+    lint_usage.RULE: {"match", "exclude"},
     "forbidden-dependency": {"match", "exclude", "direct", "scope"},
     "runtime-tool": {"match", "exclude"},
     "cycle": set(),
@@ -84,7 +87,9 @@ def policy(path=None):
             values = raw.get(field, ["*"])
             if not isinstance(values, list) or not values or not all(isinstance(v, str) and v.strip() for v in values):
                 raise ValueError(f"{name}: {field} must be a nonempty list of patterns")
-        severity = raw.get("severity", "warning" if kind == "redundant-dependency" else "error")
+        severity = raw.get("severity", "warning" if kind in ("redundant-dependency", lint_usage.RULE) else "error")
+        if kind == lint_usage.RULE and severity != "warning":
+            raise ValueError(f"{name}: trace findings are advisory and require severity warning")
         if (
             severity not in ("warning", "error")
             or raw.get("scope", "all") not in SCOPES
@@ -168,7 +173,7 @@ def alternatives(adjacency, parent, role, *, positions=None):
             pending.append((child, first))
 
 
-def _scan(graph, rules, roots, applied, *, cyclic=None, previous=None):
+def _scan(graph, rules, roots, applied, *, cyclic=None, previous=None, unused=None):
     rules = [rule for rule in rules if rule["type"] not in METRICS]
     if not rules:
         return []
@@ -215,6 +220,14 @@ def _scan(graph, rules, roots, applied, *, cyclic=None, previous=None):
                     if cyclic is not None:
                         cyclic.setdefault(key, set()).update(edges)
                         findings[-1]["_edges"] = edges
+            elif kind == lint_usage.RULE:
+                for parent in names:
+                    for child in unused.get(parent, ()):
+                        if selected(child):
+                            emit(
+                                rule, root, "build", [parent, child], advisory=True,
+                                access_path=path_to(parents, parent, "all"),
+                            )
             elif kind == "redundant-dependency":
                 for parent in names:
                     if len(adjacency[parent]) < 2:
@@ -254,7 +267,7 @@ def _changed_edge(old, new, item):
 
 def _identity(item):
     # A shorter witness or a moved YAML declaration does not introduce a violation.
-    consumer = item["from"] if item["type"] == "redundant-dependency" else None
+    consumer = item["from"] if item["type"] in ("redundant-dependency", lint_usage.RULE) else None
     return item["target"], item["id"], item["scope"], consumer, item["to"]
 
 
@@ -284,7 +297,10 @@ def _sort_key(item):
     return item["target"], item["id"], item.get("from", ""), item.get("to", ""), item["scope"]
 
 
-def check(graph, rules, targets=None, fail_on="error", *, baseline=None, history=None, sizes=None, strict_context=False):
+def check(
+    graph, rules, targets=None, fail_on="error", *, baseline=None, history=None, sizes=None,
+    strict_context=False, traces=None, baseline_traces=None,
+):
     if fail_on not in ("error", "warning", "never"):
         raise ValueError(f"Unknown lint failure threshold: {fail_on}")
     roots = sorted(set(graph.targets if targets is None else targets))
@@ -293,13 +309,25 @@ def check(graph, rules, targets=None, fail_on="error", *, baseline=None, history
         raise ValueError("Unknown or empty lint target selection: " + ", ".join(sorted(missing)))
     applied = {r["id"]: {t for t in roots if matches(t, r.get("targets", ["*"]))} for r in rules}
     budgets = [r for r in rules if r["type"] in METRICS]
+    usage_rules = [r for r in rules if r["type"] == lint_usage.RULE]
     comparison = {}
+    old_unused = unused = None
+    if usage_rules:
+        if traces is None or (baseline is not None) != (baseline_traces is not None):
+            raise ValueError("Supply --trace and, with --baseline, a matching --baseline-trace")
+        if any(rule.get("severity") != "warning" for rule in usage_rules):
+            raise ValueError("Trace findings require severity warning")
+        selected = set().union(*(applied[r["id"]] for r in usage_rules))
+        old_unused, unused, evidence = lint_usage.evaluate(graph, baseline, selected, traces, baseline_traces)
+        comparison["usage"] = evidence
+    elif traces is not None or baseline_traces is not None:
+        raise ValueError("Traces require an unused-build-dependency rule")
     if baseline is None:
         if strict_context:
             raise ValueError("--strict-context requires --baseline")
         if budgets or history is not None or sizes is not None:
             raise ValueError("Growth rules and measurements require --baseline")
-        findings = _scan(graph, rules, roots, applied)
+        findings = _scan(graph, rules, roots, applied, unused=unused)
     else:
         if strict_context:
             require_context(baseline.metadata, graph.metadata)
@@ -309,8 +337,8 @@ def check(graph, rules, targets=None, fail_on="error", *, baseline=None, history
         if absent:
             raise ValueError("Targets missing from baseline: " + ", ".join(sorted(absent)))
         old_cycles, new_cycles = {}, {}
-        before = _scan(baseline, rules, roots, applied, cyclic=old_cycles)
-        after = _scan(graph, rules, roots, applied, cyclic=new_cycles, previous=old_cycles)
+        before = _scan(baseline, rules, roots, applied, cyclic=old_cycles, unused=old_unused)
+        after = _scan(graph, rules, roots, applied, cyclic=new_cycles, previous=old_cycles, unused=unused)
         findings, existing, resolved = _partition(before, after, old_cycles, new_cycles)
         for item in findings:
             item["changed_edge"] = _changed_edge(baseline, graph, item)
@@ -319,6 +347,7 @@ def check(graph, rules, targets=None, fail_on="error", *, baseline=None, history
         )
         findings.extend(row for row in metrics if row["exceeded"])
         comparison = {
+            **comparison,
             "baseline": {
                 "context": compare_context(baseline.metadata, graph.metadata),
                 "new": len(findings),
@@ -329,7 +358,9 @@ def check(graph, rules, targets=None, fail_on="error", *, baseline=None, history
         }
     findings.sort(key=_sort_key)
     summary = {level: sum(f["severity"] == level for f in findings) for level in ("error", "warning")}
-    failed = fail_on != "never" and (summary["error"] > 0 or (fail_on == "warning" and summary["warning"] > 0))
+    failed = fail_on != "never" and any(
+        not f.get("advisory") and (f["severity"] == "error" or fail_on == "warning") for f in findings
+    )
     return {
         "format_version": 1,
         "query": "lint",
@@ -361,6 +392,13 @@ def render(report, limit=None):
         lines.append(
             f"Baseline: {delta['new']} new, {len(delta['existing'])} existing, {len(delta['resolved'])} resolved"
         )
+    if "usage" in report:
+        lines.append("Trace review is advisory. Missing observations cannot prove a build dependency unused.")
+        for row in report["usage"]:
+            if row["skipped"]:
+                lines.append(f"  Skipped {row['consumer']}   " + ", ".join(row["skipped"]))
+            elif row["unknown_providers"]:
+                lines.append(f"  Unknown for {row['consumer']}   " + ", ".join(row["unknown_providers"]))
     for item in sorted(report.get("metrics", []), key=lambda m: not m["exceeded"]):
         if not visible(item):
             continue
@@ -380,7 +418,11 @@ def render(report, limit=None):
             continue
         source = " at " + location(item["origin"]) if item["origin"] else ""
         path = " -> ".join(item["path"])
-        if item["type"] == "redundant-dependency":
+        if item["type"] == lint_usage.RULE:
+            path = f"Unobserved build input   {path}"
+            if "run" in item["types"]:
+                path += "   retain runtime role"
+        elif item["type"] == "redundant-dependency":
             path = (
                 f"Review {item['from']} -> {item['to']}. Alternative: {path}. "
                 "Check dependency configuration before removing the edge."
@@ -415,6 +457,8 @@ def configure(parser):
     parser.add_argument(
         "--strict-context", action="store_true", help="Require comparable baseline, snapshot and timing contexts"
     )
+    parser.add_argument("--trace", action="append", metavar="JSONL", help="Current bst-trace journal (repeatable)")
+    parser.add_argument("--baseline-trace", action="append", metavar="JSONL", help="Baseline bst-trace journal (repeatable)")
     parser.add_argument("--baseline-size", metavar="FILE", help="Baseline bst-du JSON report for size-growth")
     parser.add_argument("--size", metavar="FILE", help="Current bst-du JSON report for size-growth")
     parser.add_argument("--build-history", metavar="FILE", help="Common job timings for critical-path-growth")
@@ -434,8 +478,12 @@ def configure(parser):
 def run(args):
     rules = policy(args.config)
     roots = args.targets + args.target
-    if args.snapshot == args.baseline == "-":
-        raise ValueError("Only one snapshot may be read from stdin")
+    if [args.snapshot, args.baseline, *(args.trace or ()), *(args.baseline_trace or ())].count("-") > 1:
+        raise ValueError("Only one input may be read from stdin")
+    if args.trace and not args.config:
+        rules.append({"id": "unused-build", "type": lint_usage.RULE, "severity": "warning"})
+    if (args.trace or args.baseline_trace or any(r["type"] == lint_usage.RULE for r in rules)) and not args.snapshot:
+        raise ValueError("Trace review requires --snapshot")
     if not args.baseline and (
         args.build_history or args.baseline_size or args.size or any(r["type"] in METRICS for r in rules)
     ):
@@ -471,6 +519,8 @@ def run(args):
         history=history,
         sizes=sizes,
         strict_context=args.strict_context,
+        traces=streams(args.trace) if args.trace else None,
+        baseline_traces=streams(args.baseline_trace) if args.baseline_trace else None,
     )
     print(
         json.dumps(result, ensure_ascii=False, indent=2, sort_keys=True)

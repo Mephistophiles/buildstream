@@ -23,19 +23,30 @@ import threading
 from contextlib import contextmanager
 from pathlib import Path
 
-from bst_tree.trace import Journal, sandbox_path
+from bst_tree.trace import FILE_OPERATIONS, Journal, sandbox_path
 
 # strace -xx encodes every path byte. Parse only the first pathname and result.
-_CALL = re.compile(rb'^(?:\[pid\s+\d+\]\s+|\d+\s+)?(execve|openat)\((?:[^",]+, )?"((?:\\x[0-9a-f]{2})+)"')
-_SUCCESS = re.compile(rb" = \d+\s*$")
+_PREFIX = rb"^(?:\[pid\s+\d+\]\s+|\d+\s+)?"
+_CALL = re.compile(
+    _PREFIX + rb'(execve|openat|access|faccessat|newfstatat|statx)\((?:[^",]+, )?"((?:\\x[0-9a-f]{2})+)"'
+)
+_READ = re.compile(_PREFIX + rb"(read|pread64)\(\d+<([^>]+)>, ")
+_SUCCESS = re.compile(rb" = (\d+)(?:<[^>]*>)?\s*$")
 
 
 def observation(line):
-    match = _CALL.match(line)
-    if not match or not _SUCCESS.search(line):
+    success = _SUCCESS.search(line)
+    if not success:
         return None
-    raw = bytes.fromhex(match[2].replace(b"\\x", b"").decode())
+    match = _CALL.match(line)
+    if not match:
+        match = _READ.match(line)
+        if not match or success[1] == b"0":
+            return None
+    raw = match[2]
     try:
+        if raw.startswith(b"\\x"):
+            raw = bytes.fromhex(raw.replace(b"\\x", b"").decode())
         return match[1].decode(), sandbox_path(raw.decode())
     except ValueError:
         return None
@@ -132,7 +143,7 @@ def channel(attempt):
             os.close(fd)
 
 
-def install(journal, syscalls):
+def install(journal, syscalls, file_access=False):
     from buildstream import Element
     from buildstream._scheduler.queues import QueueStatus
     from buildstream._scheduler.queues.buildqueue import BuildQueue
@@ -145,6 +156,7 @@ def install(journal, syscalls):
     assembled = Element._assemble_done
     pending = {}
     stage = Element._stage_artifact
+    integrate = Element.integrate
     status = BuildQueue.status
     pull = PullQueue._pull_or_skip
     request = Sandbox.run
@@ -221,6 +233,14 @@ def install(journal, syscalls):
             )
         return result
 
+    def integrating(self, sandbox):
+        previous = getattr(current, "integration", None)
+        current.integration = self._get_full_name()
+        try:
+            return integrate(self, sandbox)
+        finally:
+            current.integration = previous
+
     def requested(self, command, **kwargs):
         attempt = getattr(current, "attempt", None)
         if attempt:
@@ -228,7 +248,7 @@ def install(journal, syscalls):
             executable = os.path.basename(command[0])
             if executable not in ("sh", "bash", "make", "ninja", "cmake", "meson", "clang", "ld.lld"):
                 executable = "other"
-            attempt.emit("request", executable=executable)
+            attempt.emit("request", executable=executable, integration=getattr(current, "integration", None))
         return request(self, command, **kwargs)
 
     def local(self, command, *, flags, cwd, env):
@@ -241,6 +261,9 @@ def install(journal, syscalls):
             return local_run(self, command, flags=flags, cwd=cwd, env=env)
         attempt.mode = "syscalls"
         with channel(attempt) as output:
+            calls = ["execve", "openat"]
+            if file_access:
+                calls.extend(FILE_OPERATIONS)
             wrapped = [
                 "strace",
                 "-f",
@@ -248,9 +271,10 @@ def install(journal, syscalls):
                 "-qq",
                 "-xx",
                 "-s",
-                "1",
+                "0" if file_access else "1",
+                *(["-y"] if file_access else []),
                 "-e",
-                "trace=execve,openat",
+                "trace=" + ",".join(calls),
                 "-o",
                 output,
                 "--",
@@ -283,6 +307,7 @@ def install(journal, syscalls):
     Element._assemble = build
     Element._assemble_done = done
     Element._stage_artifact = staged
+    Element.integrate = integrating
     BuildQueue.status = queue_status
     PullQueue._pull_or_skip = staticmethod(pulled)
     Sandbox.run = requested
@@ -297,7 +322,7 @@ if __name__ == "__main__":
 
     with os.fdopen(int(sys.argv[1]), "wb", buffering=0) as stream:
         writer = Journal(stream, int(sys.argv[2]))
-        install(writer, sys.argv[3] == "syscalls")
+        install(writer, sys.argv[3] != "hooks", sys.argv[3] == "file-access")
         try:
             cli.main(args=sys.argv[4:], prog_name="bst")
         finally:

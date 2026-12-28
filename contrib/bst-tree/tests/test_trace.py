@@ -237,3 +237,14 @@ def test_interrupt_keeps_closed_report(tmp_path, monkeypatch, capsys):
     assert "unknown" in capsys.readouterr().out
     result = replay(io.BytesIO(output.read_bytes()))
     assert result["exit_code"] == 130 and result["dropped"] is None
+
+
+def test_file_access_observations_require_positive_results():
+    assert observation(b'1234 read(3</usr/include/lib.h>, ""..., 512) = 5') == ("read", "/usr/include/lib.h")
+    assert observation(rb'pread64(4<\x2f\x61>, ""..., 4, 0) = 4') == ("pread64", "/a")
+    assert observation(b'read(3</usr/file>, "", 5) = 0') is None
+    assert observation(b'read(3<pipe:[10]>, ""..., 5) = 2') is None
+    assert observation(call("/usr/lib").rstrip() + b"</usr/lib>") == ("openat", "/usr/lib")
+    assert observation(call("/usr/lib", op="access", result=0)) == ("access", "/usr/lib")
+    assert observation(call("/usr/lib", op="access", result=-1)) is None
+    assert observation(rb'newfstatat(AT_FDCWD, "\x2f\x61", {st_mode=0}, 0) = 0') == ("newfstatat", "/a")

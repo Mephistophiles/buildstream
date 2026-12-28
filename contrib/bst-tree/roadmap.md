@@ -13,7 +13,7 @@ contain or require a given library.
 | --- | --- | --- |
 | P15 · complete | Trust saved reports and detect incompatible CI evidence | Existing v1 contracts |
 | P16 · local v1 | Observe a real `bst build` and measure coverage | Standalone collector and offline replay |
-| P17 · dependency review | Explain use of each staged dependency | P15 identity checks and P16 traces |
+| P17 · advisory v1 | Explain use of each staged dependency | P15 identity checks and P16 traces |
 | P18 · SBOM | Follow static and shared libraries into an image | P16 identities and P17 file attribution |
 | P19 · internal boundaries | Remove two import cycles | Independent, split out while touching affected modules |
 | P20 · resource limits | Bound offline reads and reduce repeated graph work | Independent, apply reader limits before large trace imports |
@@ -72,14 +72,16 @@ positive witnesses and keep negative recommendations disabled.
 - [x] Test an unobserved header provider in a disposable Linux build.
   Compare output digests after a clean rebuild without it and check that
   another source configuration opening that header protects the provider.
-- [ ] Distinguish tool execution, header reads, probes, integration effects,
-  unobserved inputs and unknown ownership. Explain transitive inputs and
-  overlaps with actual staging evidence.
+- [x] Distinguish execution, opens, descriptor reads and metadata probes
+  with [file access tracing](BUILD_TRACE.md#trace-v1). Protect providers
+  issuing integration commands. Preserve unknown ownership on overlaps
+  and explain transitive inputs from the staging ledger.
 - [x] Feed [trace candidates](README.md#simulating-unobserved-build-roles)
   to `bst-optimize` and `bst-impact`. Intersect attempts before ranking.
   Show lost inputs, surviving paths, role changes and predicted savings.
-- [ ] Offer advisory baseline findings in `bst-lint` only with comparable
-  coverage.
+- [x] Offer [advisory baseline findings](README.md#checking-build-usage-in-ci)
+  in `bst-lint` only with comparable coverage. Protect other configurations
+  and suppress both new and resolved findings on missing evidence.
 
 **Done when** the fixture identifies a deliberately unused input and
 preserves a header-only provider, a generator, a transitive runtime input

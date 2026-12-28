@@ -64,15 +64,28 @@ def _routes(adjacency, consumer, staged):
 
 def _dependencies(item, adjacency, uncertain, exit_code):
     staged = item["staged"]
-    roles, paths, roots = _routes(adjacency, item["element"], staged)
-    observed = defaultdict(list)
+    providers = set(staged) | set(item.get("integrations", ()))
+    for name in item.get("integrations", ()):
+        uncertain[name].add("integration-command")
+    roles, paths, roots = _routes(adjacency, item["element"], providers)
+    inputs = defaultdict(list)
+    observed = set()
+    files = defaultdict(list)
+    for event in item.get("file_events", ()):
+        if event["provider"] is not None:
+            files[event["provider"]].append(event)
+            if event["operation"] in ("read", "pread64"):
+                observed.add(event["provider"])
+            else:
+                uncertain[event["provider"]].add("metadata-probe")
     supplies = defaultdict(list)
     for event in item["inputs"]:
         if event["provider"] is not None:
-            observed[event["provider"]].append(event)
+            inputs[event["provider"]].append(event)
+            observed.add(event["provider"])
 
     # Work with the entire attempt before applying any display filters.
-    for name in sorted(staged):
+    for name in sorted(providers):
         if adjacency is not None and name not in roots:
             uncertain[name].add("outside-build-scope")
         for root in roots[name]:
@@ -93,7 +106,7 @@ def _dependencies(item, adjacency, uncertain, exit_code):
     if not item["key"]:
         blockers.add("missing-key")
 
-    for name in sorted(set(staged) | roles.keys()):
+    for name in sorted(providers | roles.keys()):
         reasons = set(uncertain[name])
         if not staged.get(name):
             reasons.add("no-staged-files")
@@ -113,18 +126,27 @@ def _dependencies(item, adjacency, uncertain, exit_code):
             "staged_paths": staged.get(name, 0),
             "status": status,
             "reasons": sorted(reasons),
-            "inputs": observed[name],
+            "inputs": inputs[name],
+            "file_events": files[name],
         }
 
 
 def analyze(
-    stream, *, graph=None, consumer=None, provider=None, filename=None, only_unobserved=False, limit=DEFAULT_LIMIT
+    stream,
+    *,
+    graph=None,
+    consumer=None,
+    provider=None,
+    filename=None,
+    only_unobserved=False,
+    limit=DEFAULT_LIMIT,
+    consumers=None,
 ):
     """Return evidence about staged files. No trace v1 absence proves dispensability."""
     if filename is not None:
         filename = sandbox_path(filename)
     staging = _Staging(filename)
-    report = replay(stream, graph=graph, element=consumer, limit=limit, on_stage=staging.stage)
+    report = replay(stream, graph=graph, element=consumer, elements=consumers, limit=limit, on_stage=staging.stage)
     if graph is not None and graph.metadata.get("strict") is not True:
         raise ValueError("Use a strict snapshot for usage analysis")
     adjacency = graph.adjacency() if graph is not None else None
@@ -147,12 +169,19 @@ def analyze(
             if filename is not None:
                 if row["provider"] not in staging.matches[index]:
                     continue
-                row["inputs"] = [event for event in row["inputs"] if event["path"] == filename]
+                for field in ("inputs", "file_events"):
+                    row[field] = [event for event in row[field] if event["path"] == filename]
             rows.append(row)
+        item["action_count"] = len(item["actions"])
         item["dependencies"] = rows
         item["ambiguous"] = [
             event
             for event in item.pop("inputs")
+            if event["provider"] is None and (filename is None or filename == event["path"])
+        ]
+        item["ambiguous_files"] = [
+            event
+            for event in item.pop("file_events", [])
             if event["provider"] is None and (filename is None or filename == event["path"])
         ]
         for field in ("staged", "actions", "requests"):
@@ -171,7 +200,8 @@ def render(report):
         lines.append(f"Staged file {report['filters']['file']!r}   status covers the whole provider")
     skipped = 0
     for item in report["attempts"]:
-        if not item["dependencies"] and not item["ambiguous"] and len(report["attempts"]) > 1:
+        ambiguous = item["ambiguous"] + item["ambiguous_files"]
+        if not item["dependencies"] and not ambiguous and len(report["attempts"]) > 1:
             skipped += 1
             continue
         gaps = ", ".join(item["gaps"]) or "selected syscalls only"
@@ -189,9 +219,9 @@ def render(report):
                 lines.append("    build roots   " + ", ".join(row["build_roots"]))
             if row["supplies"]:
                 lines.append("    supplies   " + ", ".join(row["supplies"]))
-            for event in row["inputs"]:
+            for event in row["inputs"] + row["file_events"]:
                 lines.append(f"    action {event['action']}   {event['operation']}   {event['path']!r}")
-        for event in item["ambiguous"]:
+        for event in ambiguous:
             lines.append(f"  ambiguous owner   action {event['action']}   {event['operation']}   {event['path']!r}")
         if not item["dependencies"]:
             lines.append("  No matching dependencies.")

@@ -109,9 +109,7 @@ def check(root):
     assert json.loads(replay.stdout)["attempts"] == [cold]
 
     def usage(label, consumer=target, *options):
-        result = run(
-            "bst-usage", str(root / (label + ".jsonl")), "--consumer", consumer, "--format", "json", *options
-        )
+        result = run("bst-usage", str(root / (label + ".jsonl")), "--consumer", consumer, "--format", "json", *options)
         rows = json.loads(result.stdout)["attempts"][0]["dependencies"]
         print("usage", label, {row["provider"]: row["status"] for row in rows}, flush=True)
         return {row["provider"]: row for row in rows}
@@ -156,6 +154,52 @@ def check(root):
     write(project / "elements/variant.bst", original.replace("path: src", "path: variant"))
     trace("variant", "variant.bst", "--syscalls")
     assert usage("variant", "variant.bst")["unused.bst"]["status"] == "observed"
+
+    # Compare the same consumer across revisions. Only the source and key change.
+    baseline = root / "baseline.json"
+    write(project / "elements" / target, original.replace("path: src", "path: variant"))
+    run("bst-snapshot", target, "-o", str(baseline))
+    base = trace("baseline", target, "--syscalls", "parallel.bst", cache="baseline")
+    assert base["key"] != cold["key"]
+    write(project / "elements" / target, original)
+    lint = run(
+        "bst-lint",
+        *graph,
+        "--baseline",
+        str(baseline),
+        "--trace",
+        str(root / "cold.jsonl"),
+        "--baseline-trace",
+        str(root / "baseline.jsonl"),
+        "--format",
+        "json",
+        "--fail-on",
+        "warning",
+    )
+    report = json.loads(lint.stdout)
+    print("trace lint", report, flush=True)
+    assert [row["to"] for row in report["findings"]] == ["unused.bst"]
+    assert [row["to"] for row in report["baseline"]["resolved"]] == ["used.bst"]
+    assert report["findings"][0]["advisory"] and not report["failed"]
+
+    # Exercise read, metadata and integration evidence in an isolated element.
+    write(
+        project / "elements/integration.bst",
+        (project / "elements/unused.bst").read_text().replace("path: unused", "path: integration")
+        + "public:\n  bst:\n    integration-commands:\n    - 'true'\n",
+    )
+    write(project / "integration/usr/share/integration", "fixture\n")
+    write(
+        project / "elements/access.bst",
+        original.replace("- tools.bst", "- tools.bst\n- integration.bst").replace(
+            "  - ninja", "  - 'test -e /usr/include/unused.h && read -r line < /usr/include/used.h'\n  - ninja"
+        ),
+    )
+    trace("access", "access.bst", "--file-access")
+    access = usage("access", "access.bst")
+    assert "integration-command" in access["integration.bst"]["reasons"]
+    assert "metadata-probe" in access["unused.bst"]["reasons"]
+    assert any(e["operation"] in ("read", "pread64") for e in access["used.bst"]["file_events"])
 
     # Reuse the same cached inputs but give a second consumer a very small journal.
     write(project / "elements/small.bst", (project / "elements" / target).read_text())

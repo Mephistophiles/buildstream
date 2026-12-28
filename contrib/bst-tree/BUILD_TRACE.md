@@ -31,6 +31,20 @@ within an attempt. Concurrent attempts may interleave.
 | `finish` | Outcome of a started attempt and optional CAS files digest. Cached and pulled attempts have no finish record. |
 | `stats`, `end` | Dropped journal record count and build exit status |
 
+The optional `observer` field identifies `basic` and `file-access` runs.
+Replay labels older journals `legacy`. Request records can identify the
+provider issuing a BuildStream integration command. This protects the
+provider even without an observed file access. It cannot establish the
+resulting file contents.
+
+The `--file-access` observer extends input records with positive reads
+(`read` and `pread64`) and successful metadata probes (`access`, `faccessat`,
+`newfstatat` and `statx`). Use an updated reader for these journals.
+JSON reports keep the original `inputs` and expose the extra observations
+as `file_events`. Unattributed extras appear in `ambiguous_files` in usage
+reports. Missing descriptor annotations, relative paths and memory-mapped
+accesses can leave gaps.
+
 The base collector leaves execution alone. With `--syscalls`, the worker
 binds a temporary FIFO into each eligible BuildBox action. A reader filters
 the syscall stream in memory. Raw observations never pass through the
@@ -175,6 +189,11 @@ It intersects direct unobserved build roles across all supplied attempts.
 The reports separate the consumer's build inputs from cold jobs shared by
 other targets. Neither predicted savings nor partial observations establish
 that removing a role is safe.
+
+[CI usage checks](README.md#checking-build-usage-in-ci) compare matched
+journals from both revisions. A skipped comparison can neither introduce
+a warning nor resolve one. The original structural checks still run when
+trace coverage is partial.
 
 The following criteria guide future removal experiments. Trace v1 has no
 complete-coverage mode and never emits a removal recommendation.
