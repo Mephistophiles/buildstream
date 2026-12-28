@@ -28,7 +28,7 @@ def test_real_buildstream_cas_shared_between_tools(tmp_path, monkeypatch, capsys
     from bst_elf.cli import main as elf
     from bst_blame.cli import main as blame
     from bst_grep.cli import main as grep
-    from bst_tree.cli import main as tree
+    from bst_tree.size import main as du
     from bst_cas import Index
 
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
@@ -82,7 +82,7 @@ def test_real_buildstream_cas_shared_between_tools(tmp_path, monkeypatch, capsys
         if iteration:
             assert report["coverage"]["cas_index"]["analysis_misses"] == 0
             assert report["coverage"]["cas_index"]["analysis_hits"] == 2
-    assert tree(["size", *args, "--format", "json", "product.bst"]) == 0
+    assert du([*args, "--format", "json", "product.bst"]) == 0
     report = json.loads(capsys.readouterr().out)
     expected = (source / "libdemo.so").stat().st_size + 7
     assert report["total"]["file_bytes"] == expected * 2

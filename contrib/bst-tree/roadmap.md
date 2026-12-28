@@ -77,7 +77,7 @@ path. The standalone commands can share Python code and snapshot formats.
   work and critical path. Count changed keys once across compared targets.
 - [x] [Document legacy command and output mappings](MIGRATION.md). Check pipx,
   regular Python installations, live builds, old snapshots, CI and interactive use.
-- [x] Migrate the headless smoke script and check tracked scripts for legacy
+- [x] Migrate the headless smoke script and CAS consumers. Check for legacy
   invocations in CI. Announce a compatibility period of at least one release.
 - [x] Review the package name independently. Keep the existing distribution
   and Python namespace for installs and imports.

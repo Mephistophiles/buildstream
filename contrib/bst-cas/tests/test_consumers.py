@@ -137,7 +137,6 @@ def test_elf_analysis_reuses_digest_cache_without_checkout(cas, database, projec
 
 def test_size_uses_digests_and_shared_tree_once(cas, database, project, monkeypatch, capsys):
     from bst_tree import size
-    from bst_tree.cli import main
     from bst_tree.model import Graph
 
     graph = Graph(
@@ -170,7 +169,6 @@ def test_size_uses_digests_and_shared_tree_once(cas, database, project, monkeypa
 
     monkeypatch.setattr(size, "CliRunner", Runner)
     args = [
-        "size",
         "one.bst",
         "two.bst",
         "--format",
@@ -180,7 +178,7 @@ def test_size_uses_digests_and_shared_tree_once(cas, database, project, monkeypa
         "--cas-index",
         str(database),
     ]
-    assert main(args) == 0
+    assert size.main(args) == 0
     report = json.loads(capsys.readouterr().out)
     assert report["total"]["file_bytes"] == 40
     assert report["total"]["content_unique_bytes"] == 20
