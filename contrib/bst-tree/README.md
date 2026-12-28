@@ -55,6 +55,7 @@ Installing the `bst-tree` package puts these executables on PATH.
 | [`bst-impact`](#impact-analysis-and-removal-simulation) | Find consumers, simulate removals and compare reachability and keys |
 | [`bst-optimize`](#finding-expensive-dependencies) | Rank rebuild costs for one graph or a [snapshot series](#recurring-rebuild-costs) and simulate dependency edits |
 | [`bst-trace`](#tracing-local-builds) | Record build attempts, staged providers and optional local syscall observations, or replay a saved trace |
+| [`bst-usage`](#reviewing-build-dependency-usage) | Find unobserved build inputs and trace files to providers and consumers |
 | [`bst-plan`](#planning-local-builds) | Estimate pending work and [analyze build time across runs](#analyzing-build-time-across-runs) |
 | [`bst-cache-audit`](#auditing-cache-efficiency) | Measure pre-build availability, successful pulls and repeated builds across runs |
 | [`bst-build-history`](#estimating-rebuild-time) | Collect successful job timings for rebuild and impact estimates |
@@ -1599,6 +1600,51 @@ unmatched syscall paths are excluded. The optional snapshot check requires
 strict keys matching each selected attempt and its staged providers.
 It cannot verify file contents or unrecorded work. Read the
 [format and coverage notes](BUILD_TRACE.md#trace-v1) before using reports in CI.
+
+## Reviewing build dependency usage
+
+Run `bst-usage` offline on a **JSON Lines journal** from `bst-trace`.
+The optional strict snapshot adds declared build dependencies and paths.
+Generate it with the same project, options and inputs as the trace.
+
+```sh
+bst-snapshot app.bst -o graph.json
+bst-trace --syscalls -o run.jsonl app.bst
+bst-usage run.jsonl --snapshot graph.json --consumer app.bst
+bst-usage run.jsonl --snapshot graph.json --consumer app.bst --only-unobserved
+bst-usage run.jsonl --provider lib.bst --format json
+bst-usage run.jsonl --file /usr/include/lib.h
+bst-usage - --format json <run.jsonl
+```
+
+| Provider status | Meaning for this attempt |
+| --- | --- |
+| `observed` | An action executed a staged path or opened it successfully. An open may be a probe. |
+| `via-runtime` | This direct build dependency brings in another provider with an observed path. |
+| `unobserved` | Files were staged and other inputs were observed, but this provider had no matching event. Review it in this configuration. |
+| `unknown` | The report gives a reason, such as a cache hit, event loss, missing staged files, overlapping paths or an unsupported action. |
+
+`--only-unobserved` narrows the review list. **Trace v1 cannot establish
+that removing an edge is safe.** Relative paths and other unresolved
+syscalls can hide uses. Check `gaps` and `unresolved`, then run a clean
+rebuild and tests in a disposable copy. The command never edits YAML,
+runs a build or fails CI because a dependency lacks a witness.
+
+Without a snapshot the rows describe staged providers only. With one,
+`roles` describes the direct build edge, including any runtime role that
+must be preserved. A transitive provider has empty roles. `path` gives
+one example and `build_roots` lists every direct build input through
+which the staged provider is reachable via runtime edges. `supplies` names
+observed runtime descendants. Pure runtime declarations alone do not
+count as build inputs. Keys must match for the selected attempts and all
+their staged providers, including those hidden by output filters.
+
+Use `--file` with an absolute sandbox path to find every provider that
+staged it, even when it was never opened. This restricts the displayed
+witnesses. Status still covers the entire provider. Ambiguous events
+stay separate from attributed inputs. Retries and parallel consumers
+remain separate attempts. Read one journal per invocation, up to 64 MiB
+by default (`--max-bytes`). See the [usage evidence notes](BUILD_TRACE.md#p17-which-dependency-supplied-this-input).
 
 ## Planning local builds
 

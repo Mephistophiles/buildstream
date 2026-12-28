@@ -66,8 +66,12 @@ positive witnesses and keep negative recommendations disabled.
 
 ## P17 — Review potentially unused build dependencies
 
-- [ ] Implement the [usage report](BUILD_TRACE.md#p17-which-dependency-supplied-this-input)
-  with forward and reverse lookup by consumer, provider and file.
+- [x] Ship [bst-usage](README.md#reviewing-build-dependency-usage) with
+  forward and reverse lookup by consumer, provider and staged file. Report
+  executed and opened paths, ambiguous owners and all direct build roots.
+- [x] Test an unobserved header provider in a disposable Linux build.
+  Compare output digests after a clean rebuild without it and check that
+  another source configuration opening that header protects the provider.
 - [ ] Distinguish tool execution, header reads, probes, integration effects,
   unobserved inputs and unknown ownership. Explain transitive inputs and
   overlaps with actual staging evidence.

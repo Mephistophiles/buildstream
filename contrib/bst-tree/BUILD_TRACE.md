@@ -2,8 +2,9 @@
 
 [bst-trace](README.md#tracing-local-builds) records and replays local
 builds. The [Linux experiment](benchmarks/trace_build.py) is the original
-prototype on a generated project. Usage analysis and SBOM export remain
-proposals for [P17–P18](roadmap.md).
+prototype on a generated project. [bst-usage](README.md#reviewing-build-dependency-usage)
+reviews the recorded inputs. Further checks and SBOM export are tracked
+in [P17–P18](roadmap.md).
 
 The first question is whether a dependency supplied anything a particular
 build used. The second is where a particular library went, including copies
@@ -156,8 +157,20 @@ A prior trace may be attached by verified identity with its original run ID.
 
 ## P17. Which dependency supplied this input?
 
-The proposed `bst-usage` command joins the staging ledger to process events. Show the
-provider, consumer, dependency path, role, file, operation and witness.
+`bst-usage` replays v1 staging and input events in order. An earlier
+observation retains its owner if another provider later stages the same
+path. Subsequent observations at an overlapping path have unknown ownership.
+A late stage or an overlap excludes affected providers from the unobserved
+list. A recorded observation remains visible even in a failed attempt.
+
+Only successful runs with a consumer key, local syscall evidence attributed
+to at least one provider, and no loss or unsupported actions can produce
+`unobserved` rows. Unresolved syscall lines still leave coverage partial.
+A snapshot supplies paths, never evidence of a file access. Each direct build
+input is checked against its runtime closure before applying display filters.
+
+The following criteria guide future removal experiments. Trace v1 has no
+complete-coverage mode and never emits a removal recommendation.
 Use [bst-blame](../bst-blame/README.md) for candidate owners and the
 [CAS index](../bst-cas/README.md) for inventory when available. Resolve
 overlaps using the actual staging sequence. Keep ties unresolved.

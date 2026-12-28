@@ -1,5 +1,16 @@
 [
   {
+    "argv": ["bst-usage", "trace.jsonl", "--snapshot", "after.json", "--format", "json"],
+    "exit": 0,
+    "expect": {
+      "/attempts/0/dependencies/0/roles": ["build", "run"],
+      "/attempts/0/dependencies/0/build_roots": ["lib.bst", "tool.bst"],
+      "/attempts/0/dependencies/0/inputs/0/path": "/usr/include/lib.h",
+      "/attempts/0/dependencies/1/status": "via-runtime",
+      "/attempts/0/dependencies/1/supplies": ["lib.bst"]
+    }
+  },
+  {
     "argv": ["bst-trace", "--replay", "trace.jsonl", "--snapshot", "after.json", "--format", "json"],
     "exit": 0,
     "expect": {"/attempts/0/inputs/0/provider": "lib.bst", "/attempts/0/coverage": "partial", "/dropped": 0}

@@ -1,0 +1,159 @@
+#
+#  Licensed under the Apache License, Version 2.0 (the "License");
+#  you may not use this file except in compliance with the License.
+#  You may obtain a copy of the License at
+#
+#      http://www.apache.org/licenses/LICENSE-2.0
+#
+#  Unless required by applicable law or agreed to in writing, software
+#  distributed under the License is distributed on an "AS IS" BASIS,
+#  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+#  See the License for the specific language governing permissions and
+#  limitations under the License.
+#
+"""Provider review must preserve positive evidence and uncertainty."""
+
+import io
+import json
+from pathlib import Path
+
+import pytest
+
+from bst_tree.model import read_snapshot
+from bst_tree.trace import encode
+from bst_tree.usage import analyze, render
+from bst_tree.usage_cli import main
+
+DATA = Path(__file__).parent / "contracts"
+HEADER, START, LIB, REQUEST, ACTION, OPEN, FINISH, STATS, END = [
+    json.loads(line) for line in (DATA / "trace.jsonl").read_text().splitlines()
+]
+TOOL = dict(LIB, provider="tool.bst", artifact="demo/tool/" + "b" * 64, paths=["/bin/generator"])
+EXEC = dict(OPEN, path="/bin/generator", operation="execve")
+UNUSED = dict(LIB, provider="extra.bst", artifact="demo/extra/" + "d" * 64, paths=["/include/extra.h"])
+
+
+def report(*events, stats=STATS, end=END, **kwargs):
+    rows = (HEADER, *events, stats, end)
+    return analyze(io.BytesIO(b"".join(map(encode, rows))), **kwargs)
+
+
+def providers(result, index=0):
+    return {row["provider"]: row for row in result["attempts"][index]["dependencies"]}
+
+
+def snapshot():
+    return read_snapshot(DATA / "after.json", level="graph")
+
+
+def test_review_does_not_infer_reads_or_linkage():
+    gap = {"kind": "gap", "attempt": 1, "reason": "unresolved-syscalls", "count": 3}
+    events = (START, LIB, TOOL, UNUSED, ACTION, EXEC, OPEN, gap, FINISH)
+    result = report(*events)
+    rows = providers(result)
+    assert rows["extra.bst"]["status"] == "unobserved"
+    assert rows["lib.bst"]["inputs"][0]["operation"] == "openat"
+    assert rows["tool.bst"]["inputs"][0]["operation"] == "execve"
+    assert rows["tool.bst"]["roles"] == [] and rows["tool.bst"]["path"] is None
+    assert "unresolved-syscalls" in render(result) and "review only" in render(result)
+    assert list(providers(report(*events, only_unobserved=True))) == ["extra.bst"]
+    assert list(providers(report(*events, filename="//include/./extra.h"))) == ["extra.bst"]
+    assert not providers(report(*events, filename="/unseen"))
+    assert not providers(report(*events, filename="/bin/generator", only_unobserved=True))
+
+
+def test_paths_protect_every_build_root_before_filtering():
+    graph = snapshot()
+    events = (START, LIB, TOOL, ACTION, OPEN, FINISH)
+    rows = providers(report(*events, graph=graph))
+    assert rows["lib.bst"]["roles"] == ["build", "run"]
+    assert rows["lib.bst"]["build_roots"] == ["lib.bst", "tool.bst"]
+    assert rows["tool.bst"]["status"] == "via-runtime"
+    assert not providers(report(*events, graph=graph, provider="tool.bst", only_unobserved=True))
+    assert providers(report(*events, graph=graph, filename="/bin/generator"))["tool.bst"]["supplies"] == ["lib.bst"]
+    graph.edges["app.bst", "lib.bst"] = frozenset(["run"])
+    rows = providers(report(*events, graph=graph))
+    assert rows["lib.bst"]["path"] == ["app.bst", "tool.bst", "lib.bst"]
+    assert rows["lib.bst"]["roles"] == []
+    graph.edges["tool.bst", "lib.bst"] = frozenset(["build"])
+    rows = providers(report(*events, graph=graph))
+    assert "outside-build-scope" in rows["lib.bst"]["reasons"]
+    assert rows["tool.bst"]["status"] == "unknown"
+    assert "inconsistent-build-scope" in rows["tool.bst"]["reasons"]
+    assert list(providers(report(START, ACTION, FINISH, graph=graph))) == ["tool.bst"]
+
+
+def test_dual_role_review_is_build_only():
+    rows = providers(report(START, LIB, TOOL, ACTION, EXEC, FINISH, graph=snapshot()))
+    assert rows["lib.bst"]["roles"] == ["build", "run"]
+    assert rows["lib.bst"]["status"] == "unobserved"
+    assert rows["tool.bst"]["status"] == "observed"
+
+
+@pytest.mark.parametrize("reason", ["hooks", "remote", "unavailable", "no-matched-syscalls", "invalid-stage-path"])
+def test_any_uncovered_action_blocks_review(reason):
+    event = {"kind": "gap", "attempt": 1, "reason": reason}
+    if reason in ("hooks", "remote", "unavailable"):
+        event = dict(ACTION, action=2, mode=reason)
+    rows = providers(report(START, LIB, TOOL, ACTION, EXEC, event, FINISH))
+    assert rows["lib.bst"]["status"] == "unknown"
+    assert reason in rows["lib.bst"]["reasons"]
+    assert rows["tool.bst"]["status"] == "observed"
+
+
+@pytest.mark.parametrize("status", ["cached", "pulled"])
+def test_cache_is_unknown_even_with_graph(status):
+    result = report(dict(START, status=status), graph=snapshot())
+    assert len(providers(result)) == 2
+    for row in providers(result).values():
+        assert row["status"] == "unknown" and status in row["reasons"]
+
+
+def test_no_review_for_lost_or_failed_work_or_missing_inputs():
+    events = (START, LIB, TOOL, ACTION, EXEC)
+    for result in (
+        report(*events, FINISH, stats=dict(STATS, dropped=2)),
+        report(*events, FINISH, end=dict(END, exit_code=130)),
+        report(*events, dict(FINISH, status="failed")),
+        report(*events),
+        report(START, LIB, ACTION, FINISH),
+        report(START, TOOL, ACTION, EXEC, LIB, FINISH),
+        report(START, TOOL, dict(LIB, paths=[]), ACTION, EXEC, FINISH),
+        report(dict(START, key=None), LIB, TOOL, ACTION, EXEC, FINISH),
+    ):
+        row = providers(result)["lib.bst"]
+        assert row["status"] == "unknown" and row["reasons"]
+
+
+def test_overlaps_are_unknown_and_previous_observations_keep_their_owner():
+    conflict = dict(UNUSED, paths=LIB["paths"])
+    result = report(START, LIB, TOOL, conflict, ACTION, EXEC, OPEN, FINISH, filename=OPEN["path"])
+    assert result["attempts"][0]["ambiguous"][0]["provider"] is None
+    assert set(providers(result)) == {"extra.bst", "lib.bst"}
+    assert all(row["status"] == "unknown" for row in providers(result).values())
+    result = report(START, LIB, ACTION, OPEN, conflict, FINISH)
+    assert providers(result)["lib.bst"]["status"] == "observed"
+    assert providers(result)["extra.bst"]["status"] == "unknown"
+
+
+def test_retries_and_parallel_consumers_do_not_share_witnesses():
+    second = [dict(event, attempt=2) for event in (START, LIB, TOOL, ACTION, EXEC, FINISH)]
+    third = [dict(event, attempt=3) for event in (dict(START, element="other.bst"), LIB, ACTION, OPEN, FINISH)]
+    events = (START, LIB, ACTION, OPEN, dict(FINISH, status="failed"), *second, *third)
+    result = report(*events, provider="lib.bst")
+    assert [providers(result, i)["lib.bst"]["status"] for i in range(3)] == ["observed", "unobserved", "observed"]
+    assert len(report(*events, consumer="app.bst")["attempts"]) == 2
+    assert len(report(*events, graph=snapshot(), consumer="app.bst")["attempts"]) == 2
+    with pytest.raises(ValueError, match="mismatched key"):
+        report(*events, graph=snapshot())
+    with pytest.raises(ValueError, match="mismatched key"):
+        report(START, dict(LIB, artifact=TOOL["artifact"]), ACTION, OPEN, FINISH, graph=snapshot())
+
+
+@pytest.mark.parametrize(
+    "options", [["--max-bytes", "10"], ["--file", "relative.h"], ["--file", "/a/../b"], ["--consumer", "missing.bst"]]
+)
+def test_bad_queries_do_not_emit_partial_reports(options, capsys):
+    assert main([str(DATA / "trace.jsonl"), *options]) == 2
+    output = capsys.readouterr()
+    assert output.err and not output.out

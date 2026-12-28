@@ -51,6 +51,9 @@ with tempfile.TemporaryDirectory() as temporary:
     observed = run_tool("bst-trace", "--replay", "-", "--format", "json", input=trace.read_text())
     assert observed.returncode == 0, observed.stderr
     assert json.loads(observed.stdout)["attempts"][0]["inputs"][0]["provider"] == "lib.bst"
+    usage = run_tool("bst-usage", "-", "--format", "json", input=trace.read_text())
+    assert usage.returncode == 0, usage.stderr
+    assert json.loads(usage.stdout)["attempts"][0]["dependencies"][0]["status"] == "observed"
     archives = []
     for name in ("before", "after"):
         path = root / (name + ".tar")

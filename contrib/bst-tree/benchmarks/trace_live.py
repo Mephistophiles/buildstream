@@ -44,7 +44,7 @@ def check(root):
         assert (p.returncode == 0) == success, (args, p.returncode)
         return p
 
-    def identity(cache):
+    def identity(cache, element=target):
         return run(
             "bst",
             "--no-colors",
@@ -53,7 +53,7 @@ def check(root):
             "none",
             "--format",
             "%{full-key} %{artifact-cas-digest}",
-            target,
+            element,
             cache=cache,
         ).stdout.strip()
 
@@ -107,6 +107,38 @@ def check(root):
         "json",
     )
     assert json.loads(replay.stdout)["attempts"] == [cold]
+
+    def usage(label, consumer=target, *options):
+        result = run(
+            "bst-usage", str(root / (label + ".jsonl")), "--consumer", consumer, "--format", "json", *options
+        )
+        rows = json.loads(result.stdout)["attempts"][0]["dependencies"]
+        print("usage", label, {row["provider"]: row["status"] for row in rows}, flush=True)
+        return {row["provider"]: row for row in rows}
+
+    graph = ("--snapshot", str(snapshot))
+    rows = usage("cold", target, *graph)
+    assert rows["tools.bst"]["status"] == rows["used.bst"]["status"] == "observed"
+    assert rows["unused.bst"]["roles"] == ["build"]
+    assert list(usage("cold", target, *graph, "--only-unobserved")) == ["unused.bst"]
+    for label in ("warm", "hooks"):
+        rows = usage(label, target, *graph)
+        assert len(rows) == 3 and all(row["status"] == "unknown" for row in rows.values())
+
+    # Test the hypothesis only in this generated project, with a fresh cache.
+    original = (project / "elements" / target).read_text()
+    write(project / "elements/without.bst", original.replace("- unused.bst\n", ""))
+    run("bst", "build", "without.bst", cache="without")
+    key, digest = identity("without", "without.bst").split()
+    assert key != cold["key"] and digest == cold["digest"]
+    print("clean rebuild without unused.bst", digest, flush=True)
+
+    # A different source configuration actually opens the other header.
+    shutil.copytree(project / "src", project / "variant")
+    write(project / "variant/probe.c", (project / "src/probe.c").read_text().replace("<used.h>", "<unused.h>"))
+    write(project / "elements/variant.bst", original.replace("path: src", "path: variant"))
+    trace("variant", "variant.bst", "--syscalls")
+    assert usage("variant", "variant.bst")["unused.bst"]["status"] == "observed"
 
     # Reuse the same cached inputs but give a second consumer a very small journal.
     write(project / "elements/small.bst", (project / "elements" / target).read_text())

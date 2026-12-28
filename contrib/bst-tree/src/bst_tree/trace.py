@@ -134,7 +134,7 @@ def _attempt(row):
     }
 
 
-def _update(item, owners, row, graph=None):
+def _update(item, owners, row, graph=None, on_stage=None):
     kind = row["kind"]
     if item["status"] != "started":
         raise ValueError("Event after closed trace attempt")
@@ -150,6 +150,8 @@ def _update(item, owners, row, graph=None):
         for path in paths:
             path = sandbox_path(path)
             candidate = (provider, artifact)
+            if on_stage is not None:
+                on_stage(item, path, candidate, owners.get(path))
             if owners.get(path, candidate) != candidate:
                 candidate = (None, None)
             owners[path] = candidate
@@ -189,7 +191,7 @@ def _update(item, owners, row, graph=None):
         raise ValueError(f"Unknown trace event {kind!r}")
 
 
-def replay(stream, *, limit=DEFAULT_LIMIT, element=None, graph=None):
+def replay(stream, *, limit=DEFAULT_LIMIT, element=None, graph=None, on_stage=None):
     rows = records(stream, limit)
     header = next(rows, {})
     if header.get("kind") != "run" or _number(header.get("format_version")) != 1:
@@ -224,7 +226,8 @@ def replay(stream, *, limit=DEFAULT_LIMIT, element=None, graph=None):
                 raise ValueError("Trace event without attempt")
             else:
                 item = attempts[index]
-                _update(item, owners[index], row, graph if not element or item["element"] == element else None)
+                matches = not element or item["element"] == element
+                _update(item, owners[index], row, graph if matches else None, on_stage if matches else None)
     if exit_code is None or (exit_code == 0 and dropped is None):
         raise ValueError("Incomplete trace, missing build exit status or statistics")
     selected = []
