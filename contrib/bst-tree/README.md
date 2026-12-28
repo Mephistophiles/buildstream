@@ -50,7 +50,7 @@ Installing the `bst-tree` package puts these executables on PATH.
 | [`bst-why`](#why-a-dependency-is-present) | Show roles, shortest paths, introducing edges and captured YAML locations |
 | [`bst-impact`](#impact-analysis-and-removal-simulation) | Find consumers, simulate removals and compare reachability and keys |
 | [`bst-optimize`](#finding-expensive-dependencies) | Rank rebuild costs for one graph or a [snapshot series](#recurring-rebuild-costs) and simulate dependency edits |
-| [`bst-plan`](#planning-local-builds) | Estimate pending work and parallel build time from live or saved cache states |
+| [`bst-plan`](#planning-local-builds) | Estimate pending work and [analyze build time across runs](#analyzing-build-time-across-runs) |
 | [`bst-cache-audit`](#auditing-cache-efficiency) | Measure pre-build availability, successful pulls and repeated builds across runs |
 | [`bst-build-history`](#estimating-rebuild-time) | Collect successful job timings for rebuild and impact estimates |
 | `bst-rebuild-select` | Select and order elements on paths from a target to a changed element |
@@ -1530,6 +1530,94 @@ session, one successful build per prediction and no discrepancies. Exit 1
 signals differences (including substitutions by pulls), duplicate builds or
 incomplete evidence. Invalid input, unrecognized logs and multiple sessions
 exit 2. Without `--actual`, the existing check for pending work is unchanged.
+
+### Analyzing build time across runs
+
+Use `bst-plan --run SNAPSHOT LOG` for each build, oldest first. Capture the
+strict graph and local cache state **before** each invocation. Keep the same
+project options, BuildStream version, targets and `--deps` selection as the
+build. Supply a separate main log for each run. A single log can come from
+stdin using `-`. Analysis is offline and leaves inputs untouched.
+
+```sh
+bst-snapshot image.bst --cache-state -o before-1.json
+bst --strict --builders 4 --log-file run-1.log build --deps run image.bst
+# After the change, capture again in the cache used for the second build
+bst-snapshot image.bst --cache-state -o before-2.json
+bst --strict --builders 4 --log-file run-2.log build --deps run image.bst
+
+bst-plan --run before-1.json run-1.log --run before-2.json run-2.log --jobs 4
+bst-plan --run before-2.json run-2.log --build-history earlier.json --format json
+```
+
+Use `--cold` only when the build started with an empty cache. It also
+allows snapshots without cache observations. Use separate empty caches
+for comparable cold reruns. Use `--retry-failed` if the build retried failed
+artifacts. The original `--actual` mode remains available for checking job
+selection against a saved prediction.
+
+#### Reading the timing report
+
+- `predicted` uses the local pre-build plan and per-element median build
+  times. Seed `--build-history` with earlier jobs only. Each complete run
+  contributes successful local builds **after** its own prediction. The
+  prediction is null until every required build has a measurement.
+- `observed` reconstructs the longest dependency path from logged job
+  durations. A successful pull satisfies the artifact and prunes its
+  build-only inputs. Consumers still wait for runtime staging. The model
+  allows independent jobs to run in parallel. It excludes queue time,
+  failed attempts, fetches and scheduler overhead. Session elapsed time
+  includes those costs. `prediction_error_seconds` is observed minus
+  predicted critical path time. Positive values mean an underestimate.
+- `observed.ranking` shows how much the critical path could shrink if one
+  job took zero time and all other costs and dependencies stayed fixed.
+  For parallel branches of 10 and 9 seconds, the 10-second job can save
+  at most 1 second. Equal branches can leave no individual savings.
+  These estimates cannot be added together.
+- `rerun` compares consecutive complete sessions with the same targets,
+  task dependencies and build/pull choices. It reports the change in
+  session time, critical path and each previously ranked job. Positive
+  savings mean faster execution. `isolated_path_seconds_saved` applies only
+  that job's new duration to the previous model. Other changes can also
+  affect the rerun. Changed workload or missing evidence leaves `rerun` null.
+
+#### Measuring waits and builder capacity
+
+Default logs give truncated whole-second durations. To capture short jobs
+and concurrency, merge the `logging` settings from [timing.conf](examples/timing.conf)
+into the BuildStream config used for both runs. The following format
+adds wall-clock timestamps to the usual elapsed time and job identity.
+
+```yaml
+logging:
+  key-length: 64
+  message-format: '[%{wallclock-us}][%{elapsed-us}][%{key}][%{element}] %{action} %{message}'
+```
+
+`timeline` partitions wall time into build only, successful pull only,
+their overlap, and unknown intervals with neither activity observed.
+`pull_job_seconds` sums successful pull durations, so concurrent pulls
+can exceed their wall-time coverage. Missing or contradictory timestamps
+leave the timeline null with a reason. The time-of-day format supports
+crossing midnight for sessions shorter than 24 hours.
+
+For each job, `dependency_ready_seconds` is the session offset at which
+its last observed prerequisite completed. `ready_wait_seconds` runs from
+that point to its start. Supply `--jobs N` equal to the actual `bst --builders N`
+limit to measure how much of a build's wait coincided with all builder
+slots occupied. The remainder is unexplained. Without this limit the
+entire wait is unclassified. Overlapping waits must not be summed.
+`unused_slot_seconds` counts available builder slots over time. Fetches,
+scheduler decisions or resource constraints may prevent using them.
+These measurements alone cannot establish why a job waited.
+
+The text view shows up to ten waits, recommendations and rerun checks
+per run. JSON `query: "build-timing"` includes all rows. `--check` exits
+1 for incomplete job evidence, including a failed session, missing or
+duplicate successes, unexpected jobs and conflicting keys. Prefix
+agreement alone cannot prove identity. Incomplete runs contribute no
+timings to later forecasts. Lack of prior history or wall-clock timestamps
+alone does not fail a complete job comparison. Invalid inputs exit 2.
 
 ### Auditing cache efficiency
 

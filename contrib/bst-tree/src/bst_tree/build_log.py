@@ -16,12 +16,16 @@
 import re
 import sys
 from contextlib import nullcontext
+from pathlib import Path
+
+from .model import read_snapshot, same_value
 
 # The default format uses elapsed (whole seconds). Also accept elapsed-us.
 # Nested plugin activities can say SUCCESS too. Only the scheduler prints
 # the per-job log filename in the message column.
 _LINE = re.compile(
-    r"^\[(?:(\d+):([0-5]\d):([0-5]\d)(\.\d{6})?|--:--:--(?:\.------)?)\]"
+    r"^(?:\[((?:[01]\d|2[0-3])):([0-5]\d):([0-5]\d)\.(\d{6})\])?"
+    r"\[(?:(\d+):([0-5]\d):([0-5]\d)(\.\d{6})?|--:--:--(?:\.------)?)\]"
     r"\[([^\]]*)\]\[\s*(build|pull|main):(.+?)\s*\]\s+"
     r"(START|SUCCESS|FAIL|BUG|SKIPPED|WARN)\s+(.*)$"
 )
@@ -32,7 +36,7 @@ def events(lines):
         match = _LINE.match(line)
         if not match:
             continue
-        hours, minutes, seconds, fraction, key, kind, name, status, message = match.groups()
+        h, m, s, us, hours, minutes, seconds, fraction, key, kind, name, status, message = match.groups()
         message = message.strip()
         if kind == "main":
             if name != "core activity" or message not in ("Build", "Build Terminated"):
@@ -46,7 +50,7 @@ def events(lines):
             continue
         if status == "SUCCESS" and hours is None:
             continue
-        yield {
+        event = {
             "element": name,
             "action": kind,
             "status": status,
@@ -56,11 +60,14 @@ def events(lines):
             else int(hours) * 3600 + int(minutes) * 60 + int(seconds) + float(fraction or 0),
             "resolution_seconds": 0.000001 if fraction else 1,
         }
+        if h is not None:
+            event["wallclock_us"] = (int(h) * 3600 + int(m) * 60 + int(s)) * 1_000_000 + int(us)
+        yield event
 
 
 def read_log(path):
     jobs = {}
-    started = False
+    started = None
     end = None
     with nullcontext(sys.stdin) if path == "-" else open(path, encoding="utf-8") as lines:
         for event in events(lines):
@@ -73,7 +80,7 @@ def read_log(path):
                 if event["status"] == "START":
                     if started or jobs:
                         raise ValueError("Expected one build session per log")
-                    started = True
+                    started = event
                 else:
                     end = event
             else:
@@ -85,7 +92,36 @@ def read_log(path):
         "session": "success" if complete else "failed" if end and end["status"] != "SUCCESS" else "partial",
         "elapsed_seconds": end["seconds"] if end else None,
         "jobs": jobs,
+        "start_us": started.get("wallclock_us") if started else None,
+        "end_us": end.get("wallclock_us") if end else None,
     }
+
+
+def paired_runs(pairs):
+    """Load strict snapshot/log pairs once, rejecting reused logs and incompatible project options."""
+    previous = None
+    seen_logs = set()
+    for snapshot, path in pairs:
+        if path != "-":
+            info = Path(path).stat()
+            identity = info.st_dev, info.st_ino
+        else:
+            identity = "-"
+        if identity in seen_logs:
+            raise ValueError(f"Duplicate input log: {path}")
+        seen_logs.add(identity)
+        try:
+            graph = read_snapshot(snapshot)
+            if graph.metadata.get("strict") is not True:
+                raise ValueError("Strict snapshot required")
+            current = {k: graph.metadata.get(k) for k in ("bst_version", "options")}
+            if previous is not None and not same_value(previous, current):
+                raise ValueError("BuildStream version or project options differ")
+            log = read_log(path)
+        except (ValueError, OSError) as exc:
+            raise ValueError(f"{snapshot} / {path}: {exc}") from exc
+        yield snapshot, path, graph, log
+        previous = current
 
 
 LABELS = {

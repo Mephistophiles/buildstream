@@ -14,6 +14,7 @@
 """Live CLI contract test; Linux BuildStream wheels include buildbox-casd."""
 
 import os
+from pathlib import Path
 
 import pytest
 
@@ -79,6 +80,7 @@ def test_live_buildstream(tmp_path, monkeypatch):
     (elements / "import.bst").write_text("kind: import\nsources:\n- kind: local\n  path: source\n")
     from bst_tree.build_history import main as collect, read_history
     from bst_tree.build_log import compare_log, read_log
+    from bst_tree.build_timing import analyze_runs
     from bst_tree.cache_audit import audit
     from bst_tree.plan import plan
 
@@ -87,11 +89,25 @@ def test_live_buildstream(tmp_path, monkeypatch):
     assert predicted["complete"] and predicted["build"] == ["import.bst"], predicted
     log = tmp_path / "build.log"
     timings = tmp_path / "timings.json"
-    inspector.execute(["--log-file", str(log), "build", "--", "import.bst"])
+    timing_config = Path(__file__).resolve().parents[1] / "examples" / "timing.conf"
+    inspector.execute(["--config", str(timing_config), "--log-file", str(log), "build", "--", "import.bst"])
     assert collect([str(log), "-o", str(timings)]) == 0
     assert [row["element"] for row in read_history(timings)] == ["import.bst"], log.read_text()
     actual = compare_log(predicted, read_log(log))
     assert actual["consistent"], (actual, log.read_text())
+    before_path = tmp_path / "before-build.json"
+    write_snapshot(before_build, before_path)
+    with monkeypatch.context() as isolated:
+        isolated.setenv("XDG_CACHE_HOME", str(tmp_path / "timing-cache"))
+        second_log = tmp_path / "second.log"
+        second_path = tmp_path / "second.json"
+        write_snapshot(capture(["import.bst"], project, cache_state=True), second_path)
+        inspector.execute(["--config", str(timing_config), "--log-file", str(second_log), "build", "--", "import.bst"])
+        first, second = analyze_runs([(before_path, log), (second_path, second_log)])["runs"]
+        assert first["timeline"] is not None, (first, log.read_text())
+        assert first["timeline"]["peak_builders"] == 1
+        assert second["predicted"]["seconds"] == first["observed"]["seconds"]
+        assert second["rerun"]["previous_run"] == 1
     after_build = capture(["import.bst"], project, cache_state=True)
     warm = plan(after_build, history=read_history(timings))
     assert warm["cached"] == ["import.bst"] and warm["estimate"]["serial_seconds"] == 0
@@ -166,6 +182,11 @@ def test_live_buildstream(tmp_path, monkeypatch):
                 path = logfile.with_suffix(".json")
                 write_snapshot(snapshot, path)
                 pairs.append((path, logfile))
+            profile = analyze_runs(pairs)
+            assert profile["complete"], profile
+            assert profile["runs"][0]["pulls"] == 1
+            assert profile["runs"][1]["observed"]["seconds"] == 0
+            assert profile["runs"][2]["predicted"] is not None
             report = audit(pairs, explain="extra.bst")
             assert report["summary"]["pulls"] == 1
             assert report["summary"]["planned_cached"] == 2

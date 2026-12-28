@@ -42,7 +42,7 @@ def _action(node, state, cold, retry_failed):
     return "unknown"
 
 
-def _requirements(graph, targets, deps, cold, retry_failed):
+def requirements(graph, targets, deps, cold, retry_failed, *, pulled=()):
     # A cached artifact can still need runtime dependencies when staged.
     # Model those two milestones separately. Only the artifact task costs time.
     adjacency = graph.adjacency()
@@ -60,7 +60,8 @@ def _requirements(graph, targets, deps, cold, retry_failed):
         name, runtime, parent, via = queue.popleft()
         if name not in rows:
             state = graph.cache_state[name] if graph.cache_state is not None else None
-            action = _action(graph.nodes[name], state, cold, retry_failed)
+            # A successful remote hit satisfies the artifact, but consumers still stage its runtime closure.
+            action = "pull" if name in pulled else _action(graph.nodes[name], state, cold, retry_failed)
             rows[name] = {
                 "key": graph.nodes[name]["key"],
                 "state": state,
@@ -138,7 +139,7 @@ def plan(graph, targets=None, *, deps="run", cold=False, retry_failed=False, his
         raise ValueError("No cache observations. Capture with bst-snapshot --cache-state or simulate with --cold")
     if jobs is not None and (jobs < 1 or history is None):
         raise ValueError("--jobs requires --build-history and a positive worker count")
-    rows, tasks = _requirements(graph, targets, deps, cold, retry_failed)
+    rows, tasks = requirements(graph, targets, deps, cold, retry_failed)
     order, _ = _schedule(tasks, {})
     groups = {action: [] for action in ("build", "cached", "blocked", "unknown")}
     for name in order:
@@ -199,9 +200,19 @@ def configure(parser):
     inputs = parser.add_mutually_exclusive_group()
     inputs.add_argument("--snapshot", metavar="FILE", help="Use saved cache observations (- reads stdin)")
     inputs.add_argument("--from-plan", metavar="FILE", help="Compare a saved JSON plan with --actual")
+    inputs.add_argument(
+        "--run",
+        dest="runs",
+        nargs=2,
+        metavar=("SNAPSHOT", "LOG"),
+        action="append",
+        help="Analyze a pre-build snapshot and scheduler log, repeat oldest first for rerun comparisons",
+    )
     planning_arguments(parser)
     parser.add_argument(
-        "--check", action="store_true", help="Exit 1 for pending work, or for discrepancies with --actual"
+        "--check",
+        action="store_true",
+        help="Exit 1 for pending work, --actual discrepancies or incomplete --run evidence",
     )
     project_arguments(parser)
 
@@ -217,7 +228,9 @@ def planning_arguments(parser):
     parser.add_argument("--cold", action="store_true", help="Simulate an empty artifact cache")
     parser.add_argument("--retry-failed", action="store_true", help="Count failed artifacts as retry candidates")
     parser.add_argument("--build-history", metavar="FILE", help="Estimate work from successful job times")
-    parser.add_argument("--jobs", "-j", type=positive_int, help="Simulate N parallel element builds using history")
+    parser.add_argument(
+        "--jobs", "-j", type=positive_int, help="Simulate N workers, or supply actual builder capacity with --run"
+    )
 
 
 def predict(args):
@@ -297,6 +310,26 @@ def saved_plan(args):
 
 
 def run(args):
+    if args.runs:
+        from .build_timing import analyze_runs, render_timing
+
+        if args.actual or args.directory or args.option:
+            raise ValueError("--run cannot use --actual or live project options")
+        report = analyze_runs(
+            args.runs,
+            targets=args.targets,
+            deps=args.deps or "run",
+            cold=args.cold,
+            retry_failed=args.retry_failed,
+            jobs=args.jobs,
+            history=read_history(args.build_history) if args.build_history else None,
+        )
+        print(
+            json.dumps(report, ensure_ascii=False, indent=2, sort_keys=True)
+            if args.format == "json"
+            else render_timing(report)
+        )
+        return int(args.check and not report["complete"])
     if args.actual and not (args.snapshot or args.from_plan):
         raise ValueError("--actual requires a pre-build --snapshot or --from-plan")
     if args.actual == args.snapshot == "-":

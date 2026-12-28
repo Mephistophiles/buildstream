@@ -21,6 +21,7 @@ They share the `bst_tree` Python package and snapshot formats. See the
 | Analyze consumers and simulate removals | [`bst-impact`](README.md#impact-analysis-and-removal-simulation) | Live and offline queries, in-memory edits, snapshot comparisons, text and JSON available. |
 | [Find expensive dependencies](README.md#finding-expensive-dependencies) | `bst-optimize` | Strict key propagation, exclusive cold work, alternative paths, combined edits and [historical rankings](README.md#recurring-rebuild-costs). |
 | [Audit cache efficiency](README.md#auditing-cache-efficiency) | `bst-cache-audit` | Pre-build cache coverage, remote pulls, key changes and repeated job time. |
+| [Analyze build time](README.md#analyzing-build-time-across-runs) | `bst-plan --run` | Observed and predicted critical paths, wall intervals, worker capacity, ranked savings and rerun checks. |
 | [Plan local builds](README.md#planning-local-builds) | `bst-plan`, `bst-build-history` | Live and saved cache states, cold simulation, critical path and parallel estimates. |
 | Inspect graph paths and select rebuild candidates | `bst-rdeps`, `bst-path`, `bst-paths`, `bst-chains`, `bst-rebuild-select` | Available. Rebuild selection reports candidates and does not execute a build. |
 | Inspect inputs, sources, artifacts and sizes | `bst-inputs`, `bst-source-files`, `bst-artifact-files`, `bst-du` | Available. Validate live project behavior and existing integrations. |
@@ -170,10 +171,14 @@ They share the `bst_tree` Python package and snapshot formats. See the
 
 ## P11 — Build time analysis
 
-- [ ] Compare estimated and observed critical paths across repeated builds.
-- [ ] Separate dependency delays, worker contention and cache transfers where
-  the scheduler log provides enough evidence. Report unknown intervals.
-- [ ] Rank potential time savings and validate recommendations against reruns.
+- [x] [Compare predictions with observed critical paths](README.md#analyzing-build-time-across-runs)
+  over ordered snapshot/log pairs. Only train on prior complete runs.
+- [x] Separate dependency readiness, waits at builder capacity, successful
+  pulls and overlapping work with [timestamped logs](examples/timing.conf).
+  Leave unexplained intervals and unavailable measurements explicit.
+- [x] Rank single-job savings with alternative critical paths. Compare each
+  recommendation with the next equivalent run. Check the ranking against
+  independent replays on randomized graphs and exercise live repeated builds.
 
 ## P12 — Snapshot storage and memory
 

@@ -17,14 +17,13 @@ import json
 import re
 from bisect import bisect_left
 from collections import Counter, defaultdict
-from pathlib import Path
 
 from bst_tools_core.cli import positive_int
 
-from .build_log import compare_log, read_log
+from .build_log import compare_log, paired_runs
 from .cli_common import command
 from .explain import build_inputs
-from .model import DETAIL_FIELDS, read_snapshot, same_value, snapshot_window
+from .model import DETAIL_FIELDS, same_value, snapshot_window
 from .plan import plan
 
 
@@ -147,25 +146,8 @@ def _collect(pairs, deps, explain):
     runs = []
     keys = defaultdict(set)
     previous = None
-    seen_logs = set()
-    for snapshot, path in pairs:
-        if path != "-":
-            info = Path(path).stat()
-            identity = info.st_dev, info.st_ino
-        else:
-            identity = "-"
-        if identity in seen_logs:
-            raise ValueError(f"Duplicate input log: {path}")
-        seen_logs.add(identity)
+    for snapshot, path, graph, log in paired_runs(pairs):
         try:
-            graph = read_snapshot(snapshot)
-            if graph.metadata.get("strict") is not True:
-                raise ValueError("Strict snapshot required")
-            if previous is not None and any(
-                not same_value(previous.metadata.get(k), graph.metadata.get(k)) for k in ("bst_version", "options")
-            ):
-                raise ValueError("BuildStream version or project options differ")
-            log = read_log(path)
             run = _observe(graph, previous, log, deps, explain)
         except (ValueError, OSError) as exc:
             raise ValueError(f"{snapshot} / {path}: {exc}") from exc
