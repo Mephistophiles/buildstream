@@ -18,6 +18,7 @@ import re
 from bisect import bisect_left
 from collections import Counter, defaultdict
 
+from bst_tools.core import cli
 from bst_tools.core.cli import positive_int
 
 from .build_log import compare_log, paired_runs
@@ -381,18 +382,14 @@ def configure(parser):
         metavar=("SNAPSHOT", "LOG"),
         help="One strict snapshot and its main log, oldest first (repeatable, - reads one log from stdin)",
     )
-    parser.add_argument(
-        "--deps", choices=("run", "all", "none", "build"), default="run", help="Same selection used by bst build"
-    )
+    cli.dependency_option(parser, "run", help="Same selection used by bst build")
     parser.add_argument("--days", type=positive_int, help="Look back N days from the last YYYY-MM-DD-prefixed snapshot")
     parser.add_argument("--explain", metavar="ELEMENT", help="Show key changes, local inputs and scheduler events")
     size = parser.add_mutually_exclusive_group()
     size.add_argument("--top", type=positive_int, default=10, help="Limit ranked keys (default: 10)")
     size.add_argument("--all", action="store_true", help="Rank all repeated keys")
-    parser.add_argument("--format", choices=("text", "json"), default="text")
-    parser.add_argument(
-        "--check", action="store_true", help="Exit 1 for repeats, conflicting cache evidence or incomplete results"
-    )
+    cli.output_options(parser)
+    cli.check_argument(parser, "repeats, conflicting cache evidence or incomplete results")
 
 
 def run(args):
@@ -400,7 +397,7 @@ def run(args):
         args.runs, days=args.days, deps=args.deps, explain=args.explain, limit=None if args.all else args.top
     )
     print(json.dumps(result, ensure_ascii=False, indent=2, sort_keys=True) if args.format == "json" else render(result))
-    return 1 if args.check and result["issues"] else 0
+    return cli.check_status(args, lambda: result["issues"])
 
 
 def main(argv=None):

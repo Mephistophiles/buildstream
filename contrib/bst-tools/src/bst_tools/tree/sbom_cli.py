@@ -17,6 +17,7 @@ import json
 import sys
 from contextlib import ExitStack
 
+from bst_tools.core import cli
 from bst_tools.core.cli import positive_int
 from bst_tools.elf.analysis import MAX_CONTEXTS, MAX_ELF_SIZE, load_profile
 
@@ -116,8 +117,8 @@ def configure(parser):
         "--needed", metavar="NAME", help="Search for an exact ELF requirement, including unresolved ones"
     )
     query.add_argument("--baseline", metavar="JSON", help="Compare against a saved bst-sbom JSON report")
-    parser.add_argument("--check", action="store_true", help="With --baseline, exit 1 for new unresolved requirements")
-    parser.add_argument("--format", choices=("text", "json", "spdx-json"), default="text")
+    cli.check_argument(parser, "new unresolved requirements (requires --baseline)")
+    cli.output_options(parser, ("text", "json", "spdx-json"))
 
 
 def render_comparison(diff):
@@ -324,7 +325,7 @@ def run(args):
     if args.baseline:
         diff = report["comparison"] = compare(baseline, report)
         if args.check:
-            status = 2 if diff["gaps"] else int(bool(diff["requirements"]["new_unresolved"]))
+            status = cli.check_status(args, lambda: diff["requirements"]["new_unresolved"], incomplete=bool(diff["gaps"]))
     if spdx:
         report = export_spdx(report)
     print(render(report) if args.format == "text" else json.dumps(report, indent=2, sort_keys=True))

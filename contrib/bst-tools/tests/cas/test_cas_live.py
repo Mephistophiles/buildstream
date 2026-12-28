@@ -104,6 +104,21 @@ def test_real_buildstream_cas_shared_between_tools(tmp_path, monkeypatch, capsys
     assert diff(["-C", str(project), "--check", "--format", "json", "one.bst", "two.bst"]) == 0
     report = json.loads(capsys.readouterr().out)
     assert report["may_fetch"] and not report["changes"]
+    # Compare legacy and standalone commands on warm, auto-discovered CAS trees.
+    shared = ["--cas-index", str(database)]
+    for alias, standalone, defaults, query in (
+        ("blame", blame, ["--cas"], ["config.txt", "product.bst"]),
+        ("find", blame, ["--cas", "--glob"], ["config.txt", "product.bst"]),
+        ("grep", grep, ["--in", "artifacts"], ["needle", "one.bst"]),
+        ("elf", elf, ["--cas"], ["one.bst"]),
+    ):
+        options = ["-C", str(project), "--json"]
+        assert cas_cli([*shared, alias, *options, *query]) == 0
+        actual = capsys.readouterr()
+        if alias == "find":
+            query = ["*/config.txt", "product.bst"]
+        assert standalone([*shared, *defaults, *options, *query]) == 0
+        assert capsys.readouterr() == actual
     scan_database = tmp_path / "whole-cache.sqlite3"
     assert cas_cli(["--cas-index", str(scan_database), "index-cache", "--json"]) == 0
     scan = json.loads(capsys.readouterr().out)

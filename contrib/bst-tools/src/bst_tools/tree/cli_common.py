@@ -13,21 +13,8 @@
 #
 """Argument parsing and exit-status handling shared by the command entry points."""
 
-import argparse
-import sys
-
+from bst_tools.core import cli
 from bst_tools.core.cli import positive_float, positive_int
-
-
-def option_argument(parser, *flags):
-    parser.add_argument(
-        *flags,
-        nargs=2,
-        action="append",
-        default=[],
-        metavar=("NAME", "VALUE"),
-        help="BuildStream project option; repeatable",
-    )
 
 
 def capture_limits(parser):
@@ -56,39 +43,22 @@ def project_limits(parser):
 
 
 def project_arguments(parser, *, formats=("text", "json"), default_format="text"):
-    parser.add_argument("-C", "--directory", help="BuildStream project directory (default: current directory)")
-    option_argument(parser, "-o", "--option")
+    cli.project_options(parser)
     project_limits(parser)
-    parser.add_argument(
-        "--format",
-        choices=formats,
-        default=default_format,
-        help=f"Output format (default: {default_format})",
-    )
+    cli.output_options(parser, formats, default=default_format)
 
 
 def command(prog, configure, handler, argv=None, *, intermixed=False):
-    parser = argparse.ArgumentParser(prog=prog)
+    parser = cli.argument_parser(prog)
     configure(parser)
     parse = parser.parse_intermixed_args if intermixed else parser.parse_args
     args = parse(argv)
-    try:
-        return handler(args)
-    except (OSError, ValueError) as error:
-        print(f"{prog}: {error}", file=sys.stderr)
-        return 2
-    except KeyboardInterrupt:
-        return 130
+    return cli.invoke(prog, lambda: handler(args))
 
 
 def planning_arguments(parser):
     parser.add_argument("--actual", metavar="LOG", help="Compare a pre-build prediction with one bst --log-file log")
-    parser.add_argument(
-        "--deps",
-        "-d",
-        choices=("run", "build", "all", "none"),
-        help="Initial bst build dependency selection (default: run)",
-    )
+    cli.dependency_option(parser, None, help="Initial bst build dependency selection (default: run)")
     parser.add_argument("--cold", action="store_true", help="Simulate an empty artifact cache")
     parser.add_argument("--retry-failed", action="store_true", help="Count failed artifacts as retry candidates")
     parser.add_argument("--build-history", metavar="FILE", help="Estimate work from successful job times")

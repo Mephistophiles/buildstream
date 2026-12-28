@@ -13,8 +13,10 @@
 #
 """Capture a live BuildStream graph or convert a portable snapshot offline."""
 
+from bst_tools.core import cli
+
 from .adapter import capture
-from .cli_common import capture_limits, command, option_argument
+from .cli_common import capture_limits, command
 from .model import read_snapshot, write_snapshot
 from .storage import FORMATS
 
@@ -24,16 +26,12 @@ def configure_parser(parser):
     parser.add_argument(
         "targets", nargs="*", metavar="TARGET", help="Element names, including junction-qualified names"
     )
-    parser.add_argument("-C", "--directory", help="BuildStream project directory (default: current directory)")
-    option_argument(parser, "--option")
+    cli.project_options(parser, output_file=True)
     parser.add_argument(
         "--from-snapshot", metavar="FILE", help="Validate and convert a snapshot offline (- reads stdin)"
     )
-    parser.add_argument(
-        "--format",
-        choices=FORMATS,
-        help="Storage format (default: gzip for .gz, packed for .bstsnap, JSON otherwise)",
-    )
+    cli.output_options(parser, FORMATS, default=None,
+                       help="Storage format (default: gzip for .gz, packed for .bstsnap, JSON otherwise)")
     parser.add_argument(
         "-o",
         "--output",

@@ -13,16 +13,15 @@
 #
 """CLI for live artifact refs or offline checkout archives."""
 
-import argparse
 import json
-import os
 import sys
 from bst_tools import artifacts
+from bst_tools.core import cli
 from bst_tools.core.cli import positive_float, positive_int, require_tui
 
 
 def parser():
-    sub = argparse.ArgumentParser(
+    sub = cli.argument_parser(
         prog="bst-diff",
         description="Compare artifact refs or two saved checkout tar archives, without builds or integration. Live checkout may fetch data.",
         epilog="Examples: bst-diff PROJECT/ELEMENT/OLD_KEY app.bst -C /project --tui; "
@@ -33,20 +32,12 @@ def parser():
     artifacts.cas_arguments(sub)
     sub.add_argument("--cas-trees", action="store_true", help="Compare two local files-tree HASH/SIZE digests without bst")
     sub.add_argument("--archives", action="store_true", help="Compare two local checkout tar archives without bst")
-    sub.add_argument("-C", "--directory", help="Project directory for live artifact checkout")
-    sub.add_argument(
-        "--option",
-        nargs=2,
-        action="append",
-        default=[],
-        metavar=("NAME", "VALUE"),
-        help="BuildStream project option; repeatable",
-    )
+    cli.project_options(sub)
     sub.add_argument(
         "--path", action="append", default=[], help="Limit comparison to an exact artifact-relative path; repeatable"
     )
     sub.add_argument("--all", action="store_true", help="Include unchanged entries")
-    sub.add_argument("--format", choices=("text", "json", "tui"), default="text", help="Output format (default: text)")
+    cli.output_options(sub, ("text", "json", "tui"))
     sub.add_argument(
         "--tui", dest="format", action="store_const", const="tui", help="Open the interactive file comparison"
     )
@@ -104,17 +95,8 @@ def parser():
         metavar="BYTES",
         help="Captured bytes per tool stream / diffoscope report limit (default: 1048576)",
     )
-    sub.add_argument(
-        "--color",
-        choices=("auto", "always", "never"),
-        default="auto",
-        help="Color text summaries (default: auto; respects NO_COLOR)",
-    )
-    sub.add_argument(
-        "--check",
-        action="store_true",
-        help="Exit 1 for selected file or analyzer differences; requested analyzer errors exit 2",
-    )
+    cli.color_argument(sub)
+    cli.check_argument(sub, "selected file or analyzer differences (requested analyzer errors exit 2)")
 
     return sub
 
@@ -212,34 +194,20 @@ def run(args):
             if args.format == "json":
                 print(json.dumps(report, ensure_ascii=False, indent=2, sort_keys=True))
             else:
-                color = args.color == "always" or (
-                    args.color == "auto" and sys.stdout.isatty() and "NO_COLOR" not in os.environ
-                )
-                print(render_artifacts(report, color=color))
+                print(render_artifacts(report, color=cli.use_color(args)))
                 for path, text in list(report.get("text_diffs", {}).items())[:5]:
                     lines = text.splitlines()
                     print("\n" + path + "\n" + "\n".join(lines[:60]))
                     if len(lines) > 60:
                         print("[Preview abbreviated; use --format json or --tui.]")
-        if has_analysis_errors(report):
-            return 2
-        return 1 if args.check and has_artifact_changes(report) else 0
+        return cli.check_status(args, lambda: has_artifact_changes(report), incomplete=has_analysis_errors(report))
     finally:
         session.close()
 
 
 def main(argv=None):
     args = parser().parse_intermixed_args(argv)
-    try:
-        return run(args)
-    except BrokenPipeError:
-        sys.stdout = open(os.devnull, "w")
-        return 0
-    except (OSError, ValueError) as error:
-        print(f"bst-diff: {error}", file=sys.stderr)
-        return 2
-    except KeyboardInterrupt:
-        return 130
+    return cli.invoke("bst-diff", lambda: run(args))
 
 
 if __name__ == "__main__":

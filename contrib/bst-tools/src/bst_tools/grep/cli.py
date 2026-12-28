@@ -17,12 +17,11 @@ import argparse
 import base64
 from contextlib import closing
 import json
-import os
 import shutil
 import sys
 
-from importlib.metadata import version
 from bst_tools import artifacts
+from bst_tools.core import cli
 from bst_tools.core.project import Project
 from .search import rg_arguments, search, validate
 
@@ -35,36 +34,21 @@ def nonnegative(value):
 
 
 def parser():
-    result = argparse.ArgumentParser(
+    result = cli.argument_parser(
         prog="bst-grep",
         description="Search BuildStream sources, resolved configuration or CAS artifact files, retaining element ownership.",
         epilog="Exit status: 0 matches, 1 no matches, 2 error/incomplete search, 130 interrupted. "
         "Source checkout may fetch missing sources; open workspaces are searched directly. "
         "Example: bst-grep --deps all -g '*.{c,h}' pthread app.bst",
     )
-    result.add_argument("--version", action="version", version=f"bst-grep {version('bst-tools')}")
-    result.add_argument("-C", "--directory", help="BuildStream project directory (default: current directory)")
-    result.add_argument(
-        "--option",
-        nargs=2,
-        action="append",
-        default=[],
-        metavar=("NAME", "VALUE"),
-        help="Set a project option; repeat as needed (strict mode)",
-    )
+    cli.project_options(result)
     result.add_argument(
         "--in",
         dest="area",
         choices=("sources", "config", "artifacts", "cached-sources"),
-
         help="Search sources, config, artifacts, or all local cached-sources (default: sources)",
     )
-    result.add_argument(
-        "--deps",
-        choices=("none", "run", "build", "all"),
-        default="none",
-        help="Use bst show dependency selection (default: none; build excludes targets)",
-    )
+    cli.dependency_option(result, "none")
     result.add_argument("-F", "--fixed-strings", action="store_true", help="Match literal text instead of a regex")
     result.add_argument("-i", "--ignore-case", action="store_true", help="Match without case sensitivity")
     result.add_argument("-w", "--word-regexp", action="store_true", help="Only match whole words")
@@ -85,14 +69,9 @@ def parser():
         metavar="NUM",
         help="Show NUM lines before/after matches; -A/-B override their respective side",
     )
-    result.add_argument("--json", action="store_true", help="Stream versioned JSON Lines, ending with a summary")
+    cli.output_options(result, ("text", "jsonl"))
     result.add_argument("--why", action="store_true", help="Show one shortest dependency path per applicable target")
-    result.add_argument(
-        "--color",
-        choices=("auto", "always", "never"),
-        default="auto",
-        help="Color text output (default: auto; respects NO_COLOR)",
-    )
+    cli.color_argument(result)
     result.add_argument(
         "pattern", metavar="PATTERN", help="Ripgrep regex or literal; use -- before leading '-' patterns"
     )
@@ -134,12 +113,10 @@ def highlight(record):
 
 class Output:
     def __init__(self, args):
-        self.json = args.json
+        self.json = args.format == "jsonl"
         self.why = args.why
         self.context = bool(args.context or args.before_context or args.after_context)
-        self.color = not args.json and (
-            args.color == "always" or (args.color == "auto" and sys.stdout.isatty() and "NO_COLOR" not in os.environ)
-        )
+        self.color = not self.json and cli.use_color(args)
         self.explained = set()
         self.previous = None
 
@@ -341,25 +318,16 @@ def run(args, output):
         return cached_sources(args, output, cas) if args.area == "cached-sources" else _run(args, output, cas)
 
 
-def main(argv=None):
-    args = parser().parse_args(argv)
+def execute(args):
     if args.before_context is None:
         args.before_context = args.context
     if args.after_context is None:
         args.after_context = args.context
-    output = Output(args)
-    try:
-        return run(args, output)
-    except BrokenPipeError:
-        # Avoid a second BrokenPipeError from stdout's interpreter-exit flush.
-        sys.stdout = open(os.devnull, "w")
-        return 0
-    except KeyboardInterrupt:
-        output.emit({"type": "error", "message": "Search interrupted; results are incomplete"})
-        return 130
-    except (OSError, ValueError) as error:
-        output.emit({"type": "error", "message": str(error)})
-        return 2
+    return cli.stream_command("bst-grep", args, Output(args), run, "Search")
+
+
+def main(argv=None):
+    return execute(parser().parse_args(argv))
 
 
 if __name__ == "__main__":

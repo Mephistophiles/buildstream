@@ -198,3 +198,61 @@ def test_wire_projection_matches_buildstream_proto(cas, database):
     root = cas.put(directory.SerializeToString())
     with Index(cas.directory, database) as index:
         assert index.tree(root)[0]["digest"] == body
+
+
+@pytest.mark.parametrize(
+    "tool,legacy,canonical,expected",
+    [
+        ("blame", ["blame", "--json", "/data.txt"], ["--cas", "--format", "jsonl", "/data.txt"], 0),
+        ("blame", ["--json", "find", "data*.txt"], ["--cas", "--jsonl", "--glob", "*/data*.txt"], 0),
+        ("blame", ["find", "usr/lib/*.so"], ["--cas", "--glob", "/usr/lib/*.so"], 0),
+        ("blame", ["find", "absent"], ["--cas", "--glob", "*/absent"], 1),
+        ("grep", ["grep", "--json", "-F", "needle"], ["--in", "artifacts", "--jsonl", "-F", "needle"], 0),
+        ("grep", ["grep", "-F", "no matches"], ["--in", "artifacts", "-F", "no matches"], 1),
+        ("elf", ["--json", "elf", "--check"], ["--cas", "--format", "json", "--check"], 1),
+    ],
+)
+def test_legacy_and_direct_output_match(cas, tmp_path, project, monkeypatch, capsys, tool, legacy, canonical, expected):
+    from importlib import import_module
+    from bst_tools.cas.cli import main as legacy_main
+
+    target = import_module("bst_tools." + tool + ".cli")
+    monkeypatch.setattr(target, "Project", project)
+    if tool == "elf":
+        binary = cas.put(Path("/bin/true").read_bytes())
+        tree = cas.tree(files=[("app", binary, True)])
+    else:
+        body = cas.put(b"needle\n")
+        lib = cas.tree(files=[("demo.so", body, False)])
+        usr = cas.tree(directories=[("lib", lib)])
+        tree = cas.tree(files=[("data.txt", body, False)], directories=[("usr", usr)])
+    project.roots = {"one.bst": tree}
+
+    # Test with no bst-* programs on PATH. Only real ripgrep is needed for content search.
+    if tool == "grep":
+        (tmp_path / "rg").symlink_to(shutil.which("rg"))
+    (tmp_path / "bst").symlink_to("/bin/false")
+    monkeypatch.setenv("PATH", str(tmp_path))
+    monkeypatch.setenv("BST_CAS_DIRECTORY", str(cas.directory))
+    monkeypatch.setattr(subprocess, "call", lambda *a, **k: pytest.fail("unexpected CLI subprocess"))
+    assert legacy_main(["--cas-index", str(tmp_path / "a.db"), *legacy, "product.bst"]) == expected
+    previous = capsys.readouterr()
+    assert target.main(["--cas-index", str(tmp_path / "b.db"), *canonical, "product.bst"]) == expected
+    assert previous == capsys.readouterr()
+    if "find" in legacy and "data*.txt" in legacy:
+        assert json.loads(previous.out.splitlines()[0])["path"] == "/data.txt"
+
+
+def test_legacy_missing_blob_stays_incomplete(cas, database, project, monkeypatch, capsys):
+    from bst_tools.blame import cli as blame
+    from bst_tools.cas.cli import main
+
+    monkeypatch.setattr(blame, "Project", project)
+    monkeypatch.setattr(shutil, "which", lambda name: "/bin/false" if name == "bst" else None)
+    cas.path(project.roots["one.bst"]).unlink()
+    args = ["--cas-directory", str(cas.directory), "--cas-index", str(database)]
+    assert main([*args, "find", "data.txt", "product.bst", "--json"]) == 2
+    result = capsys.readouterr()
+    assert blame.main([*args, "--jsonl", "--glob", "*/data.txt", "product.bst"]) == 2
+    assert result == capsys.readouterr()
+    assert not json.loads(result.out)["coverage"]["complete"]

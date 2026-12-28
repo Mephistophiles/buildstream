@@ -49,6 +49,13 @@ def run_tool(name, *args, input=None):
 for command in sorted(scripts):
     help_result = run_tool(command, "--help")
     assert help_result.returncode == 0, (command, help_result.stderr)
+    version_result = run_tool(command, "--version")
+    assert version_result.returncode == 0, (command, version_result.stderr)
+    assert version_result.stdout.strip() == f"{command} {distribution('bst-tools').version}", command
+    if command not in ("bst-browse", "bst-review"):
+        assert "--json" in help_result.stdout and "--format" in help_result.stdout, command
+    if "--option " in help_result.stdout and command not in ("bst-snapshot", "bst-trace"):
+        assert "-o " in help_result.stdout or "-o," in help_result.stdout, command
 
 for argv, extra in [
     (["bst-cas", "stats", "--json"], "cas"),
@@ -79,6 +86,8 @@ with tempfile.TemporaryDirectory() as temporary:
     owners = run_tool("bst-blame", "--archive", "a", archives[0], "--archive", "b", archives[1], "--diff", "--json", "config")
     assert owners.returncode == 0, owners
     assert json.loads(owners.stdout.splitlines()[0])["content_comparison"] == "different"
+    legacy = run_tool("bst-cas", "--json", "blame", "--archive", "a", archives[0], "--archive", "b", archives[1], "--diff", "config")
+    assert (legacy.returncode, legacy.stdout, legacy.stderr) == (0, owners.stdout, owners.stderr)
     inventory = run_tool("bst-sbom", "--image", archives[0], "--format", "json")
     assert inventory.returncode == 0, inventory.stderr
     assert json.loads(inventory.stdout)["files"][0]["path"] == "/config"

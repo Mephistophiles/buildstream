@@ -15,6 +15,8 @@
 
 import json
 
+from bst_tools.core import cli
+
 from .adapter import capture
 from .build_history import read_history
 from .build_log import compare_log, read_log
@@ -41,11 +43,7 @@ def configure(parser):
         help="Analyze a pre-build snapshot and scheduler log, repeat oldest first for rerun comparisons",
     )
     planning_arguments(parser)
-    parser.add_argument(
-        "--check",
-        action="store_true",
-        help="Exit 1 for pending work, --actual discrepancies or incomplete --run evidence",
-    )
+    cli.check_argument(parser, "pending work, --actual discrepancies or incomplete --run evidence")
     project_arguments(parser)
 
 
@@ -115,7 +113,7 @@ def run(args):
             if args.format == "json"
             else render_timing(report)
         )
-        return int(args.check and not report["complete"])
+        return cli.check_status(args, lambda: not report["complete"])
     if args.actual and not (args.snapshot or args.from_plan):
         raise ValueError("--actual requires a pre-build --snapshot or --from-plan")
     if args.actual == args.snapshot == "-":
@@ -133,7 +131,7 @@ def run(args):
             print(render(report))
         if args.actual:
             print(render_actual(report["actual"]))
-    return 1 if args.check and changed else 0
+    return cli.check_status(args, lambda: changed)
 
 
 def main(argv=None):

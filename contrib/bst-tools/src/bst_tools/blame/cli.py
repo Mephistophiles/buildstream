@@ -13,22 +13,20 @@
 #
 """Find owning artifacts, report coverage, and optionally compare overlapping files."""
 
-import argparse
 import json
-import os
 import shlex
 import shutil
 import sys
 
-from importlib.metadata import version
 from .content import compare, describe
 from .index import collect, normalize_path
 from bst_tools import artifacts
+from bst_tools.core import cli
 from bst_tools.core.project import Project
 
 
 def parser():
-    result = argparse.ArgumentParser(
+    result = cli.argument_parser(
         prog="bst-blame",
         description="Find which local BuildStream artifacts contain a path, with dependency paths to their owners.",
         epilog="Example: bst-blame /usr/lib/libc++.so product.bst. "
@@ -36,22 +34,8 @@ def parser():
         "Default inspection does not pull artifacts or run builds. "
         "Optional content comparison exports artifacts and may retrieve missing data.",
     )
-    result.add_argument("--version", action="version", version=f"bst-blame {version('bst-tools')}")
-    result.add_argument("-C", "--directory", help="BuildStream project directory (default: current directory)")
-    result.add_argument(
-        "--option",
-        nargs=2,
-        action="append",
-        default=[],
-        metavar=("NAME", "VALUE"),
-        help="Set a project option; repeat as needed (strict mode)",
-    )
-    result.add_argument(
-        "--deps",
-        choices=("none", "run", "build", "all"),
-        default="all",
-        help="Dependency selection (default: all; build excludes targets)",
-    )
+    cli.project_options(result)
+    cli.dependency_option(result, "all")
     result.add_argument("--glob", action="store_true", help="Interpret PATH as a case-sensitive shell-style pattern")
     result.add_argument(
         "--duplicates",
@@ -69,10 +53,8 @@ def parser():
     result.add_argument(
         "--commands", action="store_true", help="Show commands to inspect each owner's config, sources or artifact"
     )
-    result.add_argument(
-        "--json", action="store_true", help="Emit versioned JSON Lines with ownership records and a coverage summary"
-    )
-    result.add_argument("--color", choices=("auto", "always", "never"), default="auto")
+    cli.output_options(result, ("text", "jsonl"))
+    cli.color_argument(result)
     result.add_argument(
         "path", metavar="PATH", help="Artifact-root path, e.g. /usr/lib/libc++.so; leading / is optional"
     )
@@ -92,10 +74,8 @@ def safe(value):
 
 class Output:
     def __init__(self, args):
-        self.json = args.json
-        self.color = not args.json and (
-            args.color == "always" or (args.color == "auto" and sys.stdout.isatty() and "NO_COLOR" not in os.environ)
-        )
+        self.json = args.format == "jsonl"
+        self.color = not self.json and cli.use_color(args)
 
     def emit(self, record):
         if self.json:
@@ -164,6 +144,9 @@ class Output:
 
 def _run(args, output, cas):
     pattern = normalize_path(args.path)
+    if args.glob and args.path.startswith("*/"):
+        # An unanchored basename glob also matches a file in the artifact root.
+        pattern = pattern[1:]
     archives = artifacts.archive_inputs(args.archive)
     if archives:
         if args.targets or args.directory or args.option or args.commands or args.deps != "all":
@@ -205,20 +188,12 @@ def run(args, output):
         return _run(args, output, cas)
 
 
+def execute(args):
+    return cli.stream_command("bst-blame", args, Output(args), run, "Inspection")
+
+
 def main(argv=None):
-    args = parser().parse_args(argv)
-    output = Output(args)
-    try:
-        return run(args, output)
-    except BrokenPipeError:
-        sys.stdout = open(os.devnull, "w")
-        return 0
-    except KeyboardInterrupt:
-        output.emit({"type": "error", "message": "Inspection interrupted; results are incomplete"})
-        return 130
-    except (OSError, ValueError) as error:
-        output.emit({"type": "error", "message": str(error)})
-        return 2
+    return execute(parser().parse_args(argv))
 
 
 if __name__ == "__main__":

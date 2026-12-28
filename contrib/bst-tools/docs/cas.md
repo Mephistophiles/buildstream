@@ -50,11 +50,11 @@ bst-cas grep 'needle' product.bst
 bst-cas elf product.bst --path /usr/bin/app --json
 ```
 
-These wrappers run the corresponding installed `bst-blame`, `bst-grep`, or
-`bst-elf` command from PATH and preserve its arguments, output and exit status.
-They derive the CAS location automatically, with this precedence:
+The [compatibility aliases](cli.md#migrating-bst-cas-commands) share the
+`bst-blame`, `bst-grep` and `bst-elf` handlers in process. They preserve command
+output and exit status. Automatic discovery uses the following precedence.
 
-1. `bst-cas --cas-directory DIR ...`.
+1. `--cas-directory DIR` after the subcommand, then the global value before it.
 2. `BST_CAS_DIRECTORY`.
 3. `cachedir` in `$XDG_CONFIG_HOME/buildstream2.conf`, falling back to
    `buildstream.conf` only if the versioned file does not exist; CAS is `cachedir/cas`.
@@ -63,9 +63,11 @@ They derive the CAS location automatically, with this precedence:
 Configuration paths support `~` and environment variables. Invalid configuration
 is an error, not a silent fallback to another cache. If you run BuildStream with
 an explicit non-default `--config` file, supply `--cas-directory` for that cache.
-The wrappers do not build, pull artifacts or modify the BuildStream cache.
+Local CAS queries do not build, pull artifacts or modify the BuildStream cache.
 `--cas-index` is optional: the derived SQLite index uses its existing default.
-Global wrapper options go before the subcommand; tool options follow it.
+Place tool options after the subcommand. Use `--json` on either side to
+select one document for index operations and ELF, or JSON Lines for grep,
+blame and project-scoped find.
 
 Automatic discovery also applies to `bst-cas index/find/stats/prune` and
 `bst-grep --in artifacts`. `bst-cas find NAME` searches **previously indexed metadata only**.
@@ -116,8 +118,8 @@ bst-cas stats
 ```
 
 Each consumer also accepts `--cas-directory DIR --cas-index FILE`. CAS mode is
-opt-in through the wrappers, directory flag or `BST_CAS_DIRECTORY` (artifact
-search in `bst-grep` always uses CAS). The SQLite file path
+enabled by `--cas`, a compatibility alias, the directory flag or
+`BST_CAS_DIRECTORY`. Artifact search in `bst-grep` uses CAS by default. The SQLite file path
 alone does not enable it. The pipx installer includes CAS support by default.
 
 Discovery reads BuildStream 2 user configuration without importing private

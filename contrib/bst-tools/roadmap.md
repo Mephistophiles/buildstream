@@ -6,7 +6,8 @@ the evidence behind this plan. Checked items have shipped on the branch.
 
 P21 delivers a single wheel with 32 standalone executables and the supported
 Python API. P22 shares artifact access across commands. P23 integrates ELF,
-SBOM, usage and artifact review. P24 aligns the CLI and wrappers.
+SBOM, usage and artifact review. P24 shares CLI options and keeps the
+legacy CAS commands as in-process aliases.
 
 | Order | Outcome | Depends on |
 | --- | --- | --- |
@@ -19,7 +20,7 @@ SBOM, usage and artifact review. P24 aligns the CLI and wrappers.
 | P21 · complete | Consolidate seven distributions into `contrib/bst-tools` | P19 import checks and P20 baselines |
 | P22 · complete | Share inventory, ownership and CAS reads | P21 |
 | P23 · complete | Connect ELF, SBOM, usage and artifact review | P22 |
-| P24 · CLI consistency | Align options and retire redundant wrappers safely | P21–P23 |
+| P24 · complete | Unify CLI options and preserve legacy CAS commands | P21–P23 |
 
 Keep [standalone commands](README.md#commands), [API v1](API.md), existing
 report contracts and snapshot versions 1–3. New evidence is opt-in. Avoid
@@ -204,18 +205,23 @@ uses explicit files-tree digests without resolving a live owner.
 
 ## P24 — Consistent CLI and wrapper migration
 
-- [ ] Align project options, output selection, checks and diagnostics where
+- [x] Align project options, output selection, checks and diagnostics where
   semantics agree. Preserve the difference between BuildStream `--deps`
   selection and graph `--scope`, and between JSON Lines and JSON documents.
-- [ ] Route `bst-cas blame`, `elf`, `grep`, `grep-sources` and project-scoped
+- [x] Route `bst-cas blame`, `elf`, `grep`, `grep-sources` and project-scoped
   `find` through shared implementations. Preserve automatic CAS discovery,
   glob normalization, output and exit status. Keep index-only `find`,
   `index`, `index-cache`, `stats` and `prune`.
-- [ ] Publish a migration table and test legacy invocations in CI before
+- [x] Publish a migration table and test legacy invocations in CI before
   deprecating aliases. Document compatibility windows before removal.
 
-**Done when** equivalent invocations share one implementation without
-spawning sibling CLI processes, and scripts can migrate with tested examples.
+**Verified** — [headless wheel checks](tests/core/headless_smoke.py) cover
+help and version output for every command. [Report contracts](tests/tree/test_contracts.py)
+check JSON aliases. [Consumer tests](tests/cas/test_consumers.py),
+[cached source searches](tests/cas/test_cache.py) and the
+[live CAS test](tests/cas/test_cas_live.py) compare legacy and standalone
+invocations. The [migration table and compatibility window](docs/cli.md#migrating-bst-cas-commands)
+document the supported spellings. No alias is deprecated.
 
 ## Deferred
 

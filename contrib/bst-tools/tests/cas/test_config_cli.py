@@ -54,17 +54,33 @@ def test_empty_xdg_defaults(configuration, monkeypatch):
     assert cas_directory() == str(Path.home() / '.cache/cas')
 
 
-@pytest.mark.parametrize('tool, extra', [('blame', []), ('grep', ['--in', 'artifacts']), ('elf', []), ('grep-sources', ['--in', 'cached-sources'])])
-def test_wrapper_preserves_arguments_and_exit(configuration, monkeypatch, tool, extra):
-    import bst_tools.cas.cli as cli
-    monkeypatch.setattr(cli.shutil, 'which', lambda name: '/bin/' + name)
-    def call(argv, env):
-        assert argv == ['/bin/bst-' + ('grep' if tool == 'grep-sources' else tool), *extra, '--json', 'needle with spaces', 'product.bst', '--deps', 'run']
-        assert env['BST_CAS_DIRECTORY'] == str(configuration / 'cache/buildstream/cas')
-        assert env['BST_CAS_INDEX'] == str(configuration / 'db')
-        return 2
-    monkeypatch.setattr(cli.subprocess, 'call', call)
-    assert main(['--cas-index', str(configuration / 'db'), tool, '--json', 'needle with spaces', 'product.bst', '--deps', 'run']) == 2
+@pytest.mark.parametrize("tool", ["blame", "grep", "elf", "grep-sources"])
+def test_alias_discovery_and_argument_boundaries(configuration, monkeypatch, tool):
+    import os
+    from importlib import import_module
+
+    target = import_module("bst_tools." + ("grep" if tool == "grep-sources" else tool) + ".cli")
+    received = []
+    monkeypatch.setattr(target, "execute", lambda args: received.append(args) or 130)
+    before = dict(os.environ)
+    db = str(configuration / "db")
+    args = ["--json", "--cas-index", db, tool, "--deps", "run", "--", "-dash with spaces", "product.bst"]
+    if tool == "elf":
+        args = ["--json", "--cas-index", db, tool, "product.bst", "--path", "/path with spaces", "--deps", "run"]
+    assert main(args) == 130
+    (request,) = received
+    assert request.cas_directory == str(configuration / "cache/buildstream/cas")
+    assert request.cas_index == db and request.deps == "run"
+    assert request.format == ("json" if tool == "elf" else "jsonl")
+    assert request.targets == ["product.bst"]
+    if tool == "elf":
+        assert request.path == ["/path with spaces"]
+    elif tool == "blame":
+        assert request.path == "-dash with spaces"
+    else:
+        assert request.pattern == "-dash with spaces"
+        assert request.area == ("cached-sources" if tool == "grep-sources" else "artifacts")
+    assert dict(os.environ) == before
 
 
 def test_discovered_cache_with_real_index(configuration, capsys):
@@ -73,10 +89,13 @@ def test_discovered_cache_with_real_index(configuration, capsys):
     assert json.loads(capsys.readouterr().out)['query'] == 'stats'
 
 
-def test_missing_wrapper_tool(configuration, monkeypatch, capsys):
-    monkeypatch.setattr('bst_tools.cas.cli.shutil.which', lambda name: None)
-    assert main(['--json', 'blame', '/file', 'product.bst']) == 2
-    assert 'missing from PATH' in json.loads(capsys.readouterr().out)['error']
+def test_alias_help_and_invalid_usage_without_sibling_programs(configuration, monkeypatch, capsys):
+    monkeypatch.setenv("PATH", str(configuration))
+    for command in ("blame", "elf", "grep", "grep-sources"):
+        assert main([command, "--help"]) == 0
+        assert "--cas-directory" in capsys.readouterr().out
+        assert main([command, "--no-such-option"]) == 2
+        assert "usage:" in capsys.readouterr().err
 
 
 def test_filename_search_text_json_and_no_match(cas, database, capsys):
@@ -104,17 +123,23 @@ def test_stats_displays_actual_paths_and_index_scope(cas, database, capsys):
     assert 'Indexed trees: 0' in text and 'not all objects' in text
 
 
-def test_find_live_targets_uses_blame_and_forwards_options(configuration, monkeypatch):
-    import bst_tools.cas.cli as cli
-    monkeypatch.setattr(cli.shutil, 'which', lambda name: '/bin/' + name)
-    def call(argv, env):
-        assert argv == ['/bin/bst-blame', '--json', '--glob', '--deps', 'run',
-                        '-C', '/project', '--option', 'arch', 'arm64', '--', '*/libc++.so', 'product.bst']
-        assert env['BST_CAS_DIRECTORY'].endswith('/cache/buildstream/cas')
-        return 1
-    monkeypatch.setattr(cli.subprocess, 'call', call)
-    assert main(['find', 'libc++.so', 'product.bst', '--json', '--deps', 'run',
-                 '-C', '/project', '--option', 'arch', 'arm64']) == 1
+def test_project_find_options_and_override_precedence(configuration, monkeypatch):
+    from bst_tools.blame import cli as blame
+
+    received = []
+    monkeypatch.setattr(blame, "execute", lambda args: received.append(args) or 1)
+    monkeypatch.setenv("BST_CAS_DIRECTORY", str(configuration / "other"))
+    args = ["--cas-directory", "/first", "--cas-index", "/db1", "find", "libc++.so", "product.bst",
+            "--json", "--deps", "run", "-C", "/project", "--option", "arch", "arm64", "-o", "debug", "true",
+            "--cas-directory", "/second", "--cas-index", "/db2"]
+    assert main(args) == 1
+    (request,) = received
+    assert request.cas_directory == "/second" and request.cas_index == "/db2"
+    assert request.glob and request.path == "*/libc++.so" and request.targets == ["product.bst"]
+    assert request.format == "jsonl" and request.deps == "run" and request.directory == "/project"
+    assert request.option == [["arch", "arm64"], ["debug", "true"]]
+    assert main(["--cas-directory", "/first", "blame", "--cas-directory", "/last", "x", "product.bst"]) == 1
+    assert received[-1].cas_directory == "/last"
 
 
 def test_empty_index_help_and_text_errors(cas, database, capsys):
@@ -124,3 +149,17 @@ def test_empty_index_help_and_text_errors(cas, database, capsys):
     assert main([*args, 'find', '../lib']) == 2
     output = capsys.readouterr()
     assert not output.out and 'bst-cas:' in output.err
+
+
+def test_find_distinguishes_streams_and_index_documents(cas, database, capsys):
+    args = ["--cas-directory", str(cas.directory), "--cas-index", str(database)]
+    assert main([*args, "find", "absent", "--format", "json"]) == 1
+    assert json.loads(capsys.readouterr().out)["scope"] == "indexed-metadata-only"
+    assert main(["--format", "json", "stats", *args]) == 0
+    assert json.loads(capsys.readouterr().out)["index_path"] == str(database)
+    assert main([*args, "find", "absent", "--format", "jsonl"]) == 2
+    assert "--format json" in capsys.readouterr().err
+    assert main([*args, "find", "name", "target.bst", "--digest", "key"]) == 2
+    assert "--digest" in capsys.readouterr().err
+    assert main([*args, "grep", "--checkout", "pattern", "target.bst"]) == 2
+    assert "--checkout" in capsys.readouterr().err

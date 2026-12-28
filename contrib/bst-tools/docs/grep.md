@@ -208,8 +208,11 @@ followed. Results identify their tree with `origin: cas:HASH/SIZE`. This is an
 artifact search, not a persistent full-text index. Existing source/workspace and
 resolved-config searches remain live and are not cached by artifact digest.
 
+Use `--format jsonl` or `--jsonl` for JSON Lines. The original `--json`
+spelling selects the same stream.
+
 CAS paths can also be discovered automatically from BuildStream user configuration
-using `bst-cas grep ...`; see the [CAS wrapper guide](cas.md#search-without-configuring-cas-paths).
+using `bst-cas grep ...`; see the [CLI migration table](cli.md#migrating-bst-cas-commands).
 
 ## Search all locally cached sources
 
@@ -240,5 +243,5 @@ search directories; symlinks are omitted. CAS is read-only, while inventories
 are saved in the derived index. Regex/glob validation happens before scanning.
 Missing/corrupt trees produce errors and exit 2 while other matches remain visible;
 exit 0 means matches, exit 1 means no matches in the successfully scanned cache.
-Requires `bst-grep`, `bst-cas` and `rg`; project options and targets cannot be used
+Requires `bst-tools[cas]` and `rg`. Project options and targets cannot be used
 with `cached-sources`.

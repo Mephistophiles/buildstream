@@ -149,4 +149,4 @@ Shared public CLI framing, process ownership and path validation live in
 [bst_tools.core](core.md); each application keeps its own analysis logic.
 
 CAS paths can also be discovered automatically from BuildStream user configuration
-using `bst-cas elf ...`; see the [CAS wrapper guide](cas.md#search-without-configuring-cas-paths).
+using `bst-cas elf ...`; see the [CLI migration table](cli.md#migrating-bst-cas-commands).

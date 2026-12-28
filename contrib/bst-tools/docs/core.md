@@ -85,7 +85,8 @@ separate.
 - `archive`: safe manifest parsing, duplicate/ancestor/hardlink validation,
   SHA-256 inventory, bounded previews and verified private materialization.
 - `paths`: artifact-root path normalization; no host path lookup.
-- `cli`: numeric argument types and optional TUI dependency checks.
+- `cli`: [shared options](cli.md), numeric argument types, checks, diagnostics
+  and optional TUI dependency checks.
 - `ui`: optional Rich diff styling, with no Textual screens or application imports.
 
 The [development guide](../README.md#development) covers suite tests.

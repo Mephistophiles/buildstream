@@ -197,8 +197,11 @@ listings. `--compare-content` and `--diff` verify/read CAS blobs directly, with 
 tar export. Multiple owners remain explicit even when they share a tree digest.
 `coverage.cas_index` includes reuse statistics.
 
+Use `--format jsonl` or `--jsonl` for JSON Lines. The original `--json`
+spelling selects the same stream.
+
 Shared public CLI framing, process ownership and path validation live in
 [bst_tools.core](core.md); each application keeps its own analysis logic.
 
 CAS paths can also be discovered automatically from BuildStream user configuration
-using `bst-cas blame ...`; see the [CAS wrapper guide](cas.md#search-without-configuring-cas-paths).
+using `bst-cas blame ...`; see the [CLI migration table](cli.md#migrating-bst-cas-commands).

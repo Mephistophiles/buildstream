@@ -13,15 +13,14 @@
 #
 """Standalone artifact-aware ELF inspector, with explicit target-root search rules."""
 
-import argparse
 import json
 import re
 import sys
-import tarfile
 
 from ruamel.yaml.error import YAMLError
 
 from bst_tools import artifacts
+from bst_tools.core import cli
 from bst_tools.core.cli import positive_int as positive, positive_float as seconds
 from bst_tools.core.process import CommandRunner
 from bst_tools.core.project import Project
@@ -29,7 +28,7 @@ from .analysis import MAX_CONTEXTS, MAX_ELF_SIZE, audit, inspector, load_profile
 
 
 def parser():
-    p = argparse.ArgumentParser(
+    p = cli.argument_parser(
         prog="bst-elf",
         description="Read ELF dependencies and BuildStream owners without executing target code.",
         epilog="Example: bst-elf product.bst --path /usr/bin/app --json --check. "
@@ -37,11 +36,8 @@ def parser():
         "Resolution uses an explicit target-root model, not the host dynamic loader.",
     )
     p.add_argument("targets", nargs="*", metavar="TARGET")
-    p.add_argument("-C", "--directory", help="BuildStream project directory")
-    p.add_argument("--option", nargs=2, action="append", default=[], metavar=("NAME", "VALUE"))
-    p.add_argument(
-        "--deps", choices=("none", "run", "build", "all"), default="run", help="Selected artifact scope (default: run)"
-    )
+    cli.project_options(p)
+    cli.dependency_option(p, "run")
     p.add_argument(
         "--archive",
         nargs=2,
@@ -72,9 +68,8 @@ def parser():
     p.add_argument(
         "--timeout", type=seconds, default=120, metavar="SECONDS", help="Timeout per bst invocation (default: 120)"
     )
-    p.add_argument("--format", choices=("text", "json"), default="text")
-    p.add_argument("--json", dest="format", action="store_const", const="json")
-    p.add_argument("--check", action="store_true", help="Exit 1 for findings; incomplete/error always exits 2")
+    cli.output_options(p)
+    cli.check_argument(p, "findings (incomplete or error always exits 2)")
     artifacts.cas_arguments(p)
     return p
 
@@ -199,8 +194,7 @@ def render(report):
     return "\n".join(lines)
 
 
-def main(argv=None):
-    args = parser().parse_intermixed_args(argv)
+def run(args):
     runner = CommandRunner()
     try:
         profile = load_profile(args.profile, args.library_path)
@@ -215,21 +209,23 @@ def main(argv=None):
             if args.format == "json"
             else render(report)
         )
-        return 2 if not report["coverage"]["complete"] else 1 if not report["files"] or (args.check and report["findings"]) else 0
-    except KeyboardInterrupt:
-        if args.format == "json":
-            print(json.dumps({"format_version": 1, "error": "Interrupted", "complete": False}))
-        else:
-            print("bst-elf: interrupted", file=sys.stderr)
-        return 130
-    except (OSError, ValueError, tarfile.TarError) as error:
-        if args.format == "json":
-            print(json.dumps({"format_version": 1, "error": str(error), "complete": False}))
-        else:
-            print("bst-elf: " + safe(error), file=sys.stderr)
-        return 2
+        if not report["coverage"]["complete"]:
+            return 2
+        return 1 if not report["files"] else cli.check_status(args, lambda: report["findings"])
     finally:
         runner.cancel()
+
+
+def execute(args):
+    def diagnostic(message):
+        cli.document_error("bst-elf", message, as_json=args.format == "json", safe=safe)
+
+    return cli.invoke("bst-elf", lambda: run(args), diagnostic=diagnostic,
+                      interrupted="Interrupted" if args.format == "json" else "interrupted")
+
+
+def main(argv=None):
+    return execute(parser().parse_intermixed_args(argv))
 
 
 if __name__ == "__main__":

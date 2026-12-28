@@ -135,7 +135,11 @@ an integer. Validate it explicitly when consuming untrusted input.
 
 ## Report families and exit status
 
-Use `--format json` for reports. `bst-snapshot` and `bst-build-history`
+See [CLI conventions](docs/cli.md) for output selection and compatibility.
+Use `--format jsonl` for `bst-blame`, `bst-grep` and project `bst-cas find`.
+These streams retain `--json` as an alias for JSON Lines.
+
+Use `--format json` for document reports. `bst-snapshot` and `bst-build-history`
 already write JSON by default. For a compressed snapshot, first export it
 with `bst-snapshot --from-snapshot FILE --format json`. `bst-browse` and
 `bst-review` are terminal applications with no report schema.

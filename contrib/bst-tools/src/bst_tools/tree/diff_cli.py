@@ -17,6 +17,7 @@ import json
 import os
 import sys
 
+from bst_tools.core import cli
 from bst_tools.core.cli import require_tui
 
 from .cli_common import command
@@ -27,11 +28,11 @@ from .model import read_snapshot
 def comparison_arguments(parser, formats):
     parser.add_argument("old", help="Baseline snapshot (use - for stdin)")
     parser.add_argument("new", help="Updated snapshot (use - for stdin)")
-    parser.add_argument("--format", choices=formats, help=f"Output format (default: {formats[0]})")
+    cli.output_options(parser, formats, default=None)
     parser.add_argument(
         "--tui", dest="format", action="store_const", const="tui", help="Open the interactive change inspector"
     )
-    parser.add_argument("--check", action="store_true", help="Exit 1 if the comparison has changes")
+    cli.check_argument(parser, "comparison changes")
 
 
 def field_arguments(parser):
@@ -52,15 +53,6 @@ def semantic_arguments(parser):
     )
 
 
-def color_argument(parser):
-    parser.add_argument(
-        "--color",
-        choices=("auto", "always", "never"),
-        default="auto",
-        help="Color text output (default: auto; respects NO_COLOR)",
-    )
-
-
 def explanation_arguments(parser):
     parser.add_argument("--explain", action="store_true", help="Include observed inputs and dependency candidates")
     parser.add_argument("--history", action="store_true", help="Expand saved histories in the explanation")
@@ -71,7 +63,7 @@ def configure_graph(parser):
     comparison_arguments(parser, ("flat", "tree", "json", "tui"))
     field_arguments(parser)
     explanation_arguments(parser)
-    color_argument(parser)
+    cli.color_argument(parser)
     parser.add_argument("--all", action="store_true", help="Include unchanged elements in text output")
     parser.add_argument("--reverse", action="store_true", help="Render the tree from dependencies to consumers")
 
@@ -82,7 +74,7 @@ def configure_closure(parser):
     semantic_arguments(parser)
     field_arguments(parser)
     explanation_arguments(parser)
-    color_argument(parser)
+    cli.color_argument(parser)
     parser.add_argument("--all", action="store_true", help="Include unchanged dependencies")
 
 
@@ -112,10 +104,6 @@ def selected_fields(args):
 
 def output_json(report):
     print(json.dumps(report, ensure_ascii=False, indent=2, sort_keys=True))
-
-
-def use_color(args):
-    return args.color == "always" or (args.color == "auto" and sys.stdout.isatty() and "NO_COLOR" not in os.environ)
 
 
 def require_terminal(args):
@@ -182,13 +170,13 @@ def run_graph(args):
         output_json(delta)
     else:
         if args.format == "tree":
-            print(render_tree(old, new, delta, args.all, use_color(args), reverse=args.reverse))
+            print(render_tree(old, new, delta, args.all, cli.use_color(args), reverse=args.reverse))
         else:
-            print(render_flat(old, new, delta, args.all, use_color(args)))
+            print(render_flat(old, new, delta, args.all, cli.use_color(args)))
         if args.explain:
             print()
             print_explanation(explain(args, old, new, fields))
-    return 1 if args.check and has_changes(delta) else 0
+    return cli.check_status(args, lambda: has_changes(delta))
 
 
 def run_closure(args):
@@ -211,7 +199,7 @@ def run_closure(args):
             show_all=args.all,
             labels=(os.path.basename(args.old), os.path.basename(args.new)),
         ).run()
-        return 1 if args.check and has_semantic_changes(model.report(scope, limit=0, include_edges=False)) else 0
+        return cli.check_status(args, lambda: has_semantic_changes(model.report(scope, limit=0, include_edges=False)))
 
     fields = selected_fields(args)
     as_json = args.format == "json"
@@ -228,11 +216,11 @@ def run_closure(args):
             report["explanation"] = explain(args, old, new, fields, model=model)
         output_json(report)
     else:
-        print(render_semantic(report, color=use_color(args), target_first=bool(args.target)))
+        print(render_semantic(report, color=cli.use_color(args), target_first=bool(args.target)))
         if args.explain:
             print()
             print_explanation(explain(args, old, new, fields, model=model))
-    return 1 if args.check and has_semantic_changes(report) else 0
+    return cli.check_status(args, lambda: has_semantic_changes(report))
 
 
 def run_explain(args):
@@ -246,7 +234,7 @@ def run_explain(args):
             output_json(report)
         else:
             print_explanation(report)
-    return 1 if args.check and has_changes(compare(old, new, fields=fields)) else 0
+    return cli.check_status(args, lambda: has_changes(compare(old, new, fields=fields)))
 
 
 def graph_main(argv=None):

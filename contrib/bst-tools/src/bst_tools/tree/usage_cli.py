@@ -17,6 +17,7 @@ import json
 import sys
 from contextlib import nullcontext
 
+from bst_tools.core import cli
 from bst_tools.core.cli import positive_int
 
 from .cli_common import command
@@ -36,7 +37,7 @@ def configure(parser):
     parser.add_argument(
         "--max-bytes", type=positive_int, default=DEFAULT_LIMIT, help="Journal byte limit (default 64 MiB)"
     )
-    parser.add_argument("--format", choices=("text", "json"), default="text")
+    cli.output_options(parser)
 
 
 def run(args):

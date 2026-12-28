@@ -99,8 +99,11 @@ def test_grep_cached_sources_real_rg(cas, database, capsys):
     assert 'unknown-owner [' in text.out
     assert str(cas.directory.parent) not in text.out
     assert '1/1 source trees' in text.err
-    assert grep([*args, '--json', '-F', 'other line']) == 0
-    rows = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    assert grep([*args, '--format', 'jsonl', '-F', 'other line']) == 0
+    canonical = capsys.readouterr()
+    assert main([*args[2:], 'grep-sources', '--json', '-F', 'other line']) == 0
+    assert canonical == capsys.readouterr()
+    rows = [json.loads(line) for line in canonical.out.splitlines()]
     assert rows[0]['tree_digest'] == root and rows[0]['line'] == 2
     assert rows[-1]['searched'] == 1 and rows[-1]['complete']
     assert grep([*args, 'absent']) == 1

@@ -17,6 +17,8 @@ import json
 import sys
 from pathlib import Path
 
+from bst_tools.core import cli
+
 from .build_history import validate
 from .build_log import events
 from .cli_common import command
@@ -40,6 +42,7 @@ def configure(parser):
     parser.add_argument("logs", nargs="+", metavar="LOG", help="Main log in default format (- reads stdin)")
     parser.add_argument("--snapshot", metavar="FILE", help="Bind log timings to a strict snapshot (history v2)")
     parser.add_argument("--merge", metavar="FILE", help="Include an existing history, using only new logs as inputs")
+    cli.output_options(parser, ("json",), default="json")
     parser.add_argument("-o", "--output", default="-", metavar="FILE", help="Replace atomically (default: stdout)")
 
 

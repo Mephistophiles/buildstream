@@ -22,9 +22,10 @@ import uuid
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 
+from bst_tools.core import cli
 from bst_tools.core.cli import positive_int
 
-from .cli_common import command, option_argument
+from .cli_common import command
 from .model import read_snapshot
 from .trace import DEFAULT_LIMIT, RECORD_LIMIT, RESERVE, encode, render, replay
 
@@ -35,10 +36,9 @@ def configure(parser):
     source.add_argument("-o", "--output", metavar="FILE", help="Build and save a new trace (never overwrite)")
     source.add_argument("--replay", metavar="FILE", help="Read a trace without building (- for stdin)")
     parser.add_argument("targets", nargs="*", metavar="TARGET")
-    parser.add_argument("-C", "--directory", help="BuildStream project directory")
+    cli.project_options(parser, output_file=True)
     parser.add_argument("--config", help="BuildStream user configuration")
-    option_argument(parser, "--option")
-    parser.add_argument("--deps", choices=("none", "build", "run", "all"))
+    cli.dependency_option(parser, None, help="Dependency selection for bst build")
     parser.add_argument("--retry-failed", action="store_true")
     parser.add_argument("--syscalls", action="store_true", help="Use staged strace for local BuildBox actions")
     parser.add_argument(
@@ -49,7 +49,7 @@ def configure(parser):
     parser.add_argument(
         "--max-bytes", type=positive_int, default=DEFAULT_LIMIT, help="Trace size limit (default 64 MiB)"
     )
-    parser.add_argument("--format", choices=("text", "json"), default="text")
+    cli.output_options(parser)
 
 
 def build_command(args):

@@ -17,6 +17,7 @@ import json
 import shlex
 from dataclasses import replace
 
+from bst_tools.core import cli
 from bst_tools.core.cli import positive_int
 
 from . import suggestions, usage_review
@@ -427,7 +428,7 @@ def configure(parser):
     parser.add_argument("--remove-edge", action="append", default=[], nargs=2, metavar=("FROM", "TO"))
     parser.add_argument("--remove-role", action="append", default=[], nargs=3, metavar=("FROM", "TO", "ROLE"))
     parser.add_argument("-j", "--jobs", type=positive_int, help="Compare parallel schedules for the combined edit")
-    parser.add_argument("--check", action="store_true", help="Exit 1 for potentially redundant roles")
+    cli.check_argument(parser, "potentially redundant roles")
     project_arguments(parser)
 
 
@@ -483,7 +484,7 @@ def run(args):
     print(
         json.dumps(report, ensure_ascii=False, indent=2, sort_keys=True) if args.format == "json" else display(report)
     )
-    return 1 if args.check and report["summary"]["redundant_roles"] else 0
+    return cli.check_status(args, lambda: report["summary"]["redundant_roles"])
 
 
 def main(argv=None):

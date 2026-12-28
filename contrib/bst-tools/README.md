@@ -5,6 +5,9 @@ build traces, artifact contents, ownership, ELF dependencies and local cache
 analysis. Python 3.10+ is required. Live project queries use `bst` and the
 project's plugins on PATH. Offline graph and archive queries require neither.
 
+See [CLI conventions and the bst-cas migration table](docs/cli.md) for shared
+flags, output formats and supported legacy commands.
+
 For scripts and CI, see the [public Python API, JSON schemas and exit
 statuses](API.md). The [contract fixtures](tests/tree/contracts/cases.json)
 include sample invocations and expected results.
@@ -2373,7 +2376,7 @@ also depends on cache hits, scheduling, available workers and other jobs.
 ### Project option shorthand
 
 Live query executables accept repeatable `-o NAME VALUE` / `--option NAME VALUE`.
-`bst-snapshot` uses `-o FILE` for output and `--option NAME VALUE` for project options.
+`bst-snapshot` and `bst-trace` use `-o FILE` for output and `--option NAME VALUE` for project options.
 
 ```sh
 bst-rebuild-select image.bst vfs.bst -o arch aarch64 -C /project

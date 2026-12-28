@@ -15,11 +15,12 @@
 
 import sys
 
+from bst_tools.core import cli
 from bst_tools.core.cli import require_tui
 from bst_tools.core.process import CliRunner
 
 from .adapter import capture
-from .cli_common import command, option_argument, project_limits
+from .cli_common import command, project_limits
 from .inspection import ProjectInspector
 from .model import read_snapshot
 from .traversal import SCOPES
@@ -28,8 +29,7 @@ from .traversal import SCOPES
 def configure_browse(parser):
     parser.description = "Browse a live BuildStream project or a saved snapshot in a terminal."
     parser.add_argument("targets", nargs="*", metavar="TARGET", help="Explicit element names for a live project")
-    parser.add_argument("-C", "--directory", help="Project directory (default: current directory)")
-    option_argument(parser, "-o", "--option")
+    cli.project_options(parser)
     parser.set_defaults(program=parser.prog)
     parser.add_argument("--scope", choices=SCOPES, default="all", help="Initial dependency scope")
     project_limits(parser)

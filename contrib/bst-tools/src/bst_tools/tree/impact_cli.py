@@ -15,6 +15,8 @@
 
 import json
 
+from bst_tools.core import cli
+
 from . import usage_review
 from .adapter import capture
 from .cli_common import command, project_arguments
@@ -57,9 +59,7 @@ def configure_parser(parser):
         metavar=("FROM", "TO", "ROLE"),
         help="Drop only build or run from an edge",
     )
-    parser.add_argument(
-        "--check", action="store_true", help="Exit 1 for affected roots, membership or observed key changes"
-    )
+    cli.check_argument(parser, "affected roots, membership or observed key changes")
     parser.add_argument(
         "--build-history", metavar="FILE", help="Estimate changed key work or avoided cold work in trace review"
     )
@@ -204,7 +204,7 @@ def run(args):
     print(
         json.dumps(report, ensure_ascii=False, indent=2, sort_keys=True) if args.format == "json" else render(report)
     )
-    return 1 if args.check and has_impact(report) else 0
+    return cli.check_status(args, lambda: has_impact(report))
 
 
 def main(argv=None):

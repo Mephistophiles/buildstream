@@ -75,6 +75,14 @@ def test_external_consumer(case, tmp_path):
         with tarfile.open(tmp_path / "image.tar", "w") as archive:
             archive.addfile(tarfile.TarInfo("usr/share/empty"))
     report = run(case["argv"], case["exit"], cwd=cwd)
+    shorthand = list(case["argv"])
+    if "--format" in shorthand:
+        i = shorthand.index("--format")
+        assert shorthand[i + 1] == "json"
+        shorthand[i:i + 2] = ["--json"]
+    else:
+        shorthand.append("--json")
+    assert run(shorthand, case["exit"], cwd=cwd) == report
     for pointer, expected in case["expect"].items():
         value = report
         for key in pointer.split("/")[1:]:
@@ -88,7 +96,10 @@ def test_inspection_contract(command, monkeypatch, capsys):
     monkeypatch.setattr("bst_tools.tree.headless_inspection.ProjectInspector", Inspector)
     monkeypatch.setattr(Inspector, "source_root", None)
     assert INSPECTION[command](["app.bst", "--format", "json"]) == 0
-    check(command, json.loads(capsys.readouterr().out))
+    document = capsys.readouterr().out
+    check(command, json.loads(document))
+    assert INSPECTION[command](["app.bst", "--json"]) == 0
+    assert capsys.readouterr().out == document
 
 
 def test_external_report_pipeline(tmp_path):

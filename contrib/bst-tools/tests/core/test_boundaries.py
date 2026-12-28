@@ -28,6 +28,14 @@ SERVICES = {
 }
 
 
+# Only the compatibility router can reach these parser and handler pairs.
+ALIAS_TARGETS = {
+    f"bst_tools.{tool}.cli.{entry}"
+    for tool in ("blame", "elf", "grep")
+    for entry in ("parser", "execute")
+}
+
+
 def test_application_packages_only_import_declared_services():
     domains = {"tree", "diff", "elf", "blame", "grep", "cas", "core"}
     for domain in domains | {"artifacts"}:
@@ -56,7 +64,10 @@ def test_application_packages_only_import_declared_services():
                     root, _, rest = name.partition(".")
                     assert root != "bst_tree", (path, name)
                     if root == "bst_tools" and rest:
-                        service = SERVICES.get(path.relative_to(SOURCE).as_posix())
+                        relative = path.relative_to(SOURCE).as_posix()
+                        if relative == "cas/aliases.py" and name in ALIAS_TARGETS:
+                            continue
+                        service = SERVICES.get(relative)
                         if service and name.startswith(service):
                             continue
                         assert rest.split(".")[0] in permitted, (path, name)

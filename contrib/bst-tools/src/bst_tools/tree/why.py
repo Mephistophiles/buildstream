@@ -16,8 +16,10 @@
 import json
 from itertools import pairwise
 
+from bst_tools.core import cli
+
 from .adapter import capture
-from .cli_common import capture_limits, command, option_argument
+from .cli_common import capture_limits, command
 from .input_diff import location
 from .model import read_snapshot
 from .traversal import ROLES, SCOPES, path_to, walk
@@ -115,10 +117,9 @@ def configure(parser):
     parser.add_argument(
         "--provenance", action="store_true", help="Capture live YAML locations with the private backend"
     )
-    parser.add_argument("-C", "--directory", help="BuildStream project directory (default: current directory)")
-    option_argument(parser, "-o", "--option")
+    cli.project_options(parser)
     capture_limits(parser)
-    parser.add_argument("--format", choices=("text", "json"), default="text")
+    cli.output_options(parser)
 
 
 def run(args):
