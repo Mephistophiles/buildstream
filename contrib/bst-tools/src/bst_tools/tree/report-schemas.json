@@ -1573,7 +1573,7 @@
               "action": {"type": "integer", "minimum": 1},
               "mode": {"enum": ["hooks", "syscalls", "remote", "unavailable"]},
               "command_digest": {"type": "string"},
-              "tracer": {"enum": ["host", "sandbox"]}
+              "tracer": {"enum": ["host", "sandbox", "bundled"]}
             }
           }
         },

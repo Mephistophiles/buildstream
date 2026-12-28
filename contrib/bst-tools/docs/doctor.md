@@ -3,7 +3,7 @@
 Run `bst-doctor` on the **same Linux worker and in the same environment**
 as `bst-trace`. After updating this checkout, pipx users can reinstall
 the recorder and the doctor together with
-`./contrib/install-bst-tools.sh --force --trace`.
+`./contrib/install-bst-tools.sh --force`.
 
 ## Make a support report
 
@@ -53,8 +53,10 @@ To map the sample attempt numbers back to project elements locally, use
 | `trace.bind-mount` | The current runner's advertised capability. A successful capability query leaves runtime permissions untested |
 | `trace.missing-bind-mount` | The runner during that recorded action lacked the capability. Check which runner was selected on that worker |
 | `trace.missing-sandbox-strace` | BuildStream could not find strace in the action's virtual filesystem on its PATH. Check for a disabled or unavailable host fallback and run `--probe` |
+| `trace.bundled-strace` | The private static tracer is installed. Use `--probe` to verify it works |
+| `trace.bundled-action` | A recorded action selected the private tracer. Check `trace.matches` or `trace.reads` for evidence |
 | `trace.host-strace` | A local action selected the automatic system fallback. Check `trace.matches` or `trace.reads` for observed inputs |
-| `trace.missing-host-strace` | Install the system strace package on the Linux worker |
+| `trace.missing-host-strace` | Install the private wheel or the system strace package on the Linux worker |
 | `trace.host-strace-runtime` | Check system ldd, shared libraries and execute permission on temporary storage |
 | `trace.sandbox-path-unset` | Check the consumer's effective environment with `bst-inputs` locally |
 | `trace.missing-strace-or-bind-mount` | Older journals collapsed two causes. Stage records can narrow this down. Only a fresh recording with the updated recorder can distinguish both checks directly |
@@ -63,6 +65,7 @@ To map the sample attempt numbers back to project elements locally, use
 | `trace.remote` or `trace.remote-cache` | The local observer deliberately skipped this action. Consult worker diagnostics or reproduce in a local test build |
 | `trace.cache`, `trace.hooks` or `trace.no-actions` | No fresh observed file action for this case. Use `--file-access` on a build that will execute |
 | `trace.event-loss` or `trace.unresolved-syscalls` | Inspect the journal limit and coverage. Relative paths and missing descriptor annotations can leave gaps |
+| `probe.bundled` or `probe.host` | Identifies the tracer that actually observed the test read |
 | `probe.run` OK and project tracing blocked | The synthetic fixture worked. Inspect the project's staged tools, command environment and remote execution settings separately |
 
 The general checks also cover the base offline readers, CAS configuration,
@@ -83,9 +86,9 @@ and reader versions.
 private configuration, home and empty cache. It stages the host system's
 sh and mkdir with libraries located by ldd. The test project deliberately
 omits strace. A real `bst-trace --file-access` action must use the
-automatic host fallback and deliver a matching read through the FIFO.
+automatic bundled or system fallback and deliver a matching read through the FIFO.
 Real projects prefer their staged tool when available. Use
-`--no-host-strace` on bst-trace to disable host injection. The probe
+`--no-host-strace` on bst-trace to disable both fallbacks. The probe
 never clears caches or retries user builds.
 
 `--timeout` sets the per-process time limit for the test build (60 seconds

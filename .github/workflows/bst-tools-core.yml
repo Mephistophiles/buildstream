@@ -35,6 +35,29 @@ jobs:
         run: python -m pip install ./contrib/bst-tools
       - name: Exercise offline file diff, graph diff, graph queries and archive sizes
         run: python contrib/bst-tools/tests/core/headless_smoke.py
+  static-strace:
+    strategy:
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends musl-tools linux-libc-dev
+      - name: Package native musl tracer with matching sources
+        run: |
+          CC=musl-gcc python -I contrib/bst-tools/build_strace.py "$RUNNER_TEMP/wheels"
+          python -m pip install "$RUNNER_TEMP"/wheels/*.whl
+          tracer=$(python -I -c 'from importlib.metadata import distribution; print(distribution("bst-tools-strace").locate_file("bst_tools_strace/strace"))')
+          "$tracer" -f -z -qq -xx -s 0 -y -e trace=execve,openat,read -o "$RUNNER_TEMP/calls" -- /bin/cat /etc/os-release >/dev/null
+          grep -q 'read(' "$RUNNER_TEMP/calls"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bst-tools-strace-${{ runner.arch }}
+          path: ${{ runner.temp }}/wheels/*.whl
+          if-no-files-found: error
   pipx-install:
     runs-on: ubuntu-latest
     steps:
@@ -48,10 +71,20 @@ jobs:
           echo "PIPX_BIN_DIR=$RUNNER_TEMP/bst-tools-bin" >> "$GITHUB_ENV"
       - name: Install pipx with legacy package-name discovery
         run: python -m pip install 'pipx==1.4.3'
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends bubblewrap
       - name: Install and update the tool suite
         run: |
           ./contrib/install-bst-tools.sh
-          ./contrib/install-bst-tools.sh --force --trace
+          ./contrib/install-bst-tools.sh --force
+          test ! -e "$PIPX_BIN_DIR/strace"
+          "$PIPX_BIN_DIR/bst-doctor" --probe --json > "$RUNNER_TEMP/doctor.json"
+          python - "$RUNNER_TEMP/doctor.json" <<'PYTHON'
+          import json, sys
+          with open(sys.argv[1]) as stream:
+              report = json.load(stream)
+          checks = {c["id"]: c["status"] for c in report["checks"]}
+          assert checks["trace.bundled-strace"] == checks["probe.bundled"] == checks["probe.run"] == "ok", report
+          PYTHON
       - name: Confirm the pipx recorder loads the pinned BuildStream without publishing bst
         run: |
           test ! -e "$PIPX_BIN_DIR/bst"
@@ -87,7 +120,7 @@ jobs:
           ./legacy/contrib/install-bst-tools.sh --headless
           test "$PIPX_BIN_DIR/bst-print" -ef "$PIPX_HOME/venvs/bst-cas/bin/bst-print"
           if ./contrib/install-bst-tools.sh --force; then exit 1; fi
-          ./contrib/install-bst-tools.sh --migrate --headless
+          ./contrib/install-bst-tools.sh --migrate --headless --no-trace
           for command in "$PIPX_HOME"/venvs/bst-cas/bin/bst-*; do
             name=$(basename "$command")
             test "$PIPX_BIN_DIR/$name" -ef "$PIPX_HOME/venvs/bst-tools/bin/$name"

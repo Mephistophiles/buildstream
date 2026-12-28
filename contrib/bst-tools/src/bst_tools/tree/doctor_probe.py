@@ -245,22 +245,19 @@ def probe(add, timeout):
                     "sandbox-path-unset",
                 ):
                     add("probe." + gap, *GAPS[gap])
-            if (
-                not result.returncode
-                and report["dropped"] == 0
-                and row["status"] == "success"
-                and any(action.get("tracer") == "host" for action in row["actions"])
-                and any(
-                    event["path"] == "/usr/share/doctor.txt" and event["operation"] in ("read", "pread64")
-                    for event in row.get("file_events", ())
-                )
-            ):
-                add(
-                    "probe.run",
-                    "ok",
-                    "A fresh local sandbox delivered a staged file read through host strace and the mounted FIFO.",
-                )
-                return
+            if result.returncode or report["dropped"] != 0 or row["status"] != "success":
+                continue
+            tracers = {action["action"]: action.get("tracer") for action in row["actions"]}
+            for event in row.get("file_events", ()):
+                tracer = tracers.get(event["action"])
+                if (
+                    tracer in ("bundled", "host")
+                    and event["path"] == "/usr/share/doctor.txt"
+                    and event["operation"] in ("read", "pread64")
+                ):
+                    add("probe." + tracer, "ok", f"The {tracer} tracer observed the test file read.")
+                    add("probe.run", "ok", "A fresh local sandbox delivered a staged file read through the mounted FIFO.")
+                    return
         add(
             "probe.evidence",
             "blocked",

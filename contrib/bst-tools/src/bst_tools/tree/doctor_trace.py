@@ -33,17 +33,17 @@ GAPS = {
     "missing-sandbox-strace": (
         "blocked",
         "BuildStream could not find strace on the sandbox PATH.",
-        "Install system strace on the worker and use the automatic fallback without --no-host-strace.",
+        "Run bst-doctor --probe and enable the automatic fallback without --no-host-strace.",
     ),
     "missing-host-strace": (
         "blocked",
-        "No system strace was available for the fallback.",
-        "Install the system strace package on the worker and rerun bst-doctor --probe.",
+        "No private or system strace was available for the fallback.",
+        "Update the pipx installation or install system strace on the worker and rerun bst-doctor --probe.",
     ),
     "host-strace-runtime": (
         "blocked",
-        "Could not prepare the private host strace runtime.",
-        "Check system ldd, the strace runtime libraries and executable temporary storage. Run bst-doctor --probe.",
+        "Could not prepare the tracer mount.",
+        "Check executable temporary storage. For system strace also check ldd and runtime libraries.",
     ),
     "sandbox-path-unset": (
         "blocked",
@@ -285,6 +285,8 @@ def journal(add, path, element, limit):
             "Tracing was unavailable without a specific cause.",
             "Run --probe and check the sandbox strace tool.",
         )
+    if any(action.get("tracer") == "bundled" for row in attempts for action in row["actions"]):
+        add("trace.bundled-action", "ok", "At least one local action selected the private static strace.")
     if any(action.get("tracer") == "host" for row in attempts for action in row["actions"]):
         add("trace.host-strace", "ok", "At least one local action selected the temporary host strace mount.")
     if operations:
@@ -317,7 +319,7 @@ def journal(add, path, element, limit):
                 "trace.stage",
                 "unknown",
                 "No affected attempt recorded a staged path ending in /strace.",
-                "Check the system strace fallback with bst-doctor --probe on the worker.",
+                "Check the automatic strace fallback with bst-doctor --probe on the worker.",
             )
     bst_version = report["bst_version"]
     return {

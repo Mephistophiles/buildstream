@@ -13,10 +13,49 @@ pipx runpip bst-tools check
 
 The installer manages one environment named `bst-tools`. It includes the
 `cas`, `elf` and `tui` extras by default. Use `--headless` on a fresh install
-to omit the TUI. Add `--trace` for live tracing and `--provenance` for the
-separate private provenance runtime. Repeat desired flags on updates.
+to omit the TUI. On Linux the installer also enables live tracing and
+installs the private static strace wheel described below. The old
+`--trace` spelling still works. Use `--no-trace` to skip both on a fresh
+install. Add `--provenance` for the separate private provenance runtime.
+Repeat desired flags on updates.
 Use `pipx ensurepath` if the bin directory is missing from PATH.
 Remove the new environment with `pipx uninstall bst-tools`.
+
+## Private strace wheel on Linux
+
+The installer injects `bst-tools-strace` into the same pipx environment.
+Only the bst-tools commands are published. Existing `bst` and `strace`
+commands on PATH stay untouched. Check the result with `bst-doctor --probe`.
+
+On Linux x86-64 and AArch64 the first install builds a native wheel
+from [strace 6.13](https://strace.io/files/6.13/strace-6.13.tar.xz).
+The [builder](../build_strace.py) checks the source SHA-256 before
+extraction, disables optional libraries and secondary ABIs, and rejects
+an ELF with an interpreter or dynamic segment. It needs a native C
+compiler, static libc, Linux headers, make, binutils, tar and xz.
+The wheel contains the executable, matching source, build recipe and
+license files. Updates reuse the wheel in the `bst-tools-wheels`
+directory next to the pipx venv directory. Remove the cached wheel
+to force a rebuild. For offline source builds set
+`BST_TOOLS_STRACE_SOURCE` to the verified upstream tarball.
+
+For a worker without a compiler, download and unpack the matching
+`bst-tools-strace-X64` or `bst-tools-strace-ARM64` artifact from a
+trusted **bst-tools-core** Actions run. Those wheels use musl.
+Pass the path to the wheel, keeping the file available to pipx.
+
+```sh
+export BST_TOOLS_STRACE_WHEEL=/path/to/bst_tools_strace-6.13-py3-none-linux_x86_64.whl
+./contrib/install-bst-tools.sh --force
+bst-doctor --probe
+```
+
+Use `--system-strace` to skip building and injecting the wheel, for
+example on another Linux architecture. It leaves any previously injected
+wheel in place. Use `pipx uninject bst-tools bst-tools-strace` to remove it.
+Direct pip installs of the base package remain lightweight. The `trace`
+extra installs BuildStream, and the native wheel can be installed from
+a trusted file with pip in the same environment.
 
 ## Migrate from the bst-cas environment
 

@@ -52,6 +52,7 @@ def test_system_tool_ignores_path(tmp_path, monkeypatch):
 
 
 def test_private_copy_per_action(monkeypatch, tmp_path):
+    monkeypatch.setattr(trace_backend, "bundled_strace", lambda: None)
     binary = tmp_path / "strace"
     binary.write_bytes(b"original")
     monkeypatch.setattr(trace_backend, "system_strace", lambda: binary)
@@ -75,9 +76,10 @@ def test_private_copy_per_action(monkeypatch, tmp_path):
 def test_unavailable_system_tool(monkeypatch, missing):
     stream = io.BytesIO()
     attempt = Attempt(Journal(stream, 65536), 1)
+    monkeypatch.setattr(trace_backend, "bundled_strace", lambda: None)
     monkeypatch.setattr(trace_backend, "system_strace", lambda: None if missing else "/PRIVATE")
 
-    def fail(*args):
+    def fail(*args, **kwargs):
         raise OSError("PRIVATE")
 
     monkeypatch.setattr(trace_backend, "stage_tracer", fail)
@@ -100,7 +102,7 @@ def test_real_loader(tmp_path):
 
 def test_tracer_source_and_legacy_actions():
     assert "tracer" not in read(RECORDS)["attempts"][0]["actions"][0]
-    for source in ("host", "sandbox"):
+    for source in ("host", "sandbox", "bundled"):
         rows = [*RECORDS[:4], dict(RECORDS[4], tracer=source), *RECORDS[5:]]
         assert read(rows)["attempts"][0]["actions"][0]["tracer"] == source
     with pytest.raises(ValueError):
@@ -111,3 +113,19 @@ def test_opt_out_only_for_live_observers(tmp_path):
     assert main(["--replay", "-", "--no-host-strace"]) == 2
     assert main(["--no-host-strace", "-o", str(tmp_path / "run"), "app.bst"]) == 2
     assert not (tmp_path / "run").exists()
+
+
+def test_private_wheel_before_system_without_ldd(monkeypatch, tmp_path):
+    binary = tmp_path / "strace"
+    binary.write_bytes(b"bundled")
+    monkeypatch.setattr(trace_backend, "bundled_strace", lambda: binary)
+    monkeypatch.setattr(trace_backend, "system_strace", lambda: pytest.fail("unexpected system lookup"))
+    monkeypatch.setattr(trace_host, "_runtime", lambda *a: pytest.fail("unexpected ldd"))
+    attempt = Attempt(Journal(io.BytesIO(), 65536), 1)
+    with channel(attempt, host=True) as pipe:
+        assert pipe.tracer == "bundled"
+        assert pipe.prefix == [pipe.target + "/strace"]
+        assert {file.name for file in pipe.source.iterdir()} == {"events", "strace"}
+        assert (pipe.source / "strace").read_bytes() == b"bundled"
+    with channel(attempt) as pipe:
+        assert pipe.tracer == "sandbox" and pipe.source.is_fifo()

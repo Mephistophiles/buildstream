@@ -4,11 +4,13 @@ set -euo pipefail
 
 usage() {
     cat <<'HELP'
-Usage: install-bst-tools.sh [--headless] [--trace] [--provenance] [--force] [--migrate]
+Usage: install-bst-tools.sh [--headless] [--trace|--no-trace] [--system-strace] [--provenance] [--force] [--migrate]
        install-bst-tools.sh --rollback
 
   --headless    Install CAS and ELF support without the TUI on a fresh install.
-  --trace       Include the pinned BuildStream live trace backend.
+  --trace       Include live tracing (default on Linux).
+  --no-trace    Omit live tracing on a fresh install.
+  --system-strace  Skip the private strace wheel. Use the existing sandbox or host tool.
   --provenance  Also install the separate private YAML history backend.
   --force       Update bst-tools from this checkout.
   --migrate     Switch links from the legacy bst-cas environment, keeping it for rollback.
@@ -24,12 +26,16 @@ mode=install
 extras=cas,elf
 tui=,tui
 trace=''
+if [[ $(uname -s) == Linux ]]; then trace=,trace; fi
+bundle=true
 provenance=false
 force=()
 for arg in "$@"; do
     case "$arg" in
         --headless) tui='' ;;
         --trace) trace=,trace ;;
+        --no-trace) trace='' ;;
+        --system-strace) bundle=false ;;
         --provenance) provenance=true ;;
         --force) force=(--force) ;;
         --migrate) mode=migrate; force=(--force) ;;
@@ -51,6 +57,13 @@ if [[ $mode != rollback ]]; then
     stage=$(mktemp -d)
     trap 'rm -rf -- "$stage"' EXIT
     PIPX_BIN_DIR="$stage" pipx install "${force[@]}" "$suite[$extras$tui$trace]"
+    if [[ -n $trace ]] && "$bundle"; then
+        wheel=$("$venvs/bst-tools/bin/python" -I "$suite/build_strace.py" "$venvs/../bst-tools-wheels") || {
+            echo "Cannot build private strace. Supply BST_TOOLS_STRACE_WHEEL or rerun with --system-strace." >&2
+            exit 1
+        }
+        PIPX_BIN_DIR="$stage" pipx inject --force bst-tools "$wheel"
+    fi
     pipx runpip bst-tools check
 fi
 "$venvs/bst-tools/bin/python" -I "$suite/pipx_links.py" "$venvs" "$bin" "$mode"

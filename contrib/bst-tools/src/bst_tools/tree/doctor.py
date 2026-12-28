@@ -31,7 +31,7 @@ from bst_tools.core.cli import positive_float, positive_int
 from . import doctor_probe, doctor_trace
 from .cli_common import command
 from .trace import DEFAULT_LIMIT, LIVE_BST_VERSION
-from .trace_host import system_strace
+from .trace_host import bundled_strace, system_strace
 
 
 def configure(parser):
@@ -141,14 +141,17 @@ def host(add, versions, timeout):
             add("host." + tool, "ok", feature + " executable found on PATH.")
         else:
             add("host." + tool, "warning", feature + " executable not found on PATH.", f"Install {tool} or check PATH if needed.")
-    if system_strace():
+    if bundled_strace():
+        versions["bst-tools-strace"] = _version("bst-tools-strace")
+        add("trace.bundled-strace", "ok", "Private static strace found. Use --probe to test the mount.")
+    elif system_strace():
         add("host.strace", "ok", "System strace found for the automatic fallback. Use --probe to test it.")
     else:
         add(
             "host.strace",
             "warning",
-            "No system strace for the automatic fallback.",
-            "Install the system strace package or provide strace in the sandbox.",
+            "No private or system strace for the automatic fallback.",
+            "Run ./contrib/install-bst-tools.sh --force or install the system strace package.",
         )
     from .adapter import provenance_command
 

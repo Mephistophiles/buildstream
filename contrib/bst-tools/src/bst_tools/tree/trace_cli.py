@@ -53,7 +53,7 @@ def configure(parser):
     )
     parser.add_argument("--syscalls", action="store_true", help="Trace local BuildBox actions with strace")
     parser.add_argument(
-        "--no-host-strace", action="store_true", help="Require staged strace and disable the automatic system fallback"
+        "--no-host-strace", action="store_true", help="Require staged strace and disable both bundled and host fallbacks"
     )
     parser.add_argument(
         "--file-access", action="store_true", help="Include local syscall tracing, reads and metadata checks"

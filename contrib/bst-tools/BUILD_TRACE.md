@@ -35,7 +35,7 @@ within an attempt. Concurrent attempts may interleave.
 | `attempt` | Run-local attempt number, junction-qualified element, full key when known, initial status and optional artifact directory digest |
 | `stage` | Provider name, artifact reference and a batch of normalized destination paths from the actual staging result |
 | `request` | Allowlisted executable name or `other`. Multiple requests can share one action. |
-| `action` | Attempt-local sequence, command digest, observation mode and optional `tracer` source (`sandbox` or `host`) |
+| `action` | Attempt-local sequence, command digest, observation mode and optional `tracer` source (`sandbox`, `bundled` or `host`) |
 | `input` | First positive witness for a staged path and operation in this action |
 | `gap` | Missing capability, unresolved observations or a classified build failure |
 | `finish` | Outcome of a started attempt and optional CAS files digest. Cached and pulled attempts have no finish record. |
@@ -63,8 +63,11 @@ suitable for trusted projects only. Treat the results as diagnostic data,
 not attestation. Remote actions and local actions using a remote action
 cache are left uninstrumented.
 
-If a local action lacks staged strace, the automatic fallback resolves
-only the system binary under `/usr/bin` or `/bin`. It uses system ldd
+If a local action lacks staged strace, the automatic fallback first
+checks the private `bst-tools-strace` wheel. This path copies a single
+static executable alongside the FIFO and never calls ldd. If the wheel
+is absent, the fallback looks for the system binary under `/usr/bin`
+or `/bin`. This path uses system ldd
 with a clean environment, copies the executable and its runtime into
 a fresh directory with the FIFO and binds that directory under a random
 sandbox path. The explicit loader searches the private directory without

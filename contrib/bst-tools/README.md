@@ -24,13 +24,15 @@ For Midnight Commander panels and live project bookmarks, see
 From the repository root, choose the command for your environment.
 
 ```sh
-./contrib/install-bst-tools.sh                 # Fresh pipx install with CAS, ELF and TUI
+./contrib/install-bst-tools.sh                 # Fresh pipx install including live tracing on Linux
 ./contrib/install-bst-tools.sh --migrate       # Switch from a bst-cas pipx installation
 ./contrib/install-bst-tools.sh --force         # Update bst-tools after git pull
 ```
 
 See the [installation and rollback guide](docs/core.md) for `--headless`,
-`--trace`, `--provenance` and safe handling of existing command links.
+`--no-trace`, `--provenance`, the prebuilt static strace wheels and safe
+handling of existing command links. The first default Linux install builds
+the private tracer locally if no prebuilt wheel is supplied.
 In a dedicated virtual environment, install from the same checkout.
 
 ```sh
@@ -1666,7 +1668,8 @@ repository root, use
 python3 -m pip install './contrib/bst-tools[trace]'
 ```
 
-With pipx, use `./contrib/install-bst-tools.sh --force --trace`
+On Linux the [pipx installer](docs/core.md#private-strace-wheel-on-linux)
+includes live tracing by default. Update with `./contrib/install-bst-tools.sh --force`
 and inject the required plugins there too. Offline replay needs only the base
 wheel. It never imports BuildStream or runs a build.
 
@@ -1685,8 +1688,7 @@ and `--retry-failed` to select the build. The output file must be new.
 Use `--format json` for the summary on stdout. Build progress goes to stderr.
 
 For a trusted local project, enable syscall tracing on a build that will
-actually execute. Install the system strace package on the Linux worker
-if the build sandbox does not already provide it.
+actually execute. The default pipx installation includes a private tracer.
 
 ```sh
 bst-trace -C /project --syscalls -o observed.jsonl app.bst
@@ -1695,10 +1697,11 @@ bst-trace --replay observed.jsonl --element app.bst
 
 Both `--syscalls` and `--file-access` prefer the sandbox's `strace`.
 If it is absent from the sandbox PATH, bst-trace automatically mounts
-a private copy of system strace, its loader and libraries for each local
-BuildBox action. No YAML changes or additional build dependencies are
-needed. The fallback requires bind-mount support, an executable temporary
-directory, system ldd and permission to trace child processes.
+a temporary copy of the bundled static tracer. When the wheel is absent,
+it can instead copy system strace with the loader and libraries found by
+ldd. No YAML changes or additional build dependencies are needed.
+Both fallbacks require bind-mount support, executable temporary storage
+and permission to trace child processes.
 Run `bst-doctor --probe` to test the fallback on the same worker.
 
 Use `--no-host-strace` to require the sandbox tool. If the observer cannot

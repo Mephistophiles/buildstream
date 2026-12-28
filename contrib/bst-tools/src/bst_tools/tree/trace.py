@@ -158,7 +158,7 @@ def _update(item, owners, row, graph=None, on_stage=None):
         if "tracer" in row:
             if mode != "syscalls":
                 raise ValueError("Tracer without local syscall action")
-            item["actions"][-1]["tracer"] = _choice(row["tracer"], ("host", "sandbox"))
+            item["actions"][-1]["tracer"] = _choice(row["tracer"], ("host", "sandbox", "bundled"))
         if mode != "syscalls":
             item["gaps"].append(mode)
     elif kind == "input":
@@ -275,8 +275,9 @@ def render(report):
             f"#{row['attempt']} {row['element']}   {row['status']}   {len(row['actions'])} actions"
             f"   coverage {row['coverage']} ({gaps})"
         )
-        if any(action.get("tracer") == "host" for action in row["actions"]):
-            lines.append("  using host strace via temporary mount")
+        for source in ("bundled", "host"):
+            if any(action.get("tracer") == source for action in row["actions"]):
+                lines.append(f"  using {source} strace via temporary mount")
         if row["unresolved"]:
             lines.append(f"  unresolved syscall lines   {row['unresolved']}")
         for provider, count in sorted(row["staged"].items()):

@@ -25,7 +25,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from bst_tools.tree.trace import FILE_OPERATIONS, Journal, sandbox_path
-from bst_tools.tree.trace_host import stage_tracer, system_strace
+from bst_tools.tree.trace_host import bundled_strace, stage_tracer, system_strace
 
 # strace -xx encodes every path byte. Parse only the first pathname and result.
 _PREFIX = rb"^(?:\[pid\s+\d+\]\s+|\d+\s+)?"
@@ -142,13 +142,14 @@ def channel(attempt, host=False):
         mount = "/tmp/" + root.name
         prefix = ["strace"]
         if host:
-            binary = system_strace()
+            bundled = bundled_strace()
+            binary = bundled or system_strace()
             if not binary:
                 attempt.emit("gap", reason="missing-host-strace")
                 yield None
                 return
             try:
-                prefix = stage_tracer(binary, root, mount)
+                prefix = stage_tracer(binary, root, mount, bundled=bool(bundled))
             except (OSError, ValueError):
                 attempt.emit("gap", reason="host-strace-runtime")
                 yield None
@@ -164,7 +165,7 @@ def channel(attempt, host=False):
         try:
             reader.start()
             if host:
-                attempt.pipe = TraceMount(root, mount, "host", prefix, mount + "/events")
+                attempt.pipe = TraceMount(root, mount, "bundled" if bundled else "host", prefix, mount + "/events")
             else:
                 attempt.pipe = TraceMount(fifo, mount, "sandbox", prefix, mount)
             yield attempt.pipe

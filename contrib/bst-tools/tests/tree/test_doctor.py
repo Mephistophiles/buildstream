@@ -238,3 +238,15 @@ def test_log_chunk_boundary_and_byte_limit(tmp_path, capsys):
     assert "log.mount" in checks(report)
     assert doctor.main([*args, "--max-bytes", "64"]) == 2
     assert "log.input" in checks(json.loads(capsys.readouterr().out))
+
+
+def test_private_tracer_report(tmp_path, capsys):
+    rows = [json.loads(line) for line in (DATA / "trace.jsonl").read_bytes().splitlines()]
+    rows[4]["tracer"] = "bundled"
+    path = tmp_path / "PRIVATE.jsonl"
+    path.write_bytes(b"".join(map(encode, rows)))
+    assert doctor.main(["--offline", "--trace", str(path), "--json", "--check"]) == 0
+    report = json.loads(capsys.readouterr().out)
+    check("bst-doctor", report)
+    assert checks(report)["trace.bundled-action"]["status"] == "ok"
+    assert "trace.host-strace" not in checks(report)

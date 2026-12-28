@@ -14,6 +14,7 @@
 """Prepare an action-private system strace without mounting host system directories."""
 
 from functools import lru_cache
+from importlib.metadata import PackageNotFoundError, distribution
 import os
 from pathlib import Path
 import shutil
@@ -22,6 +23,14 @@ from bst_tools.core.process import CommandRunner
 
 
 SYSTEM_PATH = "/usr/bin:/bin"
+
+
+def bundled_strace():
+    try:
+        binary = distribution("bst-tools-strace").locate_file("bst_tools_strace/strace")
+    except PackageNotFoundError:
+        return None
+    return binary if binary.is_file() and os.access(binary, os.X_OK) else None
 
 
 def system_strace():
@@ -67,9 +76,9 @@ def _runtime(binary):
     return runtime_files(result.stdout)
 
 
-def stage_tracer(binary, directory, mount):
+def stage_tracer(binary, directory, mount, *, bundled=False):
     """Copy regular files only. Never change PATH or LD_LIBRARY_PATH in the action."""
-    loader, libraries = _runtime(binary)
+    loader, libraries = (None, {}) if bundled else _runtime(binary)
     for name, source in {"strace": binary, **libraries}.items():
         target = directory / name
         shutil.copyfile(source, target)
