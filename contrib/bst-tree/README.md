@@ -66,7 +66,10 @@ Installing the `bst-tree` package puts these executables on PATH.
 
 Each executable has its own `--help`. The `bst-tree` distribution provides the
 `bst_tree` Python package and standalone commands. The `bst-tree` executable
-has been removed. See the [migration guide](MIGRATION.md) and [roadmap](roadmap.md).
+has been removed. See the [migration guide](MIGRATION.md) for replacements.
+
+The [architecture review](ARCHITECTURE.md) and [roadmap](roadmap.md) cover
+the next steps, including a [proposal for build tracing and SBOM analysis](BUILD_TRACE.md).
 
 Use `bst-print` in scripts and `bst-browse` in a terminal.
 The print command keeps the existing `query: "tree"` JSON format and streams text
