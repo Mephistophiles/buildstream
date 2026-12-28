@@ -22,6 +22,7 @@ import shutil
 import sys
 
 from importlib.metadata import version
+from bst_tools import artifacts
 from bst_tools.core.project import Project
 from .search import rg_arguments, search, validate
 
@@ -55,7 +56,7 @@ def parser():
         "--in",
         dest="area",
         choices=("sources", "config", "artifacts", "cached-sources"),
-        default="sources",
+
         help="Search sources, config, artifacts, or all local cached-sources (default: sources)",
     )
     result.add_argument(
@@ -96,12 +97,10 @@ def parser():
         "pattern", metavar="PATTERN", help="Ripgrep regex or literal; use -- before leading '-' patterns"
     )
     result.add_argument("targets", nargs="*", metavar="TARGET", help="Elements, including junction-qualified names")
-    result.add_argument(
-        "--cas-directory",
-        default=os.environ.get("BST_CAS_DIRECTORY"),
-        help="Enable shared bst-cas index using this local BuildStream cas directory (or BST_CAS_DIRECTORY)",
-    )
-    result.add_argument("--cas-index", help="Shared SQLite index path (or BST_CAS_INDEX); requires CAS mode")
+    result.add_argument("--archive", nargs=2, action="append", default=[], metavar=("OWNER", "TAR"),
+                        help="Read a saved artifact without a project (repeatable)")
+    result.add_argument("--checkout", action="store_true", help="Export artifacts via bst checkout (may fetch)")
+    artifacts.cas_arguments(result)
     return result
 
 
@@ -188,35 +187,39 @@ class Output:
 
 
 def _run(args, output, cas):
-    for executable in ("rg", "bst"):
+    archives = artifacts.archive_inputs(args.archive)
+    for executable in (("rg",) if archives else ("rg", "bst")):
         if shutil.which(executable) is None:
             raise ValueError(f"{executable} is missing from PATH")
     command = rg_arguments(args)
     validate(command)
-    project = Project(args.directory, args.option)
-    selected = project.select(args.targets, args.deps, workspaces=args.area == "sources")
     skipped = []
-    if args.area == "artifacts":
-        kinds = (
-            {r["name"].strip(): r["kind"].strip() for r in project.report(list(selected), ("name", "kind"))}
-            if selected
-            else {}
-        )
-        if kinds.keys() != selected.keys():
-            raise ValueError("Artifact selection changed while loading; retry")
-        skipped = sorted(n for n, kind in kinds.items() if kind in ("stack", "junction"))
-        selected = {n: w for n, w in selected.items() if n not in skipped}
+    if archives:
+        selected = dict.fromkeys(archives, "")
+        keys = dict.fromkeys(archives)
+        project = None
+    else:
+        project = Project(args.directory, args.option)
+        selected = project.select(args.targets, args.deps, workspaces=args.area == "sources")
+        if args.area == "artifacts":
+            rows = project.report(list(selected), ("name", "kind", "full-key")) if selected else []
+            nodes = {row["name"].strip(): row for row in rows}
+            if nodes.keys() != selected.keys() or len(rows) != len(nodes):
+                raise ValueError("Artifact selection changed while loading; retry")
+            skipped = sorted(n for n, row in nodes.items() if row["kind"].strip() in ("stack", "junction"))
+            selected = {n: w for n, w in selected.items() if n not in skipped}
+            keys = {n: nodes[n]["full-key"].strip() for n in selected}
     paths = project.paths(args.targets, args.deps) if args.why else None
     matched_lines, matched_files = 0, set()
     searched = failed = 0
-    prepared = ((name, None, None, None) for name in sorted(selected))
-    if cas is not None:
-        from bst_tools.cas.batch import load_artifacts
-
-        prepared = load_artifacts(cas, project, selected)
-    for index, (name, manifest, identity, problem) in enumerate(prepared, 1):
+    if args.area == "artifacts":
+        prepared = artifacts.read_many(keys, project=project, index=cas, archives=archives or None, export=args.checkout)
+    else:
+        prepared = (artifacts.ReadResult(name) for name in sorted(selected))
+    for index, result in enumerate(prepared, 1):
+        name, problem = result.name, result.error
         workspace = selected[name]
-        if problem:
+        if problem is not None:
             failed += 1
             output.emit({"type": "error", "element": name, "message": problem})
             continue
@@ -225,12 +228,10 @@ def _run(args, output, cas):
             if args.area == "config":
                 action = "resolved configuration"
             elif args.area == "artifacts":
-                action = "local CAS artifact files"
+                action = "artifact checkout (may fetch)" if args.checkout else result.artifact.provider.source
             print(f"[{index}/{len(selected)}] {safe_text(name)}: {action}", file=sys.stderr)
         if args.area == "artifacts":
-            from bst_tools.cas.integration import artifact_files
-
-            contents = artifact_files(cas, project, name, loaded=(manifest, identity))
+            contents = result.require().files()
         else:
             contents = project.sources(name, workspace) if args.area == "sources" else project.configuration(name)
         try:
@@ -266,7 +267,8 @@ def _run(args, output, cas):
             "failed": failed,
             "matched_lines": matched_lines,
             "matched_files": len(matched_files),
-            **({"cas_index": cas.stats(), "skipped": skipped} if cas is not None else {}),
+            **({"cas_index": cas.stats()} if cas is not None else {}),
+            **({"skipped": skipped, "may_fetch": args.checkout} if args.area == "artifacts" else {}),
         }
     )
     return 2 if failed else (0 if matched_lines else 1)
@@ -274,7 +276,6 @@ def _run(args, output, cas):
 
 def cached_sources(args, output, cas):
     from bst_tools.cas.cache import index_cache, source_owners
-    from bst_tools.cas.integration import artifact_files
 
     if args.targets or args.directory or args.option or args.why or args.deps != "none":
         raise ValueError("cached-sources searches the whole local source cache; project arguments are not supported")
@@ -288,8 +289,7 @@ def cached_sources(args, output, cas):
 
     def scan(ref, digest, entries):
         nonlocal matched_lines, searched
-        identity = {"artifact-cas-digest": digest}
-        with artifact_files(cas, None, ref, loaded=(entries, identity)) as (root, origin):
+        with artifacts.Artifact.from_indexed_tree(cas, digest, entries).files() as (root, origin):
             with closing(search(root, command)) as records:
                 for record in records:
                     known = owners.get(digest, [])
@@ -322,20 +322,22 @@ def cached_sources(args, output, cas):
 
 
 def run(args, output):
-    if args.area != "cached-sources" and not args.targets:
-        raise ValueError("Specify at least one TARGET, or use --in cached-sources")
+    args.area = args.area or ("artifacts" if args.archive or args.checkout else "sources")
+    if args.archive and (args.targets or args.directory or args.option or args.why or args.deps != "none" or args.checkout):
+        raise ValueError("--archive cannot be combined with project arguments or --checkout")
+    if args.area != "artifacts" and (args.checkout or args.archive):
+        raise ValueError("--checkout and --archive require --in artifacts")
+    if args.area != "cached-sources" and not args.targets and not args.archive:
+        raise ValueError("Specify at least one TARGET, --archive OWNER TAR or --in cached-sources")
     if args.area not in ("artifacts", "cached-sources"):
-        # Environment configuration alone must not disable normal source search.
-        if args.cas_index:
-            raise ValueError("--cas-index is only used with --in artifacts")
+        if args.cas_index or args.cas:
+            raise ValueError("--cas and --cas-index require --in artifacts or cached-sources")
         return _run(args, output, None)
-    try:
-        from bst_tools.cas.integration import open_index
-    except ImportError as error:
-        raise ValueError(
-            "Artifact search requires protobuf. Install bst-tools[cas]"
-        ) from error
-    with open_index(args) as cas:
+    if args.checkout:
+        if artifacts.cas_options(args):
+            raise ValueError("--checkout conflicts with local CAS mode (including BST_CAS_DIRECTORY)")
+        return _run(args, output, None)
+    with artifacts.cas_context(args, required=True, offline=bool(args.archive)) as cas:
         return cached_sources(args, output, cas) if args.area == "cached-sources" else _run(args, output, cas)
 
 

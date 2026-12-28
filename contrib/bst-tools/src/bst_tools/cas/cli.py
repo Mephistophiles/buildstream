@@ -21,6 +21,7 @@ import shutil
 import subprocess
 import sys
 
+from bst_tools.artifacts import open_cas
 from .config import cas_directory
 
 
@@ -144,11 +145,7 @@ def main(argv=None):
                 environment["BST_CAS_INDEX"] = args.cas_index
             defaults = ["--in", "cached-sources"] if args.command == "grep-sources" else (["--in", "artifacts"] if args.command == "grep" else [])
             return subprocess.call([executable, *defaults, *forwarded], env=environment)
-        try:
-            from .index import Index
-        except ImportError as error:
-            raise ValueError("CAS mode requires protobuf. Install bst-tools[cas]") from error
-        with Index(cas_directory(args.cas_directory), args.cas_index) as index:
+        with open_cas(args.cas_directory, args.cas_index) as index:
             if args.command == "index-cache":
                 from .cache import index_cache
                 def progress(result):

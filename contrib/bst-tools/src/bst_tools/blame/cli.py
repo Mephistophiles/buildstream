@@ -23,6 +23,7 @@ import sys
 from importlib.metadata import version
 from .content import compare, describe
 from .index import collect, normalize_path
+from bst_tools import artifacts
 from bst_tools.core.project import Project
 
 
@@ -75,13 +76,10 @@ def parser():
     result.add_argument(
         "path", metavar="PATH", help="Artifact-root path, e.g. /usr/lib/libc++.so; leading / is optional"
     )
-    result.add_argument("targets", nargs="+", metavar="TARGET", help="Elements, including junction-qualified names")
-    result.add_argument(
-        "--cas-directory",
-        default=os.environ.get("BST_CAS_DIRECTORY"),
-        help="Enable shared bst-cas index using this local BuildStream cas directory (or BST_CAS_DIRECTORY)",
-    )
-    result.add_argument("--cas-index", help="Shared SQLite index path (or BST_CAS_INDEX); requires CAS mode")
+    result.add_argument("targets", nargs="*", metavar="TARGET", help="Elements, including junction-qualified names")
+    result.add_argument("--archive", nargs=2, action="append", default=[], metavar=("OWNER", "TAR"),
+                        help="Read a saved artifact without a project (repeatable)")
+    artifacts.cas_arguments(result)
     return result
 
 
@@ -166,23 +164,29 @@ class Output:
 
 def _run(args, output, cas):
     pattern = normalize_path(args.path)
-    if shutil.which("bst") is None:
-        raise ValueError("bst is missing from PATH")
-    project = Project(args.directory, args.option)
-    project.cas_index = cas
-    graph = project.graph(args.targets, args.deps)
-    if sys.stderr.isatty():
-        print("Inspecting locally cached artifacts...", file=sys.stderr)
-    index, coverage = collect(project, graph, pattern, args.glob)
+    archives = artifacts.archive_inputs(args.archive)
+    if archives:
+        if args.targets or args.directory or args.option or args.commands or args.deps != "all":
+            raise ValueError("--archive cannot be combined with project arguments or --commands")
+        project = graph = None
+    else:
+        if not args.targets:
+            raise ValueError("Specify a TARGET or --archive OWNER TAR")
+        if shutil.which("bst") is None:
+            raise ValueError("bst is missing from PATH")
+        project = Project(args.directory, args.option)
+        graph = project.graph(args.targets, args.deps)
+    comparing = args.compare_content or args.diff
+    index, coverage = collect(project, graph, pattern, args.glob, cas=cas, archives=archives or None, compare=comparing)
     if args.duplicates:
         index = {
             path: owners
             for path, owners in index.items()
             if len(owners) > 1 and any(owner["kind"] != "directory" for owner in owners)
         }
-    comparing = args.compare_content or args.diff
+    coverage["may_fetch"] = comparing and not archives and cas is None
     if comparing:
-        if sys.stderr.isatty():
+        if sys.stderr.isatty() and not archives and cas is None:
             print("Comparing artifact contents (checkout may retrieve missing data)...", file=sys.stderr)
         compare(project, index, coverage, text=args.diff)
     for path, owners in sorted(index.items()):
@@ -197,15 +201,7 @@ def _run(args, output, cas):
 
 
 def run(args, output):
-    if args.cas_index and not args.cas_directory:
-        raise ValueError("--cas-index requires --cas-directory or BST_CAS_DIRECTORY")
-    if not args.cas_directory:
-        return _run(args, output, None)
-    try:
-        from bst_tools.cas.integration import open_index
-    except ImportError as error:
-        raise ValueError("CAS mode requires protobuf. Install bst-tools[cas]") from error
-    with open_index(args) as cas:
+    with artifacts.cas_context(args, offline=bool(args.archive)) as cas:
         return _run(args, output, cas)
 
 

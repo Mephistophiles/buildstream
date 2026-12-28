@@ -20,9 +20,9 @@ import shlex
 import tempfile
 import threading
 import subprocess
-import tarfile
 
-from bst_tools.core.project import command_base
+from bst_tools.artifacts import preview_member
+from bst_tools.core.project import artifact_checkout, command_base
 from bst_tools.core.process import CliRunner
 
 
@@ -79,19 +79,7 @@ class ProjectInspector:
                 temporary = tempfile.TemporaryDirectory(prefix="bst-tree-artifact-")
                 archive = Path(temporary.name) / "artifact.tar"
                 try:
-                    self.execute(
-                        [
-                            "artifact",
-                            "checkout",
-                            "--deps",
-                            "none",
-                            "--no-integrate",
-                            "--tar",
-                            str(archive),
-                            "--",
-                            name,
-                        ]
-                    )
+                    self.execute(artifact_checkout(name, archive))
                     # As with sources, the worker owns cleanup until bst exits.
                     with self._lock:
                         if self._cancelled:
@@ -102,7 +90,8 @@ class ProjectInspector:
                     raise
             else:
                 _, archive = cached
-            return preview_archive(archive, member_path.as_posix(), limit, structured=structured)
+            with preview_member(archive, member_path.as_posix()) as stream:
+                return preview_stream(stream, limit, structured=structured)
 
     def pull_artifact(self, name):
         """Download this element, discard old previews and reload its listing."""
@@ -220,22 +209,6 @@ def preview_file(root, path, limit=256 * 1024, *, structured=False):
         raise ValueError("Only regular files can be previewed")
     with path.open("rb") as stream:
         return preview_stream(stream, limit, structured=structured)
-
-
-def preview_archive(archive, path, limit=256 * 1024, *, structured=False):
-    with tarfile.open(archive, "r:") as bundle:
-        try:
-            member = bundle.getmember("./" + path)
-        except KeyError:
-            try:
-                member = bundle.getmember(path)
-            except KeyError:
-                raise ValueError(f"File is no longer in the artifact: {path}") from None
-        # Never resolve symlink or hardlink targets, or open special files.
-        if not member.isfile():
-            raise ValueError("Only regular files can be previewed; links are not followed")
-        with bundle.extractfile(member) as stream:
-            return preview_stream(stream, limit, structured=structured)
 
 
 def preview_stream(stream, limit, *, structured=False):

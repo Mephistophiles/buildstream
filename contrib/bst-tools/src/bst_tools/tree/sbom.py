@@ -17,11 +17,10 @@ import hashlib
 import json
 import posixpath
 import re
-import threading
 from collections import Counter, defaultdict, deque
 from graphlib import CycleError, TopologicalSorter
 
-from bst_tools.core.archive import Archive
+from bst_tools.artifacts import Artifact
 from bst_tools.core.paths import normalize_path
 
 from .link_map import bounded, contributions, digest
@@ -30,7 +29,7 @@ from .trace import replay
 
 
 def inventory(image, *, include_sha1=False):
-    archive = Archive(image, threading.Event()).scan(include_sha1=include_sha1)
+    archive = Artifact.from_archive(image, include_sha1=include_sha1)
     files = {}
     for name, entry in sorted(archive.entries.items()):
         if entry["type"] == "directory":

@@ -3,9 +3,21 @@
 Search BuildStream source files and resolved build configuration, with the owning
 element attached to every result. This command runs without Textual or a terminal.
 
+## Search artifacts
+
+```sh
+bst-grep --archive image.bst image.tar needle
+bst-grep --in artifacts needle image.bst
+bst-grep --checkout needle image.bst
+```
+
+The first reads a saved tar with no project. The second uses local CAS.
+The third explicitly exports the artifact and may fetch missing files.
+See [artifact access](artifacts.md) for mode selection.
+
 ## Install
 
-Requires Python 3.10+, **ripgrep (`rg`) 13+**, and a working **BuildStream 2.8+**
+Requires Python 3.10+ and **ripgrep (`rg`) 13+**. Live queries need a working **BuildStream 2.8+**
 installation with the project's source and element plugins. Install ripgrep with
 your system package manager (`apt install ripgrep`, `brew install ripgrep`, etc.).
 The tool calls the `bst` and `rg` executables on `PATH`; BuildStream and its plugins
@@ -189,7 +201,7 @@ current owners come from the live project. Missing or garbage-collected objects
 remain explicit errors/incomplete coverage. CAS mode does not pull artifacts,
 run integration or modify the BuildStream cache.
 
-The new `--in artifacts` mode requires bst-cas and a local CAS directory. It
+The default `--in artifacts` reader uses the CAS extra and a local CAS directory. It
 searches verified regular-file copies in a private temporary tree, preserving
 paths, hidden files, ripgrep globs and element ownership; target symlinks are not
 followed. Results identify their tree with `origin: cas:HASH/SIZE`. This is an

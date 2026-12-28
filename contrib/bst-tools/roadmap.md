@@ -5,8 +5,8 @@ for delivered features and the [architecture review](ARCHITECTURE.md) for
 the evidence behind this plan. Checked items have shipped on the branch.
 
 P21 delivers a single wheel with 32 standalone executables and the supported
-Python API. P22–P24 now focus on sharing inventories and analysis across
-commands while preserving existing scripts.
+Python API. P22 shares artifact access across commands. P23 and P24 connect
+analyses and align CLI options while preserving existing scripts.
 
 | Order | Outcome | Depends on |
 | --- | --- | --- |
@@ -17,7 +17,7 @@ commands while preserving existing scripts.
 | P19 · complete | Separate planning, graph traversal and validation | Independent, split out while touching affected modules |
 | P20 · complete | Bound offline reads and reduce repeated graph work | Independent, apply reader limits before large trace imports |
 | P21 · complete | Consolidate seven distributions into `contrib/bst-tools` | P19 import checks and P20 baselines |
-| P22 · artifact access | Share inventory, ownership and CAS reads | P21 |
+| P22 · complete | Share inventory, ownership and CAS reads | P21 |
 | P23 · integrated analysis | Connect ELF, SBOM, usage and artifact review | P22 |
 | P24 · CLI consistency | Align options and retire redundant wrappers safely | P21–P23 |
 
@@ -169,17 +169,21 @@ revision and rollback to a complete legacy environment.
 
 ## P22 — Common artifact and CAS access
 
-- [ ] Give `bst-du`, `bst-elf`, `bst-blame`, `bst-grep` and artifact comparisons
+- [x] Give `bst-du`, `bst-elf`, `bst-blame`, `bst-grep` and artifact comparisons
   a common API for inventories, content streams and provider identities.
   Support local CAS, saved archives and explicit live checkout.
-- [ ] Centralize cache discovery, batch loads, digest reuse and missing-data
+- [x] Centralize cache discovery, batch loads, digest reuse and missing-data
   reporting. Keep indexed historical trees separate from current owners.
   Preserve local-only behavior and expose when a checkout may fetch data.
-- [ ] Retain CAS maintenance and project-free search. Test stale records,
+- [x] Retain CAS maintenance and project-free search. Test stale records,
   missing blobs, concurrent eviction, duplicate paths and cancellation.
 
-**Done when** equivalent inputs produce the same file identities and sizes
-across readers. Local-only operations never pull or modify cached artifacts.
+**Verified** — [provider tests](tests/cas/test_artifacts.py) compare file
+identity, size and content across live export, tar and CAS, exercise eviction
+and cancellation, and keep historical digests separate from current owners.
+The [BuildStream integration test](tests/cas/test_cas_live.py) exercises all
+five consumers. See [artifact access](docs/artifacts.md) for source selection,
+checkout behavior and limits of CAS metadata.
 
 ## P23 — Connect related analyses
 

@@ -17,18 +17,21 @@ import argparse
 import json
 import os
 import sys
+from bst_tools import artifacts
 from bst_tools.core.cli import positive_float, positive_int, require_tui
 
 
 def parser():
     sub = argparse.ArgumentParser(
         prog="bst-diff",
-        description="Compare artifact refs or two saved checkout tar archives, without builds or integration.",
+        description="Compare artifact refs or two saved checkout tar archives, without builds or integration. Live checkout may fetch data.",
         epilog="Examples: bst-diff PROJECT/ELEMENT/OLD_KEY app.bst -C /project --tui; "
         "bst-diff before.tar after.tar --archives --abidiff --diffoscope --check.",
     )
     sub.add_argument("old", help="Old artifact ref / element name (or tar archive with --archives)")
     sub.add_argument("new", help="New artifact ref / element name (or tar archive with --archives)")
+    artifacts.cas_arguments(sub)
+    sub.add_argument("--cas-trees", action="store_true", help="Compare two local files-tree HASH/SIZE digests without bst")
     sub.add_argument("--archives", action="store_true", help="Compare two local checkout tar archives without bst")
     sub.add_argument("-C", "--directory", help="Project directory for live artifact checkout")
     sub.add_argument(
@@ -125,6 +128,11 @@ def run(args):
         render_artifacts,
     )
 
+    if args.cas_trees and (args.archives or args.directory or args.option):
+        raise ValueError("--cas-trees cannot be combined with --archives or project arguments")
+    cas_options = artifacts.cas_options(args, required=args.cas_trees, offline=args.archives)
+    if cas_options and (args.diffoscope or args.diffoscope_html) and not args.path:
+        raise ValueError("CAS diffoscope analysis requires --path")
     if args.archives and (args.directory or args.option):
         raise ValueError("--archives cannot be combined with project arguments")
     if args.diffoscope_html and len(set(args.path)) > 1:
@@ -143,6 +151,8 @@ def run(args):
         args.old,
         args.new,
         archives=args.archives,
+        cas_options=cas_options,
+        cas_trees=args.cas_trees,
         directory=args.directory,
         options=args.option,
         paths=paths,

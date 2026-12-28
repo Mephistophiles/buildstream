@@ -18,7 +18,7 @@ import hashlib
 import tarfile
 
 from .index import normalize_path
-from bst_tools.core.process import child, diagnostic_text
+from bst_tools.artifacts import checkout_stream
 
 TEXT_LIMIT = 64 * 1024
 DIFF_LIMIT = 200
@@ -66,10 +66,11 @@ def inspect_archive(stream, wanted, *, text=False):
 
 
 def fingerprints(project, name, wanted, *, text=False):
-    if getattr(project, "cas_index", None) is not None:
+    artifact = next(iter(wanted.values())).get("_artifact")
+    if artifact is not None:
         result = {}
         for path, owner in wanted.items():
-            with project.cas_index.blob(owner["digest"]) as stream:
+            with artifact.stream(path.lstrip("/")) as stream:
                 record = {"sha256": owner["digest"].split("/")[0]}
                 if text and owner["size"] <= TEXT_LIMIT:
                     content = stream.read()
@@ -80,20 +81,9 @@ def fingerprints(project, name, wanted, *, text=False):
                             pass
                 result[path] = record
         return result
-    with child(project.checkout_command(name), binary=True) as (process, diagnostics):
-        result = inspect_archive(process.stdout, wanted, text=text)
-        # tar readers stop at their end marker. Drain the remaining block padding
-        # before waiting, otherwise a full stdout pipe can deadlock bst's writer.
-        while process.stdout.read(64 * 1024):
-            pass
-        process.wait()
-        if process.returncode:
-            raise ValueError(diagnostic_text(diagnostics) or f"bst checkout exited {process.returncode}")
-    records = project.report([name], ("full-key",))
     expected_key = next(iter(wanted.values()))["artifact_key"]
-    if len(records) != 1 or records[0]["full-key"].strip() != expected_key:
-        raise ValueError("Artifact key changed while comparing; retry")
-    return result
+    with checkout_stream(project, name, expected_key) as stream:
+        return inspect_archive(stream, wanted, text=text)
 
 
 def compare(project, index, coverage, *, text=False):

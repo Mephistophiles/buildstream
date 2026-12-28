@@ -76,6 +76,9 @@ with tempfile.TemporaryDirectory() as temporary:
             member.size = len(data)
             archive.addfile(member, io.BytesIO(data))
         archives.append(str(path))
+    owners = run_tool("bst-blame", "--archive", "a", archives[0], "--archive", "b", archives[1], "--diff", "--json", "config")
+    assert owners.returncode == 0, owners
+    assert json.loads(owners.stdout.splitlines()[0])["content_comparison"] == "different"
     inventory = run_tool("bst-sbom", "--image", archives[0], "--format", "json")
     assert inventory.returncode == 0, inventory.stderr
     assert json.loads(inventory.stdout)["files"][0]["path"] == "/config"

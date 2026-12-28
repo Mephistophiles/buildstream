@@ -14,6 +14,7 @@
 """Bounded, identity-checked artifact batches using the public bst show API."""
 
 from .index import digest_parts
+from bst_tools.core.process import Cancelled
 
 BATCH_SIZE = 64
 ARGUMENT_BYTES = 24 * 1024
@@ -47,6 +48,8 @@ def identities(index, project, names):
                 raise ValueError("Unexpected or duplicate artifact identity; project selection changed")
             result[name] = {field: record[field].strip() for field in FIELDS[1:]}
         return result, {name: "Artifact disappeared while querying identity" for name in names if name not in result}
+    except Cancelled:
+        raise
     except (OSError, ValueError) as error:
         if len(names) == 1:
             return {}, {names[0]: str(error)}
@@ -65,6 +68,7 @@ def load_artifacts(index, project, names, expected_keys=None):
     """
     expected_keys = expected_keys or {}
     for names in batches(names):
+        index.check()
         before, errors = identities(index, project, names)
         manifests, tree_errors = {}, {}
         for name, identity in before.items():
@@ -87,12 +91,15 @@ def load_artifacts(index, project, names, expected_keys=None):
                     except (OSError, ValueError) as error:
                         tree_errors[digest] = str(error)
                         raise
+            except Cancelled:
+                raise
             except (OSError, ValueError) as error:
                 errors[name] = str(error)
         after, after_errors = (
             identities(index, project, [name for name in names if name in before]) if before else ({}, {})
         )
         for name in names:
+            index.check()
             error = errors.get(name) or after_errors.get(name)
             identity = before.get(name)
             if not error and after.get(name) != identity:

@@ -6,6 +6,20 @@ formats/HTML and Bloaty binary-size attribution. Python 3.10+.
 
 Use `bst-graph-diff` for graph snapshots and `bst-diff` for artifact contents.
 
+## Compare local CAS files
+
+```sh
+bst-diff --cas old.bst new.bst --check
+bst-diff --cas-trees "$OLD_TREE" "$NEW_TREE" --path usr/lib/libapp.so --abidiff
+```
+
+Install `bst-tools[cas]` for these modes. Use current project elements with
+`--cas`, or two local Directory digests in `HASH/SIZE` form with `--cas-trees`.
+The latter needs no project. Both compare types, links, contents and the
+executable flag. Full modes and numeric owners are unavailable. Diffoscope
+requires a file pair selected with `--path`. JSON includes `providers` and
+`may_fetch`. See [artifact access](artifacts.md) for cache selection.
+
 ## Install
 
 From the repository root, in your Python environment:
@@ -46,7 +60,7 @@ checkout tar archives without BuildStream or the original project; it cannot be
 combined with project arguments. Graph snapshots do not contain artifact files
 and are not inputs to this command.
 
-The initial comparison streams SHA-256 over the complete contents of regular
+The tar comparison streams SHA-256 over the complete contents of regular
 files and compares type, permission bits, numeric uid/gid, link targets and device
 numbers. It reports additions, removals and modifications. Timestamps, extended
 attributes, textual owner names and the archive's root directory entry are ignored.

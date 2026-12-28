@@ -11,37 +11,56 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
-"""ELF-specific projection of the shared safe archive inventory."""
+"""ELF projection shared by archived, exported and local CAS artifacts."""
 
-import threading
-from bst_tools.core.archive import Archive
-from bst_tools.core.paths import normalize_path as path_name
+import elftools
+
+from bst_tools.artifacts import Artifact
+from bst_tools.core.paths import normalize_path
+from bst_tools.core.process import Cancelled
 from .elf import read_elf
+
+NAMESPACE = "bst-elf-v1:pyelftools-" + elftools.__version__
+
+
+def _parse(stream):
+    return read_elf(stream) if stream.read(4) == b"\x7fELF" else None
+
+
+def inspect(artifact, *, max_elf_size):
+    records, errors = [], []
+    owner = artifact.provider.element
+    for name, source in artifact.entries.items():
+        path = normalize_path(name)
+        kind = source["type"]
+        entry = {
+            "id": owner + "::" + path,
+            "owner": owner,
+            "path": path,
+            "kind": kind,
+            "size": source.get("size", 0),
+            "mode": source.get("mode"),
+        }
+        if artifact.index is not None:
+            entry["executable"] = source.get("executable", False)
+        if kind in ("symlink", "hardlink"):
+            entry["target"] = source["target"]
+        if kind == "file" and source.get("elf", True):
+            try:
+                if source["size"] > max_elf_size:
+                    if artifact.has_elf_header(name):
+                        raise ValueError("ELF exceeds --max-elf-size")
+                else:
+                    elf = artifact.analyze(name, NAMESPACE, _parse)
+                    if elf is not None:
+                        entry.update(sha256=source["sha256"], elf=elf)
+            except Cancelled:
+                raise
+            except (OSError, ValueError) as error:
+                errors.append({"owner": owner, "path": path, "message": str(error)})
+        records.append(entry)
+    return records, errors
 
 
 def scan(path, owner, *, max_elf_size=512 * 1024 * 1024):
-    archive = Archive(path, threading.Event()).scan()
-    records, errors = [], []
-    for name, source in archive.entries.items():
-        path_name(name)
-        kind = source["type"]
-        entry = {
-            "id": owner + "::/" + name,
-            "owner": owner,
-            "path": "/" + name,
-            "kind": kind,
-            "size": source.get("size", 0),
-            "mode": source["mode"],
-        }
-        if kind in ("symlink", "hardlink"):
-            entry["target"] = source["target"]
-        if kind == "file" and source["elf"]:
-            try:
-                if source["size"] > max_elf_size:
-                    raise ValueError("ELF exceeds --max-elf-size")
-                with archive.stream(name) as stream:
-                    entry.update(sha256=source["sha256"], elf=read_elf(stream))
-            except ValueError as error:
-                errors.append({"owner": owner, "path": entry["path"], "message": str(error)})
-        records.append(entry)
-    return records, errors
+    return inspect(Artifact.from_archive(path, owner), max_elf_size=max_elf_size)

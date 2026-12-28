@@ -14,7 +14,7 @@
 """Artifact manifests and on-demand analyses; archive links are never extracted."""
 
 from contextlib import contextmanager
-import json
+from dataclasses import asdict
 import os
 from pathlib import Path
 import shutil
@@ -22,9 +22,10 @@ import tarfile
 import tempfile
 import threading
 
-from bst_tools.core.project import command_base
+from bst_tools import artifacts
+from bst_tools.core.project import Project
 from bst_tools.core.archive import (
-    Archive, archive_name, archive_text_diff, check_cancelled, compare_entries, CHUNK, PREVIEW_LIMIT, FILE_KINDS,
+    archive_name, archive_text_diff, check_cancelled, compare_entries, FILE_KINDS,
 )
 from bst_tools.core.process import Cancelled, CommandRunner
 
@@ -42,6 +43,8 @@ class ArtifactComparison:
         new,
         *,
         archives=False,
+        cas_options=None,
+        cas_trees=False,
         directory=None,
         options=(),
         paths=(),
@@ -54,10 +57,17 @@ class ArtifactComparison:
         bloaty_sources="sections,symbols",
         runner=None,
     ):
+        if archives and (cas_options is not None or cas_trees):
+            raise ValueError("Choose either archives or CAS")
+        if cas_trees and cas_options is None:
+            cas_options = {}
         self.inputs = old, new
         self.archives_mode = archives
-        self.base = command_base(directory, options)
-        self.paths, self.show_all = paths, show_all
+        self.cas_options = cas_options
+        self.cas_trees = cas_trees
+        self.cas = None
+        self.project = None if archives or cas_trees else Project(directory, options, run=self._show)
+        self.paths, self.show_all = tuple(archive_name(path) for path in paths), show_all
         self.timeout, self.report_limit = timeout, report_limit
         self.debug = tuple(debug_old), tuple(debug_new)
         self.suppressions = tuple(suppressions)
@@ -80,64 +90,91 @@ class ArtifactComparison:
                 yield
             finally:
                 if self.cancelled.is_set():
-                    self.temporary.cleanup()
+                    self._cleanup()
 
     def close(self):
         self.cancelled.set()
         self.runner.cancel()
         if self.serial.acquire(blocking=False):
             try:
-                self.temporary.cleanup()
+                self._cleanup()
             finally:
                 self.serial.release()
+
+    def _cleanup(self):
+        try:
+            if self.cas is not None:
+                self.cas.close()
+                self.cas = None
+        finally:
+            self.temporary.cleanup()
+
+    def _show(self, args):
+        result = self.runner(args, timeout=self.timeout, limit=self.report_limit)
+        if result.timed_out or result.truncated or result.returncode:
+            raise ValueError(result.stderr.strip() or "Cannot resolve artifact identities within time/output limits")
+        return result.stdout
+
+    def _load_cas(self):
+        self.cas = artifacts.open_cas(**self.cas_options, cancelled=self.cancelled, serialized_workers=True)
+        keys = dict.fromkeys(self.inputs)
+        if self.cas_trees:
+            loaded = {digest: artifacts.Artifact.from_tree(self.cas, digest) for digest in keys}
+        else:
+            loaded = {r.name: r.require() for r in artifacts.read_many(keys, project=self.project, index=self.cas)}
+        return [loaded[value] for value in self.inputs]
+
+    def _entries(self, artifact):
+        if artifact.index is None:
+            return artifact.entries
+        # A directory digest changes for any descendant. Compare its own metadata only.
+        result = {}
+        for name in self.paths or artifact.entries:
+            if name not in artifact.entries:
+                continue
+            entry = artifact.entries[name].copy()
+            entry.pop("digest", None)
+            if entry["type"] == "file":
+                with artifact.stream(name) as stream:
+                    entry["elf"] = stream.read(4) == b"\x7fELF"
+            result[name] = entry
+        return result
 
     def load(self, progress=lambda text: None):
         with self.operation():
             if self.loaded:
                 return
-            for index, value in enumerate(self.inputs):
-                side = "before" if index == 0 else "after"
-                if self.archives_mode:
-                    archive = Path(value)
-                else:
-                    progress(f"Exporting {side} artifact (no build / no integration)…")
-                    archive = self.root / (side + ".tar")
-                    result = self.runner(
-                        self.base
-                        + [
-                            "artifact",
-                            "checkout",
-                            "--deps",
-                            "none",
-                            "--no-integrate",
-                            "--tar",
-                            str(archive),
-                            "--",
-                            value,
-                        ],
-                        timeout=self.timeout,
-                        limit=self.report_limit,
-                    )
-                    if result.timed_out or result.returncode:
-                        raise ValueError(
-                            f"Unable to export {side} artifact: "
-                            + (
-                                "checkout timed out"
-                                if result.timed_out
-                                else result.stderr.strip() or str(result.returncode)
-                            )
+            if self.cas_options is not None:
+                progress("Reading local CAS files…")
+                try:
+                    self.archives = self._load_cas()
+                except BaseException:
+                    if self.cas is not None:
+                        self.cas.close()
+                        self.cas = None
+                    raise
+            else:
+                for side, value in zip(("before", "after"), self.inputs):
+                    if self.archives_mode:
+                        progress(f"Hashing {side} artifact files…")
+                        artifact = artifacts.Artifact.from_archive(value, cancelled=self.cancelled)
+                    else:
+                        progress(f"Exporting {side} artifact (may fetch)…")
+                        artifact = artifacts.checkout(
+                            self.project, value, self.root / (side + ".tar"), self.runner,
+                            timeout=self.timeout, limit=self.report_limit, check_identity=False, cancelled=self.cancelled,
                         )
-                progress(f"Hashing {side} artifact files…")
-                self.archives.append(Archive(archive, self.cancelled).scan())
+                    self.archives.append(artifact)
+            self.inventories = [self._entries(a) for a in self.archives]
             self.records = compare_entries(
-                *(a.entries for a in self.archives), paths=self.paths, show_all=self.show_all or bool(self.paths)
+                *self.inventories, paths=self.paths, show_all=self.show_all or bool(self.paths)
             )
             self.loaded = True
 
     def pair(self, path, *, elf=False):
         if not self.loaded:
             return False
-        entries = [a.entries.get(path, {}) for a in self.archives]
+        entries = [entries.get(path, {}) for entries in self.inventories]
         return all(e.get("type") in FILE_KINDS and (not elf or e.get("elf")) for e in entries)
 
     def text_diff(self, path):
@@ -157,7 +194,11 @@ class ArtifactComparison:
             "elf_pairs": eligible,
             "changes": self.records,
             "analyses": list(self.analyses.values()),
+            "providers": [asdict(a.provider) for a in self.archives],
+            "may_fetch": any(a.provider.may_fetch for a in self.archives),
             "notes": [
+                "Local CAS compares content, types, executable flags and link targets. Full modes and owners are unavailable."
+            ] if self.cas_options is not None else [
                 "Content hashes, types, modes, numeric owners and link targets are compared; timestamps and extended attributes are not.",
                 "Only the selected artifacts are exported; dependencies and integration commands are excluded.",
             ],
@@ -169,6 +210,8 @@ class ArtifactComparison:
                 raise ValueError("Unknown analyzer: " + tool)
             if not self.loaded:
                 raise ValueError("Load artifacts before analyzing files")
+            if path is None and self.cas_options is not None:
+                raise ValueError("CAS analysis requires --path")
             if path is not None:
                 path = archive_name(path)
             if tool in ("abidiff", "bloaty") and (path is None or not self.pair(path, elf=True)):
@@ -202,7 +245,7 @@ class ArtifactComparison:
                 for archive in self.archives:
                     archive.check()
                 if path is None:
-                    inputs = [a.path for a in self.archives]
+                    inputs = [a.archive.path for a in self.archives]
                 else:
                     inputs = [
                         a.materialize(path, self.root / side) for a, side in zip(self.archives, ("before", "after"))
@@ -306,6 +349,8 @@ def render_artifacts(report, *, color=False):
     lines = [
         f"Artifact files: +{summary['added']} -{summary['removed']} ~{summary['modified']}; ELF pairs: {len(report['elf_pairs'])}"
     ]
+    if report.get("providers") and report["providers"][0]["source"] == "cas":
+        lines.extend(report["notes"])
     for record in report["changes"][:30]:
         mark = {"added": "+", "removed": "-", "modified": "~", "unchanged": " "}[record["change"]]
         label = f"{mark} {record['path']}" + (" [" + ", ".join(record["fields"]) + "]" if record["fields"] else "")

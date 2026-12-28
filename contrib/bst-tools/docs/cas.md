@@ -1,5 +1,8 @@
 # bst-cas
 
+See [artifact access](artifacts.md) for shared provider selection, local-only
+reads and checkout behavior.
+
 ## Index the local artifact cache
 
 ```sh

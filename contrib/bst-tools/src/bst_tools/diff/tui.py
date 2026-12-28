@@ -137,7 +137,7 @@ class ArtifactDiffApp(App):
                 f"~{counts['modified']} modified  ·  {len(report['elf_pairs'])} changed ELF pairs"
             )
             self.populate()
-            self.status("a: abidiff on ELF pair · d: diffoscope on file pair · Shift+D: whole archives")
+            self.status("a: abidiff on ELF pair · d: diffoscope on file pair" + (" · Shift+D: whole archives" if self.session.cas_options is None else ""))
             self.refresh_bindings()
         except Cancelled:
             if not self.closed:
@@ -154,7 +154,7 @@ class ArtifactDiffApp(App):
             if not self.ready or self.busy:
                 return False
             if action == "diffoscope_all":
-                return True
+                return self.session.cas_options is None
             return bool(
                 self.selected_path and self.session.pair(self.selected_path, elf=action in ("abidiff", "bloaty"))
             )
@@ -226,6 +226,8 @@ class ArtifactDiffApp(App):
         before, after = record["old"] or {}, record["new"] or {}
         lines = [record["change"].capitalize() + ": " + (", ".join(record["fields"]) or record["path"])]
         lines.append(f"Type: {before.get('type','absent')} → {after.get('type','absent')}")
+        if "executable" in before or "executable" in after:
+            lines.append("Executable: " + " → ".join(str(v.get("executable", "absent")) for v in (before, after)))
         if "mode" in before or "mode" in after:
             modes = [f"{v['mode']:04o}" if "mode" in v else "absent" for v in (before, after)]
             lines.append("Mode: " + " → ".join(modes))
@@ -242,7 +244,7 @@ class ArtifactDiffApp(App):
         if self.session.pair(record["path"], elf=True):
             lines.append("ELF pair · a: abidiff; b: Bloaty size profile. No ABI conclusion until analysis completes.")
         if self.session.pair(record["path"]):
-            lines.append("Press d for diffoscope file detail; Shift+D compares the whole artifacts.")
+            lines.append("Press d for diffoscope file detail." + (" Shift+D compares the whole artifacts." if self.session.cas_options is None else ""))
         for tool in ("abidiff", "diffoscope", "bloaty"):
             result = self.session.analyses.get((tool, record["path"]))
             if result:

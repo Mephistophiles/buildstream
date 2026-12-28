@@ -22,13 +22,19 @@ SOURCE = Path(__file__).resolve().parents[2] / "src/bst_tools"
 
 def test_application_packages_do_not_import_each_other():
     domains = {"tree", "diff", "elf", "blame", "grep", "cas", "core"}
-    for domain in domains:
+    for domain in domains | {"artifacts"}:
         paths = list((SOURCE / domain).rglob("*.py"))
-        assert len(paths) > 1, domain
+        if domain == "artifacts":
+            paths = [SOURCE / "artifacts.py"]
+        else:
+            assert len(paths) > 1, domain
         allowed = {domain, "core"}
         if domain != "core":
             allowed.add("cas")
         for path in paths:
+            permitted = allowed.copy()
+            if domain != "core" and (domain != "cas" or path.name == "cli.py"):
+                permitted.add("artifacts")
             package = ".".join(path.parent.relative_to(SOURCE.parent).parts)
             for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
                 if isinstance(node, ast.Import):
@@ -42,7 +48,7 @@ def test_application_packages_do_not_import_each_other():
                     root, _, rest = name.partition(".")
                     assert root != "bst_tree", (path, name)
                     if root == "bst_tools" and rest:
-                        assert rest.split(".")[0] in allowed, (path, name)
+                        assert rest.split(".")[0] in permitted, (path, name)
 
 
 def test_removed_implementation_copies_are_not_shims():

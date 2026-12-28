@@ -32,6 +32,11 @@ def command_base(directory=None, options=()):
     return base
 
 
+def artifact_checkout(name, destination="-"):
+    """Request only this artifact's files, without staging dependencies or running integration."""
+    return ["artifact", "checkout", "--deps", "none", "--no-integrate", "--tar", str(destination), "--", name]
+
+
 def report_template(fields, marker):
     return marker + "record\n" + "".join(marker + f + "\n%{" + f + "}\n" for f in fields) + marker + "end\n"
 
@@ -115,7 +120,7 @@ class Project:
         return plain, details
 
     def checkout_command(self, name):
-        return self.base + ["artifact", "checkout", "--deps", "none", "--no-integrate", "--tar", "-", "--", name]
+        return self.base + artifact_checkout(name)
 
     def commands(self, name):
         return {

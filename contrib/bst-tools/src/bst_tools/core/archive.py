@@ -45,7 +45,53 @@ def fingerprint(path):
     return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns
 
 
-class Archive:
+class FileContent:
+    """Bounded previews and verified private copies for any scanned inventory."""
+
+    def preview(self, name, limit=PREVIEW_LIMIT):
+        with self.stream(name) as stream:
+            content = stream.read(limit + 1)
+        if b"\x00" in content:
+            return None, len(content) > limit
+        try:
+            decoder = codecs.getincrementaldecoder("utf-8")()
+            return decoder.decode(content[:limit], final=len(content) <= limit), len(content) > limit
+        except UnicodeDecodeError:
+            return None, len(content) > limit
+
+    def materialize(self, name, root):
+        self.check()
+        if name not in self.entries or archive_name(name) != name:
+            raise ValueError("Invalid artifact member")
+        if (root, name) in self.written:
+            return self.written[root, name]
+        destination = root.joinpath(*PurePosixPath(name).parts)
+        if not destination.is_relative_to(root):
+            raise ValueError("File is outside the private comparison directory")
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        created = False
+        try:
+            digest = hashlib.sha256()
+            with (
+                self.stream(name) as stream,
+                os.fdopen(os.open(destination, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as output,
+            ):
+                created = True
+                while chunk := stream.read(CHUNK):
+                    check_cancelled(self.cancelled)
+                    output.write(chunk)
+                    digest.update(chunk)
+            if digest.hexdigest() != self.entries[name]["sha256"]:
+                raise ValueError("Artifact contents changed while materializing a file")
+        except BaseException:
+            if created:
+                destination.unlink(missing_ok=True)
+            raise
+        self.written[root, name] = destination
+        return destination
+
+
+class Archive(FileContent):
     def __init__(self, path, cancelled):
         self.path = Path(path).resolve()
         self.cancelled = cancelled
@@ -154,44 +200,6 @@ class Archive:
                 yield stream
         self.check()
 
-    def preview(self, name, limit=PREVIEW_LIMIT):
-        with self.stream(name) as stream:
-            content = stream.read(limit + 1)
-        if b"\x00" in content:
-            return None, len(content) > limit
-        try:
-            decoder = codecs.getincrementaldecoder("utf-8")()
-            return decoder.decode(content[:limit], final=len(content) <= limit), len(content) > limit
-        except UnicodeDecodeError:
-            return None, len(content) > limit
-
-    def materialize(self, name, root):
-        self.check()
-        if name in self.written:
-            return self.written[name]
-        destination = root.joinpath(*PurePosixPath(name).parts)
-        if not destination.is_relative_to(root):
-            raise ValueError("File is outside the private comparison directory")
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        try:
-            digest = hashlib.sha256()
-            with (
-                self.stream(name) as stream,
-                os.fdopen(os.open(destination, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as output,
-            ):
-                while chunk := stream.read(CHUNK):
-                    check_cancelled(self.cancelled)
-                    output.write(chunk)
-                    digest.update(chunk)
-            if digest.hexdigest() != self.entries[name]["sha256"]:
-                raise ValueError("Artifact contents changed while materializing a file")
-        except BaseException:
-            destination.unlink(missing_ok=True)
-            raise
-        self.written[name] = destination
-        return destination
-
-
 def compare_entries(old, new, *, paths=(), show_all=False):
     selected = set(archive_name(p) for p in paths)
     unknown = selected - (old.keys() | new.keys())
@@ -204,7 +212,7 @@ def compare_entries(old, new, *, paths=(), show_all=False):
             continue
         fields = []
         if before is not None and after is not None:
-            fields = [k for k in ("type", "mode", "uid", "gid", "target", "device") if before.get(k) != after.get(k)]
+            fields = [k for k in ("type", "mode", "uid", "gid", "target", "device", "executable") if before.get(k) != after.get(k)]
             if before.get("sha256") != after.get("sha256"):
                 fields.append("content")
         records.append(

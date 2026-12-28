@@ -14,6 +14,7 @@
 """Build a query-specific ownership index from local artifact listings."""
 
 import fnmatch
+from bst_tools import artifacts
 from bst_tools.core.paths import normalize_path
 import re
 
@@ -107,17 +108,13 @@ def batches(names, limit=64):
         yield batch
 
 
-def collect(project, graph, pattern, glob=False):
-    index, inspected, missing, errors, skipped = {}, set(), [], [], []
-    candidates = []
-    for name in sorted(graph.selected):
-        node = graph.nodes[name]
-        if node["kind"] in ("junction", "stack"):
-            skipped.append(name)
-        elif node["state"] in ("cached", "failed"):
-            candidates.append(name)
-        else:
-            missing.append({"element": name, "state": node["state"]})
+def collect(project, graph, pattern, glob=False, *, cas=None, archives=None, compare=False):
+    index, inspected, errors = {}, set(), []
+    if archives is not None:
+        keys, unavailable, skipped = dict.fromkeys(archives), [], []
+    else:
+        keys, unavailable, skipped = artifacts.select(graph)
+    missing = [{"element": name, "state": state} for name, state in unavailable]
 
     def inspect(names):
         try:
@@ -137,9 +134,9 @@ def collect(project, graph, pattern, glob=False):
                 continue
             record(name, contents[name])
 
-    def record(name, entries):
+    def record(name, entries, artifact=None):
         inspected.add(name)
-        dependency_paths = graph.paths(name)
+        dependency_paths = graph.paths(name) if graph else []
         for entry in entries:
             path = entry["path"]
             if not (fnmatch.fnmatchcase(path, pattern) if glob else path == pattern):
@@ -147,26 +144,29 @@ def collect(project, graph, pattern, glob=False):
             owner = {key: value for key, value in entry.items() if key != "path"}
             owner.update(
                 element=name,
-                artifact_key=graph.nodes[name]["full-key"],
-                state=graph.nodes[name]["state"],
+                artifact_key=keys[name],
+                state=graph.nodes[name]["state"] if graph else "archive",
                 dependency_paths=dependency_paths,
             )
+            if artifact is not None:
+                if compare and owner["kind"] in ("file", "hardlink"):
+                    owner["_artifact"] = artifact
+                owner["artifact_digest"] = artifact.provider.tree
+                if owner["kind"] == "hardlink":
+                    owner.update(kind="file", link_target=None)
             index.setdefault(path, []).append(owner)
 
-    if getattr(project, "cas_index", None) is not None:
-        from bst_tools.cas.batch import load_artifacts
-
-        keys = {name: graph.nodes[name]["full-key"] for name in candidates}
-        for name, entries, identity, error in load_artifacts(project.cas_index, project, candidates, keys):
-            if error:
-                errors.append({"element": name, "message": error})
+    if cas is not None or archives is not None:
+        for result in artifacts.read_many(keys, project=project, index=cas, archives=archives):
+            if result.error is not None:
+                errors.append({"element": result.name, "message": result.error})
             else:
-                record(name, entries)
+                record(result.name, result.artifact.listing(), result.artifact)
     else:
-        for batch in batches(candidates):
+        for batch in batches(keys):
             inspect(batch)
     return index, {
-        "selected": len(graph.selected),
+        "selected": len(graph.selected) if graph else len(keys),
         "inspected": len(inspected),
         "missing": missing,
         "errors": errors,

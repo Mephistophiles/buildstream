@@ -25,6 +25,7 @@ pytestmark = pytest.mark.skipif(
 
 
 def test_real_buildstream_cas_shared_between_tools(tmp_path, monkeypatch, capsys):
+    from bst_tools.diff.cli import main as diff
     from bst_tools.elf.cli import main as elf
     from bst_tools.blame.cli import main as blame
     from bst_tools.grep.cli import main as grep
@@ -87,11 +88,22 @@ def test_real_buildstream_cas_shared_between_tools(tmp_path, monkeypatch, capsys
     expected = (source / "libdemo.so").stat().st_size + 7
     assert report["total"]["file_bytes"] == expected * 2
     assert report["total"]["content_unique_bytes"] == expected
+    assert diff([*args, "--format", "json", "--check", "one.bst", "two.bst"]) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert not report["may_fetch"] and not report["changes"]
+    assert [p["element"] for p in report["providers"]] == ["one.bst", "two.bst"]
+    assert report["providers"][0]["tree"] == report["providers"][1]["tree"]
     with Index(cas, database) as index:
         assert index.stats()["trees"] == 1
         assert index.stats()["analyses"] == 2
 
     from bst_tools.cas.cli import main as cas_cli
+    assert grep(["-C", str(project), "--checkout", "--json", "needle", "one.bst"]) == 0
+    rows = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    assert rows[-1]["may_fetch"] and rows[-1]["matched_files"] == 1
+    assert diff(["-C", str(project), "--check", "--format", "json", "one.bst", "two.bst"]) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["may_fetch"] and not report["changes"]
     scan_database = tmp_path / "whole-cache.sqlite3"
     assert cas_cli(["--cas-index", str(scan_database), "index-cache", "--json"]) == 0
     scan = json.loads(capsys.readouterr().out)

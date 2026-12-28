@@ -9,6 +9,10 @@ For scripts and CI, see the [public Python API, JSON schemas and exit
 statuses](API.md). The [contract fixtures](tests/tree/contracts/cases.json)
 include sample invocations and expected results.
 
+See [artifact access](docs/artifacts.md) for a command-by-command guide to
+local CAS, offline tar inputs and live checkout, including when a command can
+fetch data. Compare local files with `bst-diff --cas one.bst two.bst`.
+
 For Midnight Commander panels and live project bookmarks, see
 [`bst-mc`](../mcplugin/README.md). The two tools install independently.
 

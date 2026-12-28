@@ -20,7 +20,8 @@ import threading
 import pytest
 
 from bst_tools.core.process import Cancelled, Execution
-from bst_tools.diff.artifacts import Archive, ArtifactComparison, has_analysis_errors, has_artifact_changes, render_artifacts
+from bst_tools.core.archive import Archive
+from bst_tools.diff.artifacts import ArtifactComparison, has_analysis_errors, has_artifact_changes, render_artifacts
 
 
 def archive(path, entries):
@@ -252,9 +253,8 @@ def test_exports_use_public_cli_without_dependencies_or_integration(tmp_path):
     class ExportRunner(FakeRunner):
         def __call__(self, args, **kwargs):
             self.calls.append((args, kwargs))
-            import shutil
-
-            shutil.copyfile(old if args[-1] == "old/ref/key" else new, args[args.index("--tar") + 1])
+            assert args[args.index("--tar") + 1] == "-"
+            kwargs["stdout_file"].write((old if args[-1] == "old/ref/key" else new).read_bytes())
             return Execution(0)
 
     runner = ExportRunner()

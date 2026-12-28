@@ -6,9 +6,19 @@ artifacts into a root filesystem or guessing which staged file wins.
 
 This command runs without Textual or ripgrep.
 
+## Saved archives
+
+```sh
+bst-blame --archive a a.tar --archive b b.tar --diff /usr/etc/config
+```
+
+Repeat `--archive OWNER TAR` to compare files without BuildStream. Use
+`--cas` for current project owners in the local cache. See
+[artifact access](artifacts.md) for provider selection.
+
 ## Installation
 
-Requires Python 3.10+ and a working **BuildStream 2.8+** installation, including
+Requires Python 3.10+. Live queries need a working **BuildStream 2.8+** installation, including
 your project's plugins. The `bst` executable must be on `PATH`; it can live in a
 different Python environment from bst-blame.
 

@@ -15,15 +15,12 @@
 
 from collections import Counter
 import json
-import os
-from pathlib import Path
-import tarfile
-import tempfile
 import threading
 
 from .adapter import capture
-from bst_tools.core.project import command_base, Project
-from bst_tools.core.archive import Archive, FILE_KINDS
+from bst_tools import artifacts
+from bst_tools.core.project import Project
+from bst_tools.core.archive import FILE_KINDS
 from bst_tools.core.cli import positive_int
 from bst_tools.core.process import CliRunner
 from .cli_common import command, project_arguments
@@ -32,7 +29,7 @@ from .traversal import reachable
 
 
 def configure_parser(p):
-    p.description = "Measure artifact files and dependency closures from tar or CAS inventories."
+    p.description = "Measure artifact files and dependency closures from tar or local CAS. Live checkout may fetch artifacts."
     p.add_argument("targets", nargs="*", metavar="TARGET")
     p.add_argument("--scope", choices=("all", "run", "build"), default="run")
     p.add_argument(
@@ -51,12 +48,7 @@ def configure_parser(p):
         help="Exit 1 if complete total logical file bytes exceed this budget",
     )
     project_arguments(p)
-    p.add_argument(
-        "--cas-directory",
-        default=os.environ.get("BST_CAS_DIRECTORY"),
-        help="Enable shared bst-cas index using this local BuildStream cas directory (or BST_CAS_DIRECTORY)",
-    )
-    p.add_argument("--cas-index", help="Shared SQLite index path (or BST_CAS_INDEX); requires CAS mode")
+    artifacts.cas_arguments(p)
 
 
 def size_report(graph, manifests, errors=()):
@@ -187,9 +179,7 @@ def _run_size(args, cas):
         raise ValueError("--archive cannot be combined with live project arguments")
     if args.snapshot and (not args.archive or args.targets or args.directory or args.option):
         raise ValueError("--snapshot requires offline --archive inputs only")
-    archives = dict(args.archive)
-    if len(archives) != len(args.archive):
-        raise ValueError("Duplicate archive element")
+    archives = artifacts.archive_inputs(args.archive)
     runner = CliRunner(args.timeout, args.output_limit)
     cancelled = threading.Event()
     try:
@@ -212,62 +202,22 @@ def _run_size(args, cas):
         graph = graph.scoped(args.scope)
         manifests = {}
         errors = []
-        if cas is not None and not args.archive:
-            from bst_tools.cas.batch import load_artifacts
-
-            project = Project(args.directory, args.option, run=lambda argv: runner(argv).stdout)
-            keys = {
-                name: node["key"] for name, node in graph.nodes.items() if node["kind"] not in ("stack", "junction")
-            }
-            for name, entries, identity, error in load_artifacts(cas, project, keys, keys):
-                if error:
-                    errors.append({"element": name, "message": error})
-                else:
-                    manifests[name] = {
-                        entry["path"].lstrip("/"): {
-                            "type": entry["kind"],
-                            "size": entry["size"],
-                            "sha256": entry.get("digest", "").split("/")[0],
-                        }
-                        for entry in entries
-                    }
-        else:
-            with tempfile.TemporaryDirectory(prefix="bst-tree-size-") as root:
-                for index, (name, node) in enumerate(sorted(graph.nodes.items())):
-                    if node["kind"] in ("stack", "junction"):
-                        continue
-                    path = Path(archives[name]) if name in archives else Path(root) / (str(index) + ".tar")
-                    try:
-                        if not args.archive:
-                            runner(
-                                command_base(args.directory, args.option)
-                                + [
-                                    "artifact",
-                                    "checkout",
-                                    "--deps",
-                                    "none",
-                                    "--no-integrate",
-                                    "--tar",
-                                    str(path),
-                                    "--",
-                                    name,
-                                ]
-                            )
-                            key = runner(
-                                command_base(args.directory, args.option)
-                                + ["show", "--deps", "none", "--format", "%{full-key}", "--", name]
-                            ).stdout.strip()
-                            if key != node["key"]:
-                                raise ValueError("Artifact/project key changed while exporting; retry")
-                        elif name not in archives:
-                            continue
-                        manifests[name] = Archive(path, cancelled).scan().entries
-                    except (OSError, ValueError, tarfile.TarError, EOFError) as error:
-                        errors.append({"element": name, "message": str(error)})
-                    finally:
-                        if not args.archive:
-                            path.unlink(missing_ok=True)
+        keys = {
+            name: node["key"] for name, node in graph.nodes.items()
+            if node["kind"] not in ("stack", "junction") and (not archives or name in archives)
+        }
+        project = None if archives else Project(args.directory, args.option, run=lambda argv: runner(argv).stdout)
+        export = not archives and cas is None
+        for result in artifacts.read_many(
+            keys, project=project, index=cas, archives=archives or None, export=export,
+            runner=runner.runner if export else None, timeout=args.timeout, limit=args.output_limit, cancelled=cancelled,
+        ):
+            if result.error is not None:
+                errors.append({"element": result.name, "message": result.error})
+            else:
+                manifests[result.name] = result.artifact.entries
         report = size_report(graph, manifests, errors)
+        report["coverage"]["may_fetch"] = export
         if cas is not None:
             report["coverage"]["cas_index"] = cas.stats()
         print(
@@ -284,15 +234,7 @@ def _run_size(args, cas):
 
 
 def run_size(args):
-    if args.cas_index and not args.cas_directory:
-        raise ValueError("--cas-index requires --cas-directory or BST_CAS_DIRECTORY")
-    if not args.cas_directory or args.archive:
-        return _run_size(args, None)
-    try:
-        from bst_tools.cas.integration import open_index
-    except ImportError as error:
-        raise ValueError("CAS mode requires protobuf. Install bst-tools[cas]") from error
-    with open_index(args) as cas:
+    with artifacts.cas_context(args, offline=bool(args.archive)) as cas:
         return _run_size(args, cas)
 
 

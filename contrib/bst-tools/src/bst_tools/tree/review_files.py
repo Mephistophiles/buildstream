@@ -18,7 +18,8 @@ import json
 from threading import Event
 from typing import ClassVar
 
-from bst_tools.core.archive import Archive, archive_text_diff, compare_entries
+from bst_tools.artifacts import Artifact
+from bst_tools.core.archive import archive_text_diff, compare_entries
 from bst_tools.core.ui import diff_text
 from rich.text import Text
 from textual import on
@@ -75,12 +76,12 @@ class ArtifactScreen(Screen):
             self.run_worker(self.load_archives())
 
     def compare(self):
-        old, new = [archive.scan() for archive in self.archives]
+        self.archives = [Artifact.from_archive(path, cancelled=self.cancelled) for path in self.attachment]
+        old, new = self.archives
         return {"changes": compare_entries(old.entries, new.entries)}
 
     async def load_archives(self):
         try:
-            self.archives = [Archive(path, self.cancelled) for path in self.attachment]
             self.report = await asyncio.to_thread(self.compare)
             if not self.cancelled.is_set():
                 self.populate()

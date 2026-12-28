@@ -32,6 +32,9 @@ Live exports check full cache keys and artifact CAS digests before/after export,
 and check the graph key, to detect cache/project races. These are identity checks,
 not a persistent CAS index, and the full scan is not an atomic project snapshot.
 
+See [artifact access](artifacts.md) for shared provider selection, local-only
+reads and checkout behavior.
+
 ## Search profiles
 
 The generic model searches own DT_RPATH (only without DT_RUNPATH), inherited RPATH,

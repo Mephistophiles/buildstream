@@ -28,6 +28,7 @@ import time
 from google.protobuf.message import DecodeError
 
 from .reapi import Directory
+from bst_tools.core.process import Cancelled
 
 MAX_DIRECTORY = 16 * 1024 * 1024
 MAX_ENTRIES = 1_000_000
@@ -73,7 +74,8 @@ class Index:
     """
 
     @database_errors
-    def __init__(self, cas_directory, database=None):
+    def __init__(self, cas_directory, database=None, *, cancelled=None, serialized_workers=False):
+        self.cancelled = cancelled
         if not cas_directory:
             raise ValueError("Set --cas-directory or BST_CAS_DIRECTORY to the local BuildStream cas directory")
         self.cas_directory = Path(cas_directory).expanduser().resolve()
@@ -86,7 +88,10 @@ class Index:
         if self.database.is_relative_to(self.cas_directory):
             raise ValueError("The derived index must be outside the read-only CAS directory")
         self.database.parent.mkdir(parents=True, exist_ok=True)
-        self.db = sqlite3.connect(self.database, timeout=30, isolation_level=None)
+        # The comparison TUI serializes all access with its operation lock,
+        # but consecutive actions can run on different worker threads.
+        self.db = sqlite3.connect(self.database, timeout=30, isolation_level=None,
+                                  check_same_thread=not serialized_workers)
         self.objects_fd = None
         try:
             self.db.execute("PRAGMA journal_mode=WAL")
@@ -125,8 +130,15 @@ class Index:
             self.objects_fd = None
         self.db.close()
 
+    def check(self):
+        if self.objects_fd is None:
+            raise ValueError("CAS index is closed")
+        if self.cancelled is not None and self.cancelled.is_set():
+            raise Cancelled("CAS read cancelled")
+
     @contextmanager
     def _open(self, digest):
+        self.check()
         hash_, size = digest_parts(digest)
         try:
             shard = os.open(hash_[:2], os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=self.objects_fd)
@@ -160,6 +172,7 @@ class Index:
             if row is None or row[0] != before:
                 hash_ = hashlib.sha256()
                 while chunk := stream.read(1024 * 1024):
+                    self.check()
                     hash_.update(chunk)
                 if hash_.hexdigest() != digest_parts(digest)[0] or before != self._signature(stream):
                     raise ValueError("CAS object checksum mismatch or concurrent mutation: " + digest)
@@ -168,6 +181,7 @@ class Index:
                 )
                 stream.seek(0)
             yield stream
+            self.check()
             if before != self._signature(stream):
                 raise ValueError("CAS object changed while reading: " + digest)
 
@@ -180,10 +194,15 @@ class Index:
 
     @database_errors
     def tree(self, digest):
+        self.check()
         digest_parts(digest)
         row = self.db.execute("SELECT payload, checksum FROM trees WHERE digest=?", (digest,)).fetchone()
         if row:
             inventory = decode(*row)
+            if not isinstance(inventory, dict) or not isinstance(inventory.get("directories"), list) or (
+                digest not in inventory["directories"] or not isinstance(inventory.get("entries"), list)
+            ):
+                raise ValueError("Invalid cached CAS tree identity or inventory")
             self.hits += 1
         else:
             inventory = self._walk(digest)
@@ -195,6 +214,10 @@ class Index:
             with self.blob(directory):
                 pass
         for entry in inventory["entries"]:
+            if not isinstance(entry, dict) or not {"kind", "path", "size", "executable", "link_target"} <= entry.keys():
+                raise ValueError("Invalid cached CAS entry")
+            if entry["kind"] != "symlink":
+                digest_parts(entry.get("digest"))
             if entry["kind"] == "file":
                 with self._open(entry["digest"]):
                     pass
@@ -229,6 +252,7 @@ class Index:
                 ("symlink", directory.symlinks),
             ):
                 for node in nodes:
+                    self.check()
                     name = node.name
                     if (
                         not name
