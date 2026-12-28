@@ -26,7 +26,7 @@ import time
 from pathlib import Path
 
 
-def observe(events):
+def observe(events, trace):
     # Private 2.8 hooks live only in this short-lived fixture worker.
     from buildstream import Element
     from buildstream.sandbox import Sandbox
@@ -70,6 +70,10 @@ def observe(events):
             executable="sh" if command[0] == "sh" else "other",
             step=label if label in ("ninja", "true") else "other",
         )
+        if trace and label == "ninja":
+            # Observe only the generated command inside the sandbox. Tracing
+            # the entire client interferes with BuildBox's FUSE stager.
+            command = ["sh", "-c", "strace -ff -qq -e trace=execve,openat -o .calls /usr/bin/ninja && cat .calls.*"]
         return run(self, command, **kwargs)
 
     def action(self, action, flags):
@@ -85,7 +89,7 @@ def observe(events):
 def worker():
     from buildstream._frontend import cli
 
-    observe(Path(sys.argv[2]))
+    observe(Path(sys.argv[2]), sys.argv[4] == "trace")
     cli.main(args=["--no-colors", "build", sys.argv[3]], prog_name="bst")
 
 
@@ -96,7 +100,7 @@ def write(path, text):
 
 def tools(root):
     # Only use tools installed on the benchmark host, never files from a project.
-    for name in ("sh", "ninja", "clang", "ld.lld", "mkdir", "rm", "touch"):
+    for name in ("sh", "ninja", "clang", "ld.lld", "mkdir", "rm", "touch", "cat", "strace"):
         binary = shutil.which(name, path="/usr/bin:/bin")
         if not binary:
             raise RuntimeError(f"Missing fixture tool {name}")
@@ -196,11 +200,15 @@ def trial(root, target, mode, trace):
         return subprocess.check_output(["bst", "--no-colors", *args], env=env, cwd=project, text=True, timeout=120)
 
     command = ["bst", "--no-colors", "build", target]
-    raw = root / "syscalls"
     if mode != "plain":
-        command = [sys.executable, str(Path(__file__).resolve()), "--worker", str(events), target]
-        if trace:
-            command = ["strace", "-ff", "-qq", "-e", "trace=execve,openat", "-o", str(raw), *command]
+        command = [
+            sys.executable,
+            str(Path(__file__).resolve()),
+            "--worker",
+            str(events),
+            target,
+            "trace" if trace else "hooks",
+        ]
     rss = root / (mode + ".rss")
     if Path("/usr/bin/time").is_file():
         command = ["/usr/bin/time", "-f", "%M", "-o", str(rss), *command]
@@ -209,12 +217,14 @@ def trial(root, target, mode, trace):
     seconds = time.perf_counter() - start
     seen = []
     raw_size = 0
-    for part in root.glob("syscalls.*"):
-        raw_size += part.stat().st_size
-        with part.open(errors="replace") as stream:
-            seen.extend(witnesses(stream))
-        part.unlink()
     rows = [json.loads(row) for row in events.read_text().splitlines()]
+    if trace and any(row["kind"] == "action" and row["element"] == target for row in rows):
+        # A warm run can still read yesterday's artifact log. Only inspect
+        # logs for actions that actually ran in this attempt.
+        log = bst("artifact", "log", target)
+        calls = [line for line in log.splitlines() if re.search(r"\b(execve|openat)\(", line)]
+        raw_size = sum(len(line.encode()) + 1 for line in calls)
+        seen = witnesses(calls)
     dest = root / mode
     bst("artifact", "checkout", "--deps", "none", "--no-integrate", "--directory", str(dest), target)
     files = {
