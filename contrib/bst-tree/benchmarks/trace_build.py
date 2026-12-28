@@ -107,8 +107,19 @@ def tools(root):
             (root / "bin").mkdir(exist_ok=True)
             shutil.copy2(binary, root / "bin/sh")
         libraries = subprocess.check_output(["ldd", binary], text=True)
-        for path in re.findall(r"(/[^\s]+) \(0x", libraries):
-            dest = root / os.path.normpath(path).lstrip("/")
+        # clang and lld are often symlinks into a versioned LLVM prefix.
+        # Flatten their libraries by SONAME. Keep the ELF interpreter at its
+        # absolute path since it runs before LD_LIBRARY_PATH is consulted.
+        for line in libraries.splitlines():
+            fields = line.split()
+            if "=>" in fields:
+                name, path = fields[0], fields[2]
+                dest = root / "usr/lib" / name
+            elif fields and fields[0].startswith("/"):
+                path = fields[0]
+                dest = root / path.lstrip("/")
+            else:
+                continue
             dest.parent.mkdir(parents=True, exist_ok=True)
             if not dest.exists():
                 shutil.copy2(path, dest)
@@ -142,6 +153,8 @@ build /buildstream-install/linked.o: link probe.o
         "kind: manual\n"
         + deps
         + """- tools.bst
+environment:
+  LD_LIBRARY_PATH: /usr/lib
 sources:
 - kind: local
   path: src
@@ -188,6 +201,9 @@ def trial(root, target, mode, trace):
         command = [sys.executable, str(Path(__file__).resolve()), "--worker", str(events), target]
         if trace:
             command = ["strace", "-ff", "-qq", "-e", "trace=execve,openat", "-o", str(raw), *command]
+    rss = root / (mode + ".rss")
+    if Path("/usr/bin/time").is_file():
+        command = ["/usr/bin/time", "-f", "%M", "-o", str(rss), *command]
     start = time.perf_counter()
     subprocess.run(command, env=env, cwd=project, check=True, timeout=180)
     seconds = time.perf_counter() - start
@@ -214,6 +230,7 @@ def trial(root, target, mode, trace):
         "identity": identity,
         "files": files,
         "seconds": round(seconds, 3),
+        "max_rss_kib": int(rss.read_text().strip()) if rss.exists() else None,
         "coverage": {"plain": "disabled", "cold": "partial", "warm": "unknown"}[mode],
         "event_bytes": events.stat().st_size,
         "syscall_bytes": raw_size,
@@ -231,7 +248,8 @@ def experiment(compile_code=True, trace=True):
     for result in results:
         print(result["mode"], result["identity"], result["observed"], result["files"], file=sys.stderr)
     assert plain["files"] and plain["files"] == cold["files"] == warm["files"]
-    assert plain["identity"] and plain["identity"] == cold["identity"] == warm["identity"]
+    assert re.fullmatch(r"[a-f0-9]{64} [a-f0-9]{64}/[0-9]+", plain["identity"]), plain["identity"]
+    assert plain["identity"] == cold["identity"] == warm["identity"]
     assert not warm["events"], warm["events"]
     rows = [row for row in cold["events"] if row["element"] == target]
     staged = {row["provider"]: row["paths"] for row in rows if row["kind"] == "stage"}
