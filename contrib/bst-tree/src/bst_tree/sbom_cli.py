@@ -20,13 +20,28 @@ from contextlib import ExitStack
 from .cli_common import command
 from .sbom import analyze
 from .sbom_diff import compare, read_baseline
+from .sbom_search import read_report, search
 from .sbom_spdx import export_spdx
 
 
 def configure(parser):
     parser.description = "Inventory a final image and explain archive and ELF dependency evidence offline."
-    parser.add_argument("--image", required=True, metavar="TAR", help="Final image archive to inventory")
-    parser.add_argument("--elf", metavar="JSON", help="bst-elf report for that same archive (- reads stdin)")
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument("--image", action="append", metavar="TAR", help="Final archive, repeat for cross-image search")
+    source.add_argument(
+        "--report",
+        nargs=2,
+        action="append",
+        metavar=("NAME", "JSON"),
+        help="Search a named bst-sbom JSON inventory (repeatable)",
+    )
+    parser.add_argument(
+        "--elf",
+        action="append",
+        default=[],
+        metavar="JSON",
+        help="bst-elf report for that same archive (- reads stdin)",
+    )
     parser.add_argument(
         "--link",
         action="append",
@@ -51,11 +66,30 @@ def configure(parser):
         metavar=("KIND", "BEFORE", "AFTER"),
         help="Declare a strip or objcopy step using both files (repeatable)",
     )
+    parser.add_argument(
+        "--lto",
+        action="append",
+        default=[],
+        nargs=2,
+        metavar=("OUTPUT", "RESOLUTIONS"),
+        help="LLVM resolution.txt or GCC .res for a --link output",
+    )
+    parser.add_argument(
+        "--script",
+        action="append",
+        default=[],
+        nargs=2,
+        metavar=("OUTPUT", "SCRIPT"),
+        help="Inspect a library linker script for a --link output (repeatable)",
+    )
     parser.add_argument("--trace", metavar="JSONL", help="Build journal with archive opens for a single --link")
     parser.add_argument("--consumer", metavar="ELEMENT", help="Exact build element to review with --trace")
     query = parser.add_mutually_exclusive_group()
     query.add_argument("--provider", metavar="SHA256", help="Find shipped consumers of a file digest")
     query.add_argument("--file", metavar="PATH", help="Explain origins of an image file")
+    query.add_argument(
+        "--needed", metavar="NAME", help="Search for an exact ELF requirement, including unresolved ones"
+    )
     query.add_argument("--baseline", metavar="JSON", help="Compare against a saved bst-sbom JSON report")
     parser.add_argument("--check", action="store_true", help="With --baseline, exit 1 for new unresolved requirements")
     parser.add_argument("--format", choices=("text", "json", "spdx-json"), default="text")
@@ -83,19 +117,63 @@ def render_comparison(diff):
     return lines
 
 
+def _render_matches(lines, group, matches, report):
+    for match in matches:
+        lines.append(f"  {group}   {match['path']!r}")
+        if "needed" in match:
+            candidates = [row["path"] for row in match["candidates"]]
+            lines.append(
+                f"    root {match['root']!r}   {match['kind']} {match['needed']!r}   {match['status']}   {candidates!r}"
+            )
+        for edge in match.get("edges", []):
+            kind, ref = edge["kind"], edge["ref"]
+            if kind == "member":
+                member = edge.get("evidence") or report["members"][ref]
+                kind = f"{member['archive']!r}({member['member']!r})"
+                if "lto_symbols" in member:
+                    kind += f" LTO {member['lto_symbols']!r}"
+            elif kind == "requirement":
+                dep = edge.get("evidence") or report["requirements"][ref]
+                kind = f"{dep['kind']} {dep['needed']!r}"
+            elif kind == "transform":
+                step = edge.get("evidence") or report["transforms"][ref]
+                kind = f"{step['kind']} {step['status']}"
+            lines.append(f"    {kind}   {edge['from']!r} -> {edge['to']!r}")
+
+
+def _render_coverage(coverage):
+    lines = [
+        (
+            f"ELF roots without audit   {len(coverage['unaudited'])}   unresolved requirements   {coverage['unresolved']}"
+            f"   unmatched members   {coverage['unmatched_members']}"
+        )
+    ]
+    if coverage["elf"] is not None and not coverage["elf"]["complete"]:
+        lines.append("Incomplete bst-elf coverage")
+    for field in ("ambiguous_outputs", "lto_gaps", "script_gaps"):
+        if coverage.get(field):
+            lines.append(f"{field}   {coverage[field]}")
+    return lines
+
+
 def render(report):
+    if report["query"] == "sbom-search":
+        lines = []
+        for image in report["images"]:
+            lines.append(f"Image {image['name']!r}   {image['inventory_sha256']}")
+            lines.extend(_render_coverage(image["coverage"]))
+            if not image["matches"]:
+                lines.append("No matching image files with recorded evidence.")
+            for group in ("matches", "possible"):
+                _render_matches(lines, group, image[group], image)
+        return "\n".join(lines)
     files = report["files"]
     coverage = report["coverage"]
     lines = [
         f"Inventory SHA-256   {report['inventory_sha256']}",
         f"Image   {len(files)} files and links   {len(report['members'])} mapped archive members",
-        (
-            f"ELF roots without audit   {len(coverage['unaudited'])}   unresolved requirements   {coverage['unresolved']}"
-            f"   unmatched members   {coverage['unmatched_members']}"
-        ),
+        *_render_coverage(coverage),
     ]
-    if coverage["elf"] is not None and not coverage["elf"]["complete"]:
-        lines.append("Incomplete bst-elf coverage")
     if "comparison" in report:
         return "\n".join(lines + render_comparison(report["comparison"]))
     selection = report.get("selection")
@@ -106,19 +184,18 @@ def render(report):
     else:
         if not selection["matches"]:
             lines.append("No matching image files with recorded evidence.")
-        for match in selection["matches"]:
-            lines.append(f"  {match['path']!r}")
-            for edge in match["edges"]:
-                kind, ref = edge["kind"], edge["ref"]
-                if kind == "member":
-                    member = report["members"][ref]
-                    kind = f"{member['archive']!r}({member['member']!r})"
-                elif kind == "requirement":
-                    dep = report["requirements"][ref]
-                    kind = f"{dep['kind']} {dep['needed']!r}"
-                elif kind == "transform":
-                    kind = report["transforms"][ref]["kind"]
-                lines.append(f"    {kind}   {edge['from']!r} -> {edge['to']!r}")
+        for group in ("matches", "possible"):
+            _render_matches(lines, group, selection[group], report)
+    for row in report["transforms"]:
+        if row["status"] == "ambiguous":
+            lines.append(f"  ambiguous {row['kind']}   {row['before']} -> {row['after']}")
+    for row in report["lto"]:
+        lines.append(f"  LTO   {row.get('archive')!r}({row.get('member')!r})   {row.get('symbol')!r}   {row['status']}")
+    for script in report["scripts"]:
+        for item in script["inputs"]:
+            lines.append(
+                f"  script {script['script_sha256']}   {item['directives']!r}   {item['input']!r}   {item['status']}"
+            )
     for row in report["requirements"]:
         if selection and selection["file"] and row["root"] != selection["file"]:
             continue
@@ -142,33 +219,61 @@ def render(report):
     return "\n".join(lines)
 
 
+def _inventories(args):
+    if args.report:
+        for name, path in args.report:
+            yield name, read_report(path)
+        return
+    if args.elf and len(args.elf) != len(args.image):
+        raise ValueError("Supply one --elf per --image in the same order, or omit all ELF reports")
+    if args.elf.count("-") > 1:
+        raise ValueError("Only one ELF report may use stdin")
+    for index, image in enumerate(args.image):
+        with ExitStack() as stack:
+            stream = None
+            if args.elf:
+                path = args.elf[index]
+                stream = sys.stdin.buffer if path == "-" else stack.enter_context(open(path, "rb"))
+            report = analyze(
+                image,
+                trace=stack.enter_context(open(args.trace, "rb")) if args.trace else None,
+                consumer=args.consumer,
+                elf=stream,
+                links=args.link,
+                archives=args.archive,
+                transforms=args.transform,
+                lto=args.lto,
+                scripts=args.script,
+                filename=args.file if len(args.image) == 1 else None,
+                provider=args.provider if len(args.image) == 1 else None,
+                include_sha1=args.format == "spdx-json",
+            )
+        yield image, report
+
+
 def run(args):
     if args.archive and not args.link:
         raise ValueError("--archive requires --link")
     if args.check and not args.baseline:
         raise ValueError("--check requires --baseline")
     spdx = args.format == "spdx-json"
-    if spdx and (args.file or args.provider or args.baseline):
-        raise ValueError("SPDX exports the full image. Use text or json for queries and comparisons")
+    multi = bool(args.report) or len(args.image) > 1
+    if multi and (
+        args.link or args.trace or args.consumer or args.transform or args.script or args.lto or args.baseline
+    ):
+        raise ValueError("Bind evidence to each image separately, then search with --report NAME JSON")
+    if args.report and args.elf:
+        raise ValueError("--report uses the saved ELF evidence")
+    if spdx and (multi or args.file or args.provider or args.baseline or args.needed is not None):
+        raise ValueError("SPDX exports a single full image. Use text or json for queries and comparisons")
     if args.baseline:
         with open(args.baseline, "rb") as stream:
             baseline = read_baseline(stream)
-    with ExitStack() as stack:
-        stream = None
-        if args.elf:
-            stream = sys.stdin.buffer if args.elf == "-" else stack.enter_context(open(args.elf, "rb"))
-        report = analyze(
-            args.image,
-            trace=stack.enter_context(open(args.trace, "rb")) if args.trace else None,
-            consumer=args.consumer,
-            elf=stream,
-            links=args.link,
-            archives=args.archive,
-            transforms=args.transform,
-            filename=args.file,
-            provider=args.provider,
-            include_sha1=spdx,
-        )
+    reports = _inventories(args)
+    if multi or args.needed is not None:
+        report = search(reports, provider=args.provider, filename=args.file, needed=args.needed)
+    else:
+        _, report = next(reports)
     status = 0
     if args.baseline:
         diff = report["comparison"] = compare(baseline, report)

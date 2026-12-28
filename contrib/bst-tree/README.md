@@ -56,7 +56,7 @@ Installing the `bst-tree` package puts these executables on PATH.
 | [`bst-optimize`](#finding-expensive-dependencies) | Rank rebuild costs for one graph or a [snapshot series](#recurring-rebuild-costs) and simulate dependency edits |
 | [`bst-trace`](#tracing-local-builds) | Record build attempts, staged providers and optional local syscall observations, or replay a saved trace |
 | [`bst-usage`](#reviewing-build-dependency-usage) | Find unobserved build inputs and trace files to providers and consumers |
-| [`bst-sbom`](#following-libraries-into-an-image) | Inspect shipped files and link evidence, export SPDX and check images for new unresolved providers |
+| [`bst-sbom`](#following-libraries-into-an-image) | Search shipped images and link evidence, export SPDX and check for new unresolved providers |
 | [`bst-plan`](#planning-local-builds) | Estimate pending work and [analyze build time across runs](#analyzing-build-time-across-runs) |
 | [`bst-cache-audit`](#auditing-cache-efficiency) | Measure pre-build availability, successful pulls and repeated builds across runs |
 | [`bst-build-history`](#estimating-rebuild-time) | Collect successful job timings for rebuild and impact estimates |
@@ -1822,6 +1822,87 @@ zero matches. Review coverage before using negative results.
 Each map and ELF report is limited to 64 MiB. The inventory is held in
 memory. Use trusted archive sizes. See the [link evidence design](BUILD_TRACE.md#p18-where-did-the-library-go)
 and the [Linux fixture](benchmarks/sbom_live.py).
+
+### Searching multiple images
+
+Use `--report NAME JSON` to search saved native inventories without reopening
+tar files, maps or build inputs. Give each image a unique label. Supply one
+query per invocation. Both old and new v1 reports are accepted.
+
+```sh
+# Which shipped files can we trace back to this archive?
+bst-sbom --report desktop desktop.json --report recovery recovery.json \
+    --provider "$(sha256sum libcodec.a | cut -d' ' -f1)"
+
+# Which roots require this SONAME, and where does resolution fail?
+bst-sbom --report desktop desktop.json --report recovery recovery.json \
+    --needed libmedia.so --format json
+
+# Inspect the same path directly from two archives.
+bst-sbom --image desktop.tar --elf desktop.elf.json \
+    --image recovery.tar --elf recovery.elf.json --file /usr/bin/player
+```
+
+With repeated `--image`, give one `--elf` per archive in order or omit all
+ELF reports. Use separate single-image invocations to bind maps, scripts,
+transforms, archives and traces before searching saved reports. No evidence
+passes between images, even if they contain identical files. Saved reports
+are trusted inputs limited to 64 MiB each. A previous selection is ignored.
+
+The `sbom-search` JSON result preserves each image's name, inventory digest,
+loader profile, coverage, `matches` and `possible`. Images with no hits stay
+visible. Path and digest searches include evidence on the returned edges.
+`--needed` matches the exact requirement string, including interpreter paths
+and unresolved names. Each result retains its ELF root, consumer,
+resolution status and candidates. Resolved rows add `provider_sha256`.
+
+### LTO, linker scripts and ambiguous transformations
+
+Save a map and the symbol resolutions from the **same link**. Use
+`-Wl,--save-temps` with ELF LLD for Full LTO or ThinLTO. GCC with GNU ld
+can emit a `.res` file with `-flto -save-temps`. For C++, pass
+`-Wl,--no-demangle` so map symbols match the raw names in the resolution
+file. Bind the exact output path
+used for `--link` in each `--lto` and `--script` option.
+
+```sh
+bst-sbom --image desktop.tar --elf desktop.elf.json \
+    --link libmedia.so media.map \
+    --archive libcodec.a libcodec.a \
+    --lto libmedia.so libmedia.so.resolution.txt \
+    --script libmedia.so libgroup.so \
+    --transform strip libmedia.so stripped/libmedia.so \
+    --format json > desktop.json
+```
+
+- **LTO.** A prevailing definition must match one emitted symbol in a
+  nonempty LTO input section in the map. Archive bindings use exact paths
+  and check member offsets where supplied. GCC can spell an archive as
+  `./libcodec.a`. Use that spelling for `--archive`. Inspect `lto` for
+  missing resolutions, unbound inputs, linker redefinitions, ambiguous
+  symbols and definitions without a surviving symbol. Inlined, renamed,
+  folded or eliminated definitions can leave no identifiable symbol.
+  An emitted symbol establishes a link-time contribution. Subsequent
+  transformations may change the code.
+- **Library scripts.** Repeat `--script` for GNU-style `INPUT`, `GROUP`
+  and nested `AS_NEEDED` lists. The parser accepts comments, quoted paths
+  and common format directives. It correlates archive names with observed
+  members and exact image paths with resolved ELF requirements of that
+  output. `INCLUDE`, `SEARCH_DIR`, sysroot and `-l` references remain
+  unresolved. No script is executed and no referenced host path is opened.
+  Layout blocks such as `SECTIONS`, `MEMORY`, `PHDRS` and `VERSION` are
+  recorded as unresolved and skipped without evaluating their contents.
+- **Ambiguous transformations.** Repeat `--transform` when several original
+  binaries can produce the same stripped or objcopied bytes. Identical
+  declarations collapse. Competing edges have status `ambiguous`. Only
+  `selection.possible` traverses them. Confirmed `selection.matches`
+  still follows independent evidence. Cycles are errors.
+
+Review `coverage.lto_gaps`, `coverage.script_gaps` and
+`coverage.ambiguous_outputs` before interpreting a negative result.
+These counters are advisory. The baseline check below covers ELF
+resolution. Each map, script and resolution file is limited to 64 MiB.
+See the [optimized link fixture](benchmarks/sbom_lto.py).
 
 ### Exporting SPDX and checking image regressions
 

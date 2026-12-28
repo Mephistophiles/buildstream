@@ -224,9 +224,19 @@ The [Linux fixture](benchmarks/sbom_live.py) builds a shared library in
 BuildStream, follows an archive through LLD and strip, then checks the
 final image with `bst-elf`. GNU ld and ELF LLD input-section rows are the
 first supported sources of static evidence. Unsupported map formats,
-thin archives and conflicting output bindings are rejected. LTO attribution,
-linker scripts and unusual section formats can leave missing evidence. Keep build-tool use, link inputs,
-dynamic requirements and final image membership as separate relationships.
+thin archives and multiple maps for a single output digest are rejected.
+[Optimized links and library scripts](README.md#lto-linker-scripts-and-ambiguous-transformations)
+can supply additional evidence. Keep build-tool use, link inputs, dynamic
+requirements and final image membership as separate relationships.
+
+The [LTO fixture](benchmarks/sbom_lto.py) exercises LLVM Full LTO,
+ThinLTO and GCC plugin resolutions. LLVM identifies the ar header offset
+in decimal. GCC records the start of the member data in hexadecimal.
+Keep the original archives to check these offsets. A symbol redefined by
+a linker script cannot identify its original provider. Distinct binaries
+can become byte-identical after stripping. Preserve both possible origins
+for review. [Cross-image queries](README.md#searching-multiple-images)
+evaluate each evidence graph independently.
 
 | Example | Evidence needed | Claim allowed |
 | --- | --- | --- |

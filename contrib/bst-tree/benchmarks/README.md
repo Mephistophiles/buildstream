@@ -234,3 +234,20 @@ The temporary BuildStream job log contains raw fixture syscall output.
 The project and its private caches are removed at the end of the run.
 Keep the probe isolated from real projects and shared artifact remotes.
 See [results and limitations](../BUILD_TRACE.md#first-experiment).
+
+## SBOM integration checks
+
+Run these Linux checks from the repository root with the installed commands.
+
+```sh
+python3 contrib/bst-tree/benchmarks/sbom_live.py
+python3 contrib/bst-tree/benchmarks/sbom_lto.py
+```
+
+The first probe uses the build tracing environment above, `bst-elf` and
+`pyspdxtools` to validate the image inventory, SPDX export and regression
+check. The second runs independently of BuildStream. It needs Clang, LLD,
+llvm-ar, GCC with C++ support, gcc-ar and GNU binutils. It links C and C++
+symbols through a library script in three optimization modes. It searches
+the three saved reports together and checks that distinct debug builds
+with identical stripped contents appear only as possible origins.

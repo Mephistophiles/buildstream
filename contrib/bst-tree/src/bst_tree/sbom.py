@@ -25,6 +25,7 @@ from bst_tools_core.archive import Archive
 from bst_tools_core.paths import normalize_path
 
 from .link_map import bounded, contributions, digest
+from .link_script import match_dynamic
 from .trace import replay
 
 
@@ -177,22 +178,23 @@ def elf_evidence(files, stream):
     return requirements, roots, data["profile"], data["coverage"]
 
 
-def _transforms(operations):
-    result = {}
-    for kind, source, destination in operations:
+def transform_graph(operations):
+    """Deduplicate identical declarations. A shared output does not identify its source."""
+    sources = defaultdict(set)
+    for kind, before, after in operations:
         if kind not in ("strip", "objcopy"):
             raise ValueError("Expected strip or objcopy transformation")
-        before, after = digest(source), digest(destination)
-        if before == after:
-            continue
-        if after in result:
-            raise ValueError("Ambiguous transformation output")
-        result[after] = {"kind": kind, "before": before, "after": after}
+        if before != after:
+            sources[after].add((before, kind))
     try:
-        TopologicalSorter({k: [row["before"]] for k, row in result.items()}).prepare()
+        TopologicalSorter({k: {before for before, _ in rows} for k, rows in sources.items()}).prepare()
     except CycleError as exc:
         raise ValueError("Transformation cycle") from exc
-    return [result[key] for key in sorted(result)]
+    return [
+        {"kind": kind, "before": before, "after": after, "status": "ambiguous" if len(rows) > 1 else "matched"}
+        for after, rows in sorted(sources.items())
+        for before, kind in sorted(rows)
+    ]
 
 
 def _dependencies(requirements):
@@ -209,13 +211,15 @@ def _dependencies(requirements):
     return sorted(requirements, key=lambda r: (r["root"], r["consumer"], r["inherited_rpath"], r["kind"], r["needed"]))
 
 
-def _select(files, requirements, members, transforms, provider, filename):
+def _select(files, requirements, members, transforms, provider, filename, *, alternatives=False):
     """Walk backwards from each requested root. Only its own ELF contexts can supply hops."""
     incoming = defaultdict(list)
     for i, row in enumerate(members):
         if row["status"] == "matched":
             incoming[row["output_sha256"]].append(("member", i, row["archive_sha256"]))
     for i, row in enumerate(transforms):
+        if row.get("status") == "ambiguous" and not alternatives:
+            continue
         incoming[row["after"]].append(("transform", i, row["before"]))
     dynamic = defaultdict(list)
     for i, row in enumerate(requirements):
@@ -259,6 +263,23 @@ def _select(files, requirements, members, transforms, provider, filename):
     return matches
 
 
+def select(report, files, provider, filename):
+    args = (files, report["requirements"], report["members"], report["transforms"], provider, filename)
+    matches = _select(*args)
+    result = {"provider": provider, "file": filename, "matches": matches, "possible": []}
+    if any(row.get("status") == "ambiguous" for row in report["transforms"]):
+        confirmed = {item["path"] for item in matches}
+        for item in _select(*args, alternatives=True):
+            if provider and item["path"] in confirmed:
+                continue
+            if any(
+                edge["kind"] == "transform" and report["transforms"][edge["ref"]].get("status") == "ambiguous"
+                for edge in item["edges"]
+            ):
+                result["possible"].append(item)
+    return result
+
+
 def _trace(stream, consumer, members):
     # A path-level witness is separate from the caller's archive-to-digest binding.
     trace = replay(stream, element=consumer)
@@ -299,6 +320,8 @@ def analyze(
     elf=None,
     links=(),
     archives=(),
+    lto=(),
+    scripts=(),
     transforms=(),
     provider=None,
     filename=None,
@@ -320,8 +343,9 @@ def analyze(
         except (KeyError, TypeError, IndexError, RecursionError) as exc:
             raise ValueError("Malformed bst-elf evidence") from exc
     requirements = _dependencies(requirements)
-    members = contributions(links, archives)
-    transformations = _transforms(transforms)
+    members, evidence = contributions(links, archives, lto, scripts)
+    transformations = transform_graph((kind, digest(src), digest(dst)) for kind, src, dst in transforms)
+    match_dynamic(evidence["scripts"], requirements, files, transformations)
     missing = sorted(path for path, e in files.items() if e.get("elf") and e["type"] == "file" and path not in roots)
     result = {
         "format_version": 1,
@@ -332,19 +356,21 @@ def analyze(
         "requirements": requirements,
         "members": members,
         "transforms": transformations,
+        **evidence,
         "coverage": {
             "elf": coverage,
             "unaudited": missing,
             "unresolved": sum(r["status"] != "resolved" for r in requirements),
             "unmatched_members": sum(m["status"] != "matched" for m in members),
+            "ambiguous_outputs": len({t["after"] for t in transformations if t["status"] == "ambiguous"}),
+            "lto_gaps": sum(r["status"] != "emitted" for r in evidence["lto"]),
+            "script_gaps": sum(
+                item["status"] not in ("matched", "resolved") for r in evidence["scripts"] for item in r["inputs"]
+            ),
         },
     }
     if trace is not None:
         result["trace"] = _trace(trace, consumer, members)
     if provider is not None or filename is not None:
-        result["selection"] = {
-            "provider": provider,
-            "file": filename,
-            "matches": _select(files, requirements, members, transformations, provider, filename),
-        }
+        result["selection"] = select(result, files, provider, filename)
     return result

@@ -1017,7 +1017,7 @@
       "required": ["baseline_sha256", "baseline_coverage", "added", "removed", "modified", "gaps", "requirements"],
       "properties": {
         "baseline_sha256": {"$ref": "#/$defs/sha256"},
-        "baseline_coverage": {"$ref": "#/$defs/bst-sbom-v1/properties/coverage"},
+        "baseline_coverage": {"$ref": "#/$defs/sbomInventory/properties/coverage"},
         "added": {"$ref": "#/$defs/names"},
         "removed": {"$ref": "#/$defs/names"},
         "modified": {
@@ -1027,8 +1027,8 @@
             "required": ["path", "before", "after"],
             "properties": {
               "path": {"type": "string"},
-              "before": {"$ref": "#/$defs/bst-sbom-v1/properties/files/items"},
-              "after": {"$ref": "#/$defs/bst-sbom-v1/properties/files/items"}
+              "before": {"$ref": "#/$defs/sbomInventory/properties/files/items"},
+              "after": {"$ref": "#/$defs/sbomInventory/properties/files/items"}
             }
           }
         },
@@ -1047,12 +1047,87 @@
       }
     },
     "bst-sbom-v1": {
+      "oneOf": [{"$ref": "#/$defs/sbomInventory"}, {"$ref": "#/$defs/sbomSearch"}]
+    },
+    "sbomSearch": {
+      "type": "object",
+      "required": ["format_version", "query", "images", "provider", "file", "needed"],
+      "properties": {
+        "format_version": {"const": 1},
+        "query": {"const": "sbom-search"},
+        "provider": {"anyOf": [{"type": "null"}, {"$ref": "#/$defs/sha256"}]},
+        "file": {"type": ["string", "null"]},
+        "needed": {"type": ["string", "null"]},
+        "images": {
+          "type": "array", "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": ["name", "inventory_sha256", "coverage", "profile", "matches", "possible"],
+            "properties": {
+              "name": {"type": "string", "minLength": 1},
+              "inventory_sha256": {"$ref": "#/$defs/sha256"},
+              "coverage": {"$ref": "#/$defs/sbomInventory/properties/coverage"},
+              "profile": {"type": ["object", "null"]},
+              "matches": {
+                "type": "array",
+                "items": {
+                  "oneOf": [
+                    {"$ref": "#/$defs/sbomInventory/properties/selection/properties/matches/items"},
+                    {"$ref": "#/$defs/sbomInventory/properties/requirements/items"}
+                  ]
+                }
+              },
+              "possible": {"$ref": "#/$defs/sbomInventory/properties/selection/properties/matches"}
+            }
+          }
+        }
+      }
+    },
+    "sbomInventory": {
       "type": "object",
       "required": ["format_version", "query", "inventory_sha256", "files", "profile", "requirements", "members", "transforms", "coverage"],
       "properties": {
         "format_version": {"const": 1},
         "query": {"const": "sbom"},
         "comparison": {"$ref": "#/$defs/sbomComparison"},
+        "lto": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["output_sha256", "map_sha256", "status"],
+            "properties": {
+              "output_sha256": {"$ref": "#/$defs/sha256"},
+              "map_sha256": {"$ref": "#/$defs/sha256"},
+              "resolution_sha256": {"$ref": "#/$defs/sha256"},
+              "status": {"enum": ["missing-resolution", "redefined", "emitted", "ambiguous", "unbound", "not-observed"]},
+              "symbol": {"type": "string"}
+            }
+          }
+        },
+        "scripts": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["output_sha256", "map_sha256", "script_sha256", "inputs"],
+            "properties": {
+              "output_sha256": {"$ref": "#/$defs/sha256"},
+              "map_sha256": {"$ref": "#/$defs/sha256"},
+              "script_sha256": {"$ref": "#/$defs/sha256"},
+              "inputs": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": ["input", "directives", "status"],
+                  "properties": {
+                    "input": {"type": "string"},
+                    "directives": {"$ref": "#/$defs/names"},
+                    "status": {"enum": ["matched", "resolved", "ambiguous", "unresolved", "not-observed"]}
+                  }
+                }
+              }
+            }
+          }
+        },
         "inventory_sha256": {"$ref": "#/$defs/sha256"},
         "profile": {"type": ["object", "null"]},
         "files": {
@@ -1108,6 +1183,7 @@
             "required": ["kind", "before", "after"],
             "properties": {
               "kind": {"enum": ["strip", "objcopy"]},
+              "status": {"enum": ["matched", "ambiguous"]},
               "before": {"$ref": "#/$defs/sha256"},
               "after": {"$ref": "#/$defs/sha256"}
             }
@@ -1121,7 +1197,10 @@
             "elf": {"type": ["object", "null"]},
             "unaudited": {"$ref": "#/$defs/names"},
             "unresolved": {"type": "integer", "minimum": 0},
-            "unmatched_members": {"type": "integer", "minimum": 0}
+            "unmatched_members": {"type": "integer", "minimum": 0},
+            "ambiguous_outputs": {"type": "integer", "minimum": 0},
+            "lto_gaps": {"type": "integer", "minimum": 0},
+            "script_gaps": {"type": "integer", "minimum": 0}
           }
         },
         "selection": {
@@ -1130,6 +1209,7 @@
           "properties": {
             "file": {"type": ["string", "null"]},
             "provider": {"anyOf": [{"type": "null"}, {"$ref": "#/$defs/sha256"}]},
+            "possible": {"$ref": "#/$defs/sbomInventory/properties/selection/properties/matches"},
             "matches": {
               "type": "array",
               "items": {

@@ -89,6 +89,8 @@ def export_spdx(report):
         "comment": (
             f"Regular files and hardlinks only. {omitted} other entries in bst-sbom. "
             f"Unaudited ELF roots {len(coverage['unaudited'])}, unresolved requirements {coverage['unresolved']}, "
+            f"Ambiguous outputs {coverage.get('ambiguous_outputs', 0)}, LTO gaps {coverage.get('lto_gaps', 0)}, "
+            f"script gaps {coverage.get('script_gaps', 0)}. "
             f"ELF coverage complete {bool(coverage['elf'] and coverage['elf']['complete'] and not coverage['unaudited'])}."
         ),
     }
