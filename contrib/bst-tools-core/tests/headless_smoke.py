@@ -157,6 +157,16 @@ with tempfile.TemporaryDirectory() as temporary:
     actual = json.loads(audit.stdout)["actual"]
     assert actual["pulled"] == [library] and actual["matched"] == [app] and not actual["skipped"]
 
+    optimized = run_tool(
+        "bst-optimize", "--snapshot", "-", "--build-history", str(history), "--explain", library,
+        "--remove-edge", app, library, "--format", "json", input=updated.read_text()
+    )
+    assert optimized.returncode == 0, optimized.stderr
+    result = json.loads(optimized.stdout)
+    assert result["scenario"]["avoided"]["serial_seconds"] == 12
+    assert result["explanation"]["elements"] == sorted([app, library])
+    assert result["explanation"]["serial_seconds"] is None
+
     size = run_tool("bst-du", "--archive", app, archives[0], "--format", "json")
     assert size.returncode == 0, size.stderr
     assert json.loads(size.stdout)["total"]["file_bytes"] == len(b"before\n")

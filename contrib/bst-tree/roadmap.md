@@ -20,6 +20,7 @@ path. The standalone commands can share Python code and snapshot formats.
 | Compare graph structure and explain key changes | `bst-graph-diff`, `bst-key-explain` | [Group changes by cause](README.md#group-changes-by-candidate-cause) in text, JSON and the diff inspector. |
 | Explain dependency membership | [`bst-why`](README.md#why-a-dependency-is-present) | Per-target roles, shortest paths, introducing edges and optional YAML locations. |
 | Analyze consumers and simulate removals | [`bst-impact`](README.md#impact-analysis-and-removal-simulation) | Live and offline queries, in-memory edits, snapshot comparisons, text and JSON available. |
+| [Find expensive dependencies](README.md#finding-expensive-dependencies) | `bst-optimize` | Strict key propagation, exclusive cold work, alternative paths and combined edits. |
 | [Plan local builds](README.md#planning-local-builds) | `bst-plan`, `bst-build-history` | Live and saved cache states, cold simulation, critical path and parallel estimates. |
 | Inspect graph paths and select rebuild candidates | `bst-rdeps`, `bst-path`, `bst-paths`, `bst-chains`, `bst-rebuild-select` | Available. Rebuild selection reports candidates and does not execute a build. |
 | Inspect inputs, sources, artifacts and sizes | `bst-inputs`, `bst-source-files`, `bst-artifact-files`, `bst-du` | Available. Validate live project behavior and existing integrations. |
@@ -105,3 +106,15 @@ path. The standalone commands can share Python code and snapshot formats.
   Provide a CI exit status and JSON details including logged key mismatches.
 - [x] Add plan comparison to `bst-review`. Keep aggregate counts across selected
   roots, filter discrepancies and follow jobs to cache keys and resolved inputs.
+
+## P6 — Dependency optimization
+
+- [x] Rank dependencies by the cost of a strict key change using measured
+  job medians and explicit coverage. Count shared consumers only once.
+- [x] Identify the cold work exclusive to each edge across selected roots.
+  Keep potentially redundant roles separate and show alternative paths and
+  declaration origins where available.
+- [x] Simulate combined node, edge and role removals without editing YAML.
+  Compare candidate rebuilds, cold jobs, critical paths and parallel schedules.
+- [x] Compare rankings with repeated graph traversals and live project edits.
+  [Benchmark the ranking](benchmarks/README.md#dependency-ranking) on 50k elements.

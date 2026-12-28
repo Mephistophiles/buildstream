@@ -159,6 +159,7 @@ def test_live_buildstream(tmp_path, monkeypatch):
 )
 def test_live_detailed_snapshots(tmp_path, monkeypatch):
     from bst_tree.explain import analyze
+    from bst_tree.optimize import optimize
 
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
@@ -180,6 +181,8 @@ def test_live_detailed_snapshots(tmp_path, monkeypatch):
     result = {r["name"]: r for r in analyze(old, new)["records"]}
     assert result["tool.bst"]["category"] == "local"
     assert result["app.bst"]["category"] == "dependency"
+    predicted = optimize(old, explain="tool.bst")["explanation"]["elements"]
+    assert predicted == sorted(n for n in old.nodes if old.nodes[n]["key"] != new.nodes[n]["key"])
     path = tmp_path / "detailed.json"
     write_snapshot(new, path)
     assert read_snapshot(path).as_dict() == new.as_dict()
@@ -193,6 +196,7 @@ def test_live_semantic_reachability(tmp_path, monkeypatch, capsys):
 
     from bst_tree.impact import compare_impact, removal_impact
     from bst_tree.impact_cli import main as impact
+    from bst_tree.optimize import main as optimize
     from bst_tree.semantic import SemanticDiff, has_semantic_changes
 
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
@@ -214,9 +218,15 @@ def test_live_semantic_reachability(tmp_path, monkeypatch, capsys):
     original = {p: p.read_bytes() for p in (project / "project.conf", *elements.glob("*.bst"))}
     assert impact([*targets, "-C", str(project), "--remove-edge", "app.bst", "lib.bst", "--format", "json"]) == 0
     edge_cut = json.loads(capsys.readouterr().out)
+    assert optimize([*targets, "-C", str(project), "--remove-role", "app.bst", "lib.bst", "run",
+                     "--format", "json", "--check"]) == 1
+    costs = json.loads(capsys.readouterr().out)
+    assert costs["redundant"][0]["alternative"] == ["app.bst", "mid.bst", "lib.bst"]
+    assert costs["scenario"]["avoided"]["elements"] == []
     assert all(p.read_bytes() == contents for p, contents in original.items())
     app.write_text("kind: manual\nruntime-depends:\n- mid.bst\n")
     retained = capture(targets, project)
+    assert costs["scenario"]["after"]["count"] == len(retained.nodes)
 
     def scoped_results(report):
         return {row["target"]: row["scopes"] for row in report["targets"]}

@@ -125,16 +125,21 @@ def cycles(adjacency, names):
                     queue.append(predecessor)
 
 
-def alternatives(adjacency, parent, role):
+def alternatives(adjacency, parent, role, *, positions=None):
     """Find a path avoiding each direct edge, preserving its root-relative role."""
     seeds = [n for n, kinds in adjacency[parent] if role in kinds and n != parent]
     if len(seeds) < 2:
         return
+    # On a DAG, no path beyond the last direct dependency can return to
+    # another seed. This avoids repeatedly scanning the rest of a deep graph.
+    last = max(positions[n] for n in seeds) if positions is not None else None
     # Two distinct first hops suffice. At most one is the edge to exclude.
     parents = {n: {n: None} for n in seeds}
     pending = deque((n, n) for n in seeds)
     while pending:
         node, first = pending.popleft()
+        if positions is not None and positions[node] >= last:
+            continue
         for child, kinds in adjacency[node]:
             if child == parent or "run" not in kinds:
                 continue

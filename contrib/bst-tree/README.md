@@ -49,6 +49,7 @@ Installing the `bst-tree` package puts these executables on PATH.
 | `bst-chains` | Enumerate simple dependency chains between two elements |
 | [`bst-why`](#why-a-dependency-is-present) | Show roles, shortest paths, introducing edges and captured YAML locations |
 | [`bst-impact`](#impact-analysis-and-removal-simulation) | Find consumers, simulate removals and compare reachability and keys |
+| [`bst-optimize`](#finding-expensive-dependencies) | Rank rebuild costs and simulate dependency edits across selected targets |
 | [`bst-plan`](#planning-local-builds) | Estimate pending work and parallel build time from live or saved cache states |
 | [`bst-build-history`](#estimating-rebuild-time) | Collect successful job timings for rebuild and impact estimates |
 | `bst-rebuild-select` | Select and order elements on paths from a target to a changed element |
@@ -1162,6 +1163,69 @@ listed in `bst build`. Pasting this list into that command therefore does not
 force rebuilding the selected elements. The command does not delete artifacts,
 modify dependency strictness or launch builds. Missing dependencies outside the
 selection can still require building when BuildStream executes a build.
+
+### Finding expensive dependencies
+
+`bst-optimize` ranks work across the union of the selected roots. It reads a
+live strict graph or a snapshot (including `-` for stdin). It never edits YAML,
+removes artifacts, or runs a build. A snapshot needs no saved cache state.
+Use comparable [build history](#estimating-rebuild-time) to rank by the sum of
+known per-element medians. Without timings, the ranking uses job count.
+
+```sh
+bst-optimize image.bst sdk.bst -C /project -o arch aarch64 --top 5
+bst-optimize --snapshot graph.json --build-history timings.json --explain llvm.bst
+bst-optimize --snapshot graph.json --target image.bst --all --format json
+```
+
+The report contains three independent sections.
+
+| JSON field | Question answered |
+| --- | --- |
+| `rebuilds` | If this dependency's strict key changes, which jobs might need rebuilding? The count includes the dependency itself and its transitive build consumers, each once. Use `--explain ELEMENT` to list them. |
+| `cuts` | Which jobs would disappear from a cold build if this entire edge were removed? Only edges that disconnect jobs appear. Other routes and separately requested roots protect shared dependencies. |
+| `redundant` | Does another path preserve a declared role? Each entry gives the role, an alternative path and the YAML origin when captured. The path starts with that role and continues through runtime dependencies, as in `bst-lint`. |
+
+A runtime-only dependency can be staged as part of another element's build
+inputs. For example, if an image builds against a tool and the tool runs
+against a library, a key change to the library can affect the image without
+rebuilding the tool. A direct edge with an alternative path can still carry
+configuration. Review the declaration before changing it. Removing an
+edge in `cuts` can remove required functionality.
+
+The top ten rows of each section are shown by default. `--top N` changes
+this limit and `--all` removes it. Summary counts and `--check` use every
+row. With `--check`, potentially redundant roles in the original graph
+produce exit 1. Otherwise success exits 0. Invalid inputs and cycles
+reachable from selected roots exit 2.
+
+#### Simulating a change
+
+```sh
+bst-optimize --snapshot graph.json --build-history timings.json \
+    --explain lib.bst --remove-role app.bst tool.bst build --jobs 4
+
+bst-optimize image.bst sdk.bst --build-history timings.json \
+    --remove-edge image.bst debug.bst --remove-edge sdk.bst debug.bst
+```
+
+Repeat `--remove ELEMENT`, `--remove-edge FROM TO` or
+`--remove-role FROM TO build|run` to evaluate a combined edit in memory.
+Individual savings can overlap. Two cuts that each save nothing can
+together eliminate a shared job. The `scenario` section re-evaluates
+the selected targets using the [cold planner](#planning-local-builds)
+with `--deps run`. A role change can shorten the critical path while
+retaining every cold job. With `--explain`, `rebuild_avoided` reports
+which jobs drop out of the specified key-change scenario.
+
+`covered` counts measured jobs. `known_seconds` is a subtotal when samples
+are missing, and `serial_seconds` stays null without full coverage.
+A measured zero is valid. The critical path and optional `--jobs` schedule
+require full timing coverage on both sides to report a difference.
+Negative savings indicate a longer schedule. Estimates reuse historical
+job durations, so changed build commands, actual cache hits, remote pulls
+and competing workloads can change the observed result. Verify a proposed
+edit with a fresh snapshot and [a build log](#checking-a-prediction-against-a-build-log).
 
 ### Planning local builds
 

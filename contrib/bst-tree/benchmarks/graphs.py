@@ -125,6 +125,14 @@ def measure(paths, args):
     start = perf_counter()
     old, new = map(read_snapshot, paths)
     result = {"nodes": len(old.nodes), "edges": len(old.edges), "read_pair_ms": elapsed(start)}
+    if args.optimize:
+        from bst_tree.optimize import optimize
+
+        timings = [{"element": n, "seconds": 1} for n in old.nodes]
+        start = perf_counter()
+        result["optimization"] = optimize(old, history=timings)["summary"]
+        result["optimization_ms"] = elapsed(start)
+        del timings
     start = perf_counter()
     output = render_graph(query_graph(old, "tree"))
     result["tree_ms"] = elapsed(start)
@@ -162,6 +170,7 @@ def main():
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument("--size", type=int)
     source.add_argument("--snapshots", nargs=2, metavar=("BEFORE", "AFTER"))
+    parser.add_argument("--optimize", action="store_true", help="Time dependency rankings with one sample per node")
     parser.add_argument("--search", default="component-00000")
     parser.add_argument("--width", type=int, default=80)
     parser.add_argument("--height", type=int, default=24)

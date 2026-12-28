@@ -1,0 +1,300 @@
+#
+#  Licensed under the Apache License, Version 2.0 (the "License");
+#  you may not use this file except in compliance with the License.
+#  You may obtain a copy of the License at
+#
+#      http://www.apache.org/licenses/LICENSE-2.0
+#
+#  Unless required by applicable law or agreed to in writing, software
+#  distributed under the License is distributed on an "AS IS" BASIS,
+#  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+#  See the License for the specific language governing permissions and
+#  limitations under the License.
+#
+"""Rank rebuild exposure and review dependency edits without modifying a project."""
+
+import json
+import sys
+
+from bst_tools_core.cli import positive_int
+
+from .adapter import capture
+from .build_history import estimate, read_history
+from .cli_common import command, project_arguments
+from .costs import Work, exclusive_costs, ordered_graph, rebuild_costs
+from .impact import simulate
+from .input_diff import location
+from .lint import alternatives
+from .model import Graph, read_snapshot
+from .plan import plan
+
+
+def _origin(graph, parent, child):
+    return (graph.provenance or {}).get(parent, {}).get("dependency_origins", {}).get(child)
+
+
+def _rank(rows, limit):
+    rows.sort(
+        key=lambda r: (
+            -(r["known_seconds"] or 0),
+            -r["count"],
+            r.get("element", ""),
+            r.get("from", ""),
+            r.get("to", ""),
+        )
+    )
+    return rows[:limit]
+
+
+def _work(names, costs):
+    total = sum((costs[name] for name in names), Work())
+    return {"elements": names, "missing": [n for n in names if not costs[n].covered], **total.fields()}
+
+
+def _cold_plan(graph, targets, history, jobs):
+    result = plan(graph, targets, cold=True, history=history, jobs=jobs)
+    if not result["complete"]:
+        raise ValueError("Cannot compare cold plans with blocked elements: " + ", ".join(result["blocked"]))
+    timing = result.get("estimate", {})
+    return {
+        "count": len(result["build"]),
+        "covered": timing.get("covered", 0),
+        **{k: timing.get(k) for k in ("serial_seconds", "critical_path_seconds", "scheduled_seconds")},
+    }
+
+
+def _scenario(graph, targets, costs, history, jobs, remove, edges, roles, explain, affected):
+    for name in remove:
+        if name not in costs:
+            raise ValueError(f"Element outside the selected graph: {name}")
+    for parent, *_ in (*edges, *roles):
+        if parent not in costs:
+            raise ValueError(f"Consumer outside the selected graph: {parent}")
+    edited = simulate(graph, targets=targets, remove=remove, remove_edges=edges, remove_roles=roles)
+    order, adjacency, parents = ordered_graph(edited, targets)
+    lost = sorted(costs.keys() - parents.keys())
+    before = _cold_plan(graph, targets, history, jobs)
+    after = _cold_plan(edited, targets, history, jobs)
+
+    def delta(field):
+        if before[field] is not None and after[field] is not None:
+            return before[field] - after[field]
+        return None
+
+    result = {
+        "removed_elements": sorted(set(remove)),
+        "removed_roles": [
+            {"from": p, "to": c, "roles": sorted(kinds - edited.edges.get((p, c), frozenset()))}
+            for (p, c), kinds in sorted(graph.edges.items())
+            if kinds != edited.edges.get((p, c))
+        ],
+        "before": before,
+        "after": after,
+        "jobs": jobs,
+        "avoided": _work(lost, costs),
+        "critical_path_saved_seconds": delta("critical_path_seconds"),
+        "scheduled_saved_seconds": delta("scheduled_seconds"),
+    }
+    if explain is not None:
+        _, remaining = rebuild_costs(order, adjacency, parents, costs, explain)
+        result["rebuild_after"] = _work(remaining or [], costs)
+        result["rebuild_avoided"] = _work(sorted(set(affected) - set(remaining or [])), costs)
+    return result
+
+
+def optimize(
+    graph,
+    targets=None,
+    *,
+    history=None,
+    limit=10,
+    explain=None,
+    remove=(),
+    remove_edges=(),
+    remove_roles=(),
+    jobs=None,
+):
+    roots = sorted(set(targets or graph.targets))
+    missing = set(roots) - graph.nodes.keys()
+    if missing:
+        raise ValueError("Unknown targets: " + ", ".join(sorted(missing)))
+    if jobs is not None and (history is None or not (remove or remove_edges or remove_roles)):
+        raise ValueError("--jobs requires --build-history and a simulated removal")
+    order, adjacency, parents = ordered_graph(graph, roots)
+    if explain is not None and explain not in parents:
+        raise ValueError(f"Element outside the selected graph: {explain}")
+    measurements = estimate(order, history or [])["elements"]
+    costs = {n: Work(1, 1, measurements[n]["median_seconds"]) if n in measurements else Work(1) for n in order}
+    ranking, affected = rebuild_costs(order, adjacency, parents, costs, explain)
+    exclusive = exclusive_costs(order, parents, roots, costs)
+    cuts = []
+    for child, work in exclusive.items():
+        parent, kinds = parents[child][0]
+        cuts.append(
+            {
+                "from": parent,
+                "to": child,
+                "types": sorted(kinds),
+                "origin": _origin(graph, parent, child),
+                **work.fields(),
+            }
+        )
+
+    positions = {n: i for i, n in enumerate(order)}
+    redundant = []
+    redundant_count = 0
+    for parent in sorted(order):
+        if len(adjacency[parent]) < 2:
+            continue
+        for role in ("build", "run"):
+            for path in alternatives(adjacency, parent, role, positions=positions):
+                redundant_count += 1
+                if limit is not None and redundant_count > limit:
+                    continue
+                child = path[-1]
+                redundant.append(
+                    {
+                        "from": parent,
+                        "to": child,
+                        "role": role,
+                        "types": sorted(graph.edges[parent, child]),
+                        "alternative": path,
+                        "origin": _origin(graph, parent, child),
+                        "serial_seconds": 0,
+                    }
+                )
+
+    report = {
+        "format_version": 1,
+        "query": "optimize",
+        "targets": roots,
+        "model": "strict-cold",
+        "limit": limit,
+        "summary": {
+            "elements": len(order),
+            "covered": len(measurements),
+            "dependencies": len(ranking),
+            "cuts": len(cuts),
+            "redundant_roles": redundant_count,
+        },
+        "rebuilds": _rank(ranking, limit),
+        "cuts": _rank(cuts, limit),
+        "redundant": redundant,
+    }
+    if explain is not None:
+        report["explanation"] = {"element": explain, **_work(affected, costs)}
+    if remove or remove_edges or remove_roles:
+        report["scenario"] = _scenario(
+            graph, roots, costs, history, jobs, remove, remove_edges, remove_roles, explain, affected
+        )
+    return report
+
+
+def _seconds(value):
+    return "unknown" if value is None else f"{value:g}s"
+
+
+def _cost(row):
+    value = _seconds(row["serial_seconds"])
+    if row["serial_seconds"] is None and row["covered"]:
+        value += f" ({_seconds(row['known_seconds'])} measured)"
+    unit = "job" if row["count"] == 1 else "jobs"
+    return f"{row['count']} {unit} · {row['covered']} timed · {value}"
+
+
+def render(report):
+    summary = report["summary"]
+    lines = [
+        "Targets   " + ", ".join(report["targets"]),
+        f"Cold graph · {summary['covered']}/{summary['elements']} timed · ranked by known work, then job count",
+        f"\nStrict rebuild candidates ({summary['dependencies']} dependencies)",
+    ]
+    for row in report["rebuilds"]:
+        lines.append(f"  {row['element']}   {_cost(row)}")
+    lines.append(f"\nExclusive work if a whole edge is removed ({summary['cuts']} edges)")
+    for row in report["cuts"]:
+        source = " at " + location(row["origin"]) if row["origin"] else ""
+        lines.append(f"  {row['from']} -> {row['to']} [{'/'.join(row['types'])}]   {_cost(row)}{source}")
+    lines.append(f"\nPotentially redundant roles ({summary['redundant_roles']}, no cold jobs saved)")
+    for row in report["redundant"]:
+        source = " at " + location(row["origin"]) if row["origin"] else ""
+        lines.append(
+            f"  {row['from']} -> {row['to']} [{row['role']}]{source}   via " + " -> ".join(row["alternative"])
+        )
+    if "explanation" in report:
+        row = report["explanation"]
+        lines.append(f"\nChange to {row['element']}   {_cost(row)}")
+        lines.append("  Rebuild   " + ", ".join(row["elements"]))
+        if row["missing"]:
+            lines.append("  No history   " + ", ".join(row["missing"]))
+    if "scenario" in report:
+        scenario = report["scenario"]
+        lines.append("\nCombined removal simulation")
+        lines.extend("  - " + n for n in scenario["removed_elements"])
+        for edge in scenario["removed_roles"]:
+            lines.append(f"  - {edge['from']} -> {edge['to']} [{'/'.join(edge['roles'])}]")
+        before, after = scenario["before"], scenario["after"]
+        lines.append(f"  Jobs   {before['count']} -> {after['count']}")
+        lines.append("  Cold work avoided   " + _cost(scenario["avoided"]))
+        lines.extend("    - " + n for n in scenario["avoided"]["elements"])
+        for field, title in (("critical_path", "Critical path"), ("scheduled", f"With {scenario['jobs']} workers")):
+            if field == "scheduled" and not scenario["jobs"]:
+                continue
+            key = field + "_seconds"
+            saved = scenario[field + "_saved_seconds"]
+            change = "" if saved is None else f" ({abs(saved):g}s {'saved' if saved >= 0 else 'longer'})"
+            lines.append(f"  {title}   {_seconds(before[key])} -> {_seconds(after[key])}{change}")
+        if "rebuild_avoided" in scenario:
+            lines.append("  Rebuild work avoided   " + _cost(scenario["rebuild_avoided"]))
+            lines.extend("    - " + n for n in scenario["rebuild_avoided"]["elements"])
+    lines.append("\nReview dependency configuration and functionality before editing. Independent savings overlap.")
+    return "\n".join(lines)
+
+
+def configure(parser):
+    parser.description = "Rank dependency costs and simulate edits without changing YAML or artifacts."
+    parser.add_argument("targets", nargs="*", metavar="TARGET")
+    parser.add_argument("--target", action="append", default=[], help="Select an exact root (repeatable)")
+    parser.add_argument("--snapshot", metavar="FILE", help="Read a graph offline (- for stdin)")
+    parser.add_argument("--build-history", metavar="FILE", help="Use successful job medians for cost estimates")
+    parser.add_argument("--explain", metavar="ELEMENT", help="List rebuild candidates for a key change")
+    count = parser.add_mutually_exclusive_group()
+    count.add_argument("--top", type=positive_int, default=10, help="Maximum rows per section (default: 10)")
+    count.add_argument("--all", action="store_true", help="Include every row")
+    parser.add_argument("--remove", action="append", default=[], metavar="ELEMENT")
+    parser.add_argument("--remove-edge", action="append", default=[], nargs=2, metavar=("FROM", "TO"))
+    parser.add_argument("--remove-role", action="append", default=[], nargs=3, metavar=("FROM", "TO", "ROLE"))
+    parser.add_argument("-j", "--jobs", type=positive_int, help="Compare parallel schedules for the combined edit")
+    parser.add_argument("--check", action="store_true", help="Exit 1 for potentially redundant roles")
+    project_arguments(parser)
+
+
+def run(args):
+    targets = list(dict.fromkeys(args.targets + args.target))
+    if args.snapshot:
+        if args.directory or args.option:
+            raise ValueError("--snapshot cannot be combined with live project options")
+        graph = Graph.from_dict(json.load(sys.stdin)) if args.snapshot == "-" else read_snapshot(args.snapshot)
+    else:
+        if not targets:
+            raise ValueError("Supply a target or --snapshot")
+        graph = capture(targets, args.directory, args.option, timeout=args.timeout, output_limit=args.output_limit)
+    report = optimize(
+        graph,
+        targets if args.snapshot else None,
+        history=read_history(args.build_history) if args.build_history else None,
+        limit=None if args.all else args.top,
+        explain=args.explain,
+        remove=args.remove,
+        remove_edges=args.remove_edge,
+        remove_roles=args.remove_role,
+        jobs=args.jobs,
+    )
+    print(
+        json.dumps(report, ensure_ascii=False, indent=2, sort_keys=True) if args.format == "json" else render(report)
+    )
+    return 1 if args.check and report["summary"]["redundant_roles"] else 0
+
+
+def main(argv=None):
+    return command("bst-optimize", configure, run, argv, intermixed=True)

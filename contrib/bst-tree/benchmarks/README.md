@@ -109,3 +109,17 @@ The Python 3.14 `bst-origin` job logs the measurements as JSON. It checks
 that the expected input, history and closure changes were captured and that
 search and target switching reach the intended element. Timings have no
 fixed pass threshold.
+
+## Dependency ranking
+
+Run `python3 contrib/bst-tree/benchmarks/graphs.py --size 50000 --optimize --views`
+to include the optimizer on the first graph. The `optimization_ms` interval
+covers all three rankings, including the alternative paths, with one synthetic
+one-second sample per node. File reads, generating the samples, optional edit
+simulations and JSON serialization are outside the interval. The peak memory
+figure covers the entire benchmark process.
+
+A local Python 3.12 run on the generated graph (50,000 elements, 74,994 edges)
+took 1.62 s for the rankings. The two requested roots shared 49,998 dependencies.
+Removing individual edges yielded 25,002 cuts with nonempty exclusive work and
+four potentially redundant roles. Use these counts as a reproducibility check.
