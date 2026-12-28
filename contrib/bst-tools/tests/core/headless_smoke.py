@@ -27,10 +27,12 @@ for optional in ("textual", "rich", "elftools", "buildstream"):
     assert find_spec(optional) is None, f"Unexpected optional package {optional}"
 
 from bst_tools.diff.cli import main as artifact_diff
-from bst_tree.api import API_VERSION, Graph, read_snapshot, report_schema, write_snapshot
+from bst_tree.api import API_VERSION, Graph, read_snapshot, report_schema, validate_stream, write_snapshot
 
 assert API_VERSION == 1
 assert report_schema("bst-snapshot", 3)["$ref"] == "#/$defs/bst-snapshot-v3"
+assert report_schema("bst-cas", mode="find", framing="jsonl")["x-stream"]["terminal"] == "summary"
+assert report_schema("bst-elf")["x-contract"]["mode"] == "elf-dependencies"
 assert "jsonschema" not in sys.modules
 
 scripts = {ep.name for ep in distribution("bst-tools").entry_points if ep.group == "console_scripts"}
@@ -87,6 +89,8 @@ with tempfile.TemporaryDirectory() as temporary:
     assert owners.returncode == 0, owners
     assert json.loads(owners.stdout.splitlines()[0])["content_comparison"] == "different"
     legacy = run_tool("bst-cas", "--json", "blame", "--archive", "a", archives[0], "--archive", "b", archives[1], "--diff", "config")
+    summary = validate_stream("bst-cas", io.BytesIO(legacy.stdout.encode()), mode="blame")
+    assert summary["matched_paths"] == 1 and summary["coverage"]["complete"]
     assert (legacy.returncode, legacy.stdout, legacy.stderr) == (0, owners.stdout, owners.stderr)
     inventory = run_tool("bst-sbom", "--image", archives[0], "--format", "json")
     assert inventory.returncode == 0, inventory.stderr

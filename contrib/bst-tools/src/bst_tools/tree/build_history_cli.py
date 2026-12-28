@@ -18,6 +18,7 @@ import sys
 from pathlib import Path
 
 from bst_tools.core import cli
+from bst_tools.core.json_input import read_json
 
 from .build_history import validate
 from .build_log import events
@@ -60,8 +61,7 @@ def run(args):
         require_context(data["context"], data["context"])
     rows = data["measurements"]
     if args.merge:
-        with open(args.merge, encoding="utf-8") as stream:
-            previous = json.load(stream)
+        previous = read_json(args.merge)
         validate(previous)
         if previous["format_version"] != data["format_version"]:
             raise ValueError("Cannot merge scoped and unscoped history")

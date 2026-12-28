@@ -13,10 +13,11 @@
 #
 """Per-target growth budgets for pairs of BuildStream graphs."""
 
-import json
 import math
 from decimal import Decimal
 from fnmatch import fnmatchcase
+
+from bst_tools.core.json_input import read_json
 
 from .context import key_evidence
 from .costs import Work, ordered_graph, rebuild_costs
@@ -47,8 +48,7 @@ def validate_budget(rule):
 
 def read_sizes(path):
     """Only accept complete runtime reports with per-artifact identities."""
-    with open(path, encoding="utf-8") as stream:
-        data = json.load(stream)
+    data = read_json(path)
     if (
         not isinstance(data, dict)
         or type(data.get("format_version")) is not int

@@ -16,7 +16,6 @@
 import gzip
 import io
 import json
-import math
 import os
 import sys
 import tempfile
@@ -25,24 +24,11 @@ import zlib
 from contextlib import contextmanager, nullcontext
 from pathlib import Path
 
+from bst_tools.core.json_input import decode as _decode
+
 FORMATS = ("json", "gzip", "packed")
 _SECTIONS = ("graph.json", "details.json", "provenance.jsonl")
 _MAGIC = b"PK\x03\x04"
-
-
-def _number(text):
-    value = float(text)
-    if not math.isfinite(value):
-        raise ValueError(f"Non-finite snapshot number: {text}")
-    return value
-
-
-def _decode(raw):
-    # Reject NaN, Infinity and overflowing exponents at decode time. This
-    # avoids re-encoding the entire YAML history to check its scalar values.
-    if isinstance(raw, bytes):
-        raw = raw.decode("utf-8")
-    return json.loads(raw, parse_float=_number, parse_constant=_number)
 
 
 _CHUNK = 1024 * 1024

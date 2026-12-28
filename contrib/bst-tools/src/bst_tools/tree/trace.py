@@ -19,6 +19,7 @@ import threading
 from collections import Counter
 from pathlib import PurePosixPath
 
+from bst_tools.core.json_input import Budget, records as json_records
 from bst_tools.core.ownership import Owner, PathOwners
 
 FILE_OPERATIONS = ("read", "pread64", "access", "faccessat", "newfstatat", "statx")
@@ -70,22 +71,9 @@ class Journal:
 
 
 def records(stream, limit):
-    left = limit
-    line_number = 0
-    while True:
-        line = stream.readline(min(left, RECORD_LIMIT) + 1)
-        if not line:
-            return
-        line_number += 1
-        left -= len(line)
-        if left < 0 or len(line) > RECORD_LIMIT:
-            raise ValueError(f"Trace byte limit exceeded at line {line_number}")
-        try:
-            row = json.loads(line.decode("utf-8"))
-            if not isinstance(row, dict) or not isinstance(row.get("kind"), str) or not row["kind"]:
-                raise ValueError
-        except (ValueError, RecursionError) as exc:
-            raise ValueError(f"Malformed trace line {line_number}") from exc
+    for number, row in json_records(stream, budget=Budget(limit), limit=RECORD_LIMIT, label="Trace"):
+        if not isinstance(row, dict) or not isinstance(row.get("kind"), str) or not row["kind"]:
+            raise ValueError(f"Malformed trace line {number}")
         yield row
 
 

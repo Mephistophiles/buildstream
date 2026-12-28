@@ -59,9 +59,14 @@ def build_archives(tmp_path):
 
 
 def test_real_elf_offline_cli_and_missing_provider(tmp_path, capsys):
+    from jsonschema import Draft202012Validator
+    from bst_tree import api
+
+    validator = Draft202012Validator(api.report_schema("bst-elf"))
     args = build_archives(tmp_path)
     assert main([*args, "--path", "/bin/app", "--json", "--check"]) == 0
     report = json.loads(capsys.readouterr().out)
+    validator.validate(report)
     assert report["coverage"]["complete"] and len(report["files"]) == 2
     app = next(f for f in report["files"] if f["owner"] == "app")
     assert app["elf"]["needed"] == ["libanswer.so"]
@@ -69,6 +74,7 @@ def test_real_elf_offline_cli_and_missing_provider(tmp_path, capsys):
     assert app["elf"]["machine"].startswith("EM_") and app["sha256"]
     assert main([*args[:3], "--path", "/bin/app", "--json", "--check"]) == 1
     report = json.loads(capsys.readouterr().out)
+    validator.validate(report)
     assert report["findings"][0]["status"] == "missing"
     assert main([*args, "--path", "/bin/app", "--expect-machine", "EM_UNKNOWN", "--check"]) == 1
     assert "Unexpected architecture" in capsys.readouterr().out

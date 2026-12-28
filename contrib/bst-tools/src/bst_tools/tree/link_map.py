@@ -18,6 +18,8 @@ import re
 from collections import Counter, defaultdict
 from pathlib import Path
 
+from bst_tools.core.json_input import Budget, bounded
+
 from .link_lto import emitted_symbols, resolve
 from .link_script import correlate
 
@@ -35,13 +37,6 @@ def digest(path):
         for chunk in iter(lambda: stream.read(1024 * 1024), b""):
             sha.update(chunk)
     return sha.hexdigest()
-
-
-def bounded(stream):
-    data = stream.read(LIMIT + 1)
-    if len(data) > LIMIT:
-        raise ValueError("Evidence exceeds the 64 MiB limit")
-    return data
 
 
 def archive_index(path, *, offsets=None):
@@ -120,13 +115,14 @@ def sections(data):
         raise ValueError("Expected an ELF LLD or GNU ld linker map")
 
 
-def _read(path):
+def _read(path, budget):
     with Path(path).open("rb") as stream:
-        return bounded(stream)
+        return bounded(stream, budget)
 
 
-def contributions(links, archives, lto=(), scripts=()):
+def contributions(links, archives, lto=(), scripts=(), *, budget=None):
     """An archive is bound by its exact map spelling, never by its basename."""
+    budget = budget or Budget()
     resolutions = {}
     script_paths = defaultdict(list)
     outputs = {Path(output) for output, _ in links}
@@ -154,7 +150,7 @@ def contributions(links, archives, lto=(), scripts=()):
         if result in outputs:
             raise ValueError(f"Multiple maps for output digest {result}")
         outputs.add(result)
-        data = _read(map_path)
+        data = _read(map_path, budget)
         map_hash = hashlib.sha256(data).hexdigest()
         members = defaultdict(set)
         for name, member, section in sections(data):
@@ -163,7 +159,7 @@ def contributions(links, archives, lto=(), scripts=()):
         common = {"output_sha256": result, "map_sha256": map_hash}
         lto_symbols = defaultdict(set)
         if key in resolutions:
-            raw = _read(resolutions[key])
+            raw = _read(resolutions[key], budget)
             resolution_hash = hashlib.sha256(raw).hexdigest()
             for item in resolve(raw, emitted_symbols(data), offsets):
                 name, member = item["archive"], item["member"]
@@ -198,7 +194,7 @@ def contributions(links, archives, lto=(), scripts=()):
             if (name, member) in lto_symbols:
                 rows[-1]["lto_symbols"] = sorted(lto_symbols[name, member])
         for path in script_paths[key]:
-            raw = _read(path)
+            raw = _read(path, budget)
             evidence["scripts"].append(
                 {**common, "script_sha256": hashlib.sha256(raw).hexdigest(), "inputs": correlate(raw, rows[start:])}
             )

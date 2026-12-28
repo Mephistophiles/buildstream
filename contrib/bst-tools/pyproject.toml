@@ -58,7 +58,7 @@ where = ["src"]
 namespaces = false
 
 [tool.setuptools.package-data]
-"bst_tools.tree" = ["report-schemas.json"]
+"bst_tools.tree" = ["report-schemas.json", "output-schemas.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

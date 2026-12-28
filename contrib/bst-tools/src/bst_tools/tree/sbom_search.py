@@ -17,7 +17,7 @@ import re
 
 from bst_tools.core.paths import normalize_path
 
-from .sbom import select, transform_graph
+from .sbom import select
 from .sbom_diff import read_baseline
 
 _TABLE = {"member": "members", "transform": "transforms", "requirement": "requirements"}
@@ -29,32 +29,9 @@ def _digest(value):
     return value
 
 
-def read_report(path):
+def read_report(path, budget=None):
     with open(path, "rb") as stream:
-        report = read_baseline(stream)
-    # A previous selection may refer to a different query. Rebuild the graph
-    # and derive ambiguity from the complete set of transformations.
-    try:
-        for member in report["members"]:
-            _digest(member["output_sha256"])
-            _digest(member["map_sha256"])
-            if member["status"] not in ("matched", "ambiguous", "unbound"):
-                raise ValueError("Invalid member status")
-            if member["status"] != "unbound":
-                _digest(member["archive_sha256"])
-            if not all(isinstance(member[k], str) and member[k] for k in ("archive", "member")):
-                raise ValueError("Invalid archive member")
-            if not isinstance(member["sections"], list) or not member["sections"]:
-                raise ValueError("Missing member sections")
-        report["transforms"] = transform_graph(
-            (row["kind"], _digest(row["before"]), _digest(row["after"])) for row in report["transforms"]
-        )
-        report["coverage"]["ambiguous_outputs"] = len(
-            {row["after"] for row in report["transforms"] if row["status"] == "ambiguous"}
-        )
-    except (KeyError, TypeError) as exc:
-        raise ValueError("Malformed link evidence in sbom report") from exc
-    return report
+        return read_baseline(stream, budget)
 
 
 def _search_one(report, provider, filename, needed):

@@ -16,6 +16,7 @@
 import json
 
 from bst_tools.core import cli
+from bst_tools.core.json_input import read_json
 
 from .adapter import capture
 from .build_history import read_history
@@ -91,8 +92,7 @@ def saved_plan(args):
         )
     ):
         raise ValueError("--from-plan requires --actual and cannot change the saved selection or estimates")
-    with open(args.from_plan, encoding="utf-8") as stream:
-        return validate_plan(json.load(stream))
+    return validate_plan(read_json(args.from_plan))
 
 
 def run(args):

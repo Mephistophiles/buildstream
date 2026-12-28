@@ -13,14 +13,14 @@
 #
 """Compare shipped files and root-scoped ELF requirements against a saved inventory."""
 
-import json
 import re
 from collections import Counter, defaultdict
 
+from bst_tools.core.json_input import document
 from bst_tools.core.paths import normalize_path
 
-from .link_map import bounded
-from .sbom import inventory_digest, inventory_entry
+from .sbom import check_elf_header, check_provider, inventory_digest, inventory_entry
+from .sbom_evidence import validate_links
 
 IDENTITY = ("root", "consumer", "kind", "needed", "inherited_rpath")
 UNRESOLVED = {"missing", "ambiguous", "incompatible", "unsupported", "context-dependent"}
@@ -63,15 +63,7 @@ def _validate_baseline(report):
     if audit is None:
         _require(report["profile"] is None and not report["requirements"] and missing == elf)
     else:
-        _require(type(audit["complete"]) is bool and isinstance(report["profile"], dict))
-    _require(
-        type(coverage["unmatched_members"]) is int
-        and coverage["unmatched_members"] == sum(row["status"] != "matched" for row in report["members"])
-    )
-    _require(
-        type(coverage["unresolved"]) is int
-        and coverage["unresolved"] == sum(row["status"] != "resolved" for row in report["requirements"])
-    )
+        check_elf_header(report["profile"], audit)
     # Cross-check complete evidence against the ELF metadata, including a root
     # whose last requirement was deleted from a saved report.
     contexts = defaultdict(Counter)
@@ -83,10 +75,12 @@ def _validate_baseline(report):
         _require(isinstance(row["inherited_rpath"], list) and all(isinstance(s, str) for s in inherited))
         _require(isinstance(needed, str) and needed and row["status"] in UNRESOLVED | {"resolved"})
         _require(isinstance(row["candidates"], list) and isinstance(row["searched"], list))
-        if row["status"] == "resolved":
+        _require(all(isinstance(s, str) and s for s in row["searched"]))
+        if row["status"] in ("resolved", "context-dependent"):
             _require(len(row["candidates"]) == 1 and row["searched"])
         for candidate in row["candidates"]:
             _require(candidate["path"] in elf and isinstance(candidate["links"], list))
+            check_provider(files, row["searched"], candidate["links"], candidate["path"])
         contexts[root, consumer, inherited][kind, needed] += 1
     if audit and audit["complete"]:
         for (_, consumer, _), actual in contexts.items():
@@ -97,20 +91,17 @@ def _validate_baseline(report):
                 expected["interpreter", meta["interpreter"]] += 1
             _require(expected == actual)
 
-
-def _unique_keys(items):
-    result = dict(items)
-    _require(len(result) == len(items))
-    return result
+    validate_links(report, files)
 
 
-def read_baseline(stream):
+def read_baseline(stream, budget=None):
+    report = document(stream, budget)
     try:
-        report = json.loads(bounded(stream), object_pairs_hook=_unique_keys)
         _validate_baseline(report)
         return report
-    except (KeyError, TypeError, IndexError, AttributeError, RecursionError) as exc:
-        raise ValueError("Malformed bst-sbom v1 baseline") from exc
+    except (KeyError, TypeError, IndexError, AttributeError, RecursionError, ValueError) as exc:
+        source = getattr(stream, "name", "input")
+        raise ValueError(f"{source}: invalid bst-sbom v1 evidence: {exc}") from exc
 
 
 def _index(report, files):

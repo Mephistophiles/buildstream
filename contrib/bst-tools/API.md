@@ -75,7 +75,9 @@ report changes to the requested target set where applicable.
 | `plan(graph, targets=None, *, deps="run", cold=False, retry_failed=False, history=None, jobs=None)` | Predicted jobs and optional timing. Capture cache state or request a cold plan. A worker count requires history. |
 | `analyze_runs(pairs, ...)`, `audit(pairs, ...)` | Timing and cache reports. Supply chronological pairs of snapshot paths and distinct main log paths. |
 | `optimize(graph, targets=None, ...)`, `trends(paths, targets=(), ...)` | Single-graph rankings or trends across ordered strict snapshots. Both accept `history`, `limit`, `explain` and explicit removals. Single graphs support `suggest=True` or `suggest_build=consumer`. With the latter, pass `traces` as an iterable of open binary JSONL streams to constrain edits by recorded usage. The caller owns the streams. |
-| `report_schema(command, version=1)` | An independent JSON Schema document with local references. Unknown executable/version pairs raise `ValueError`. |
+| `report_schema(command, version=1, *, mode=None, framing="json")` | An independent JSON Schema with local references. Unknown or ambiguous combinations raise `ValueError`. |
+| `output_contracts()` | Additional document and JSON Lines modes. See [output modes](#output-modes-and-streams). |
+| `validate_stream(command, stream, *, mode=None, version=1, record_limit=None, total_limit=None, validate_record=None)` | Check a binary JSONL stream and return its terminal summary. An optional callable can validate each decoded record. |
 
 A graph exposes `targets`, `metadata`, `nodes` and `edges`. Edges map
 `(consumer, dependency)` to a frozen set containing `build`, `run` or both.
@@ -99,7 +101,7 @@ scopes and positive limits. Some analyses require an acyclic graph.
 
 The bundled document uses JSON Schema Draft 2020-12. Select an entry
 such as `#/$defs/bst-lint-v1` relative to the **whole** document to resolve
-references to shared definitions. The root accepts any published report.
+references to shared definitions. The root accepts reports in that registry.
 Use a command-specific entry for CI. The Python helper selects it for you.
 For this example install `jsonschema>=4.18,<5` separately or use the test extra.
 
@@ -132,6 +134,75 @@ as valid edge endpoints, complete input coverage, cache-state identities
 and consistency between plan groups and job actions. JSON Schema treats
 `1.0` as integral. Python readers require the version token to decode as
 an integer. Validate it explicitly when consuming untrusted input.
+
+## Output modes and streams
+
+The [mode registry](src/bst_tools/tree/output-schemas.json) adds 14 contracts
+to the original document registry. Select by executable, mode, integer
+version and framing. For CAS, always pass the subcommand as `mode`.
+The two forms of `find` share a name and differ in framing.
+
+| Command | Mode | Framing | How to detect incomplete output |
+| --- | --- | --- | --- |
+| `bst-diff` | `artifacts` | json | Check `analyses[].status` for `unavailable`, `timeout` or `error` |
+| `bst-elf` or `bst-cas elf` | `elf-dependencies` or `elf` respectively | json | Check `coverage.complete` |
+| `bst-cas` | `index`, `stats`, `prune`, `find` without targets | json | Check for an error document and the process status |
+| `bst-cas` | `index-cache` | json | Check `complete` and `errors` |
+| `bst-grep` or `bst-cas` | `grep`, also `grep-sources` under CAS | jsonl | `match` and `context` records, then a summary with `complete` |
+| `bst-blame` or `bst-cas` | `blame`, also `find` with targets under CAS | jsonl | `path` records, then a summary with `coverage.complete` |
+
+A document error from ELF or CAS can carry `error` and `complete: false`.
+Usage failures and fatal diff errors may leave stdout empty. A stream can
+contain `error` records. A successful or partial stream ends with exactly
+one newline-terminated `summary`. Treat EOF before that record, a partial
+line or any trailing records as failure. Always check the process status.
+
+Each JSONL schema describes one record. Its `x-stream` lists record kinds,
+the terminal kind and a JSON Pointer for completeness. The Python helper
+checks framing, versions and summary counts in one pass. Pass a validator
+to check every payload against the schema in the same pass.
+
+```python
+from bst_tree import api
+from jsonschema import Draft202012Validator
+
+indexed = api.report_schema("bst-cas", mode="find", framing="json")
+live = api.report_schema("bst-cas", mode="find", framing="jsonl")
+with open("owners.jsonl", "rb") as stream:
+    summary = api.validate_stream(
+        "bst-cas", stream, mode="find",
+        validate_record=Draft202012Validator(live).validate,
+    )
+if not summary["coverage"]["complete"]:
+    raise ValueError("Incomplete artifact search")
+```
+
+## Input limits and saved evidence
+
+Readers reject duplicate object keys, non-finite numbers (including
+overflowing exponents), malformed UTF-8 and truncated JSON. Versions and
+references are checked by the reader for each format.
+
+| Input | Default limit |
+| --- | --- |
+| Loader profile, plan, history, size, artifact review, provenance, ELF or SBOM document | 64 MiB per file |
+| Link map, resolution file or linker script | 64 MiB per file |
+| SBOM reports, baseline, ELF documents and link evidence in one invocation | 256 MiB combined |
+| Artifact report attachments in one review | 256 MiB combined |
+| `validate_stream` | 8 MiB per record and 256 MiB in total, including newlines |
+| [Trace v1](BUILD_TRACE.md#trace-v1) | 64 KiB per record and 64 MiB per journal by default |
+
+Tar inventories, streamed archive hashes and compressed snapshots retain
+their own limits. For larger JSONL results, pass positive byte counts as
+`record_limit` and `total_limit` to `validate_stream`.
+
+Both `bst-sbom --report` and `--baseline` verify member bindings, transform
+ambiguity, ELF provider paths, LTO symbols, script inputs and selection
+references before reuse. Supplied coverage counts must be nonnegative
+integers and agree with the available rows. When a v1 report omits an
+optional table, the reader leaves its missing counter unknown. An empty
+table establishes zero gaps. These consistency checks do not authenticate
+the producer or bind a report to the original archive.
 
 ## Report families and exit status
 

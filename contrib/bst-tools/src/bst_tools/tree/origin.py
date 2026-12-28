@@ -17,6 +17,7 @@ import json
 import re
 import sys
 
+from bst_tools.core.json_input import decode, document, read_json
 from bst_tools.core.process import CliRunner
 
 from .adapter import provenance_command
@@ -161,10 +162,9 @@ def run_origin(args):
     runner = CliRunner(args.timeout, args.output_limit)
     try:
         if args.from_report == "-":
-            report = json.load(sys.stdin)
+            report = document(getattr(sys.stdin, "buffer", sys.stdin))
         elif args.from_report:
-            with open(args.from_report, encoding="utf-8") as stream:
-                report = json.load(stream)
+            report = read_json(args.from_report)
         else:
             try:
                 text = runner(
@@ -186,7 +186,7 @@ def run_origin(args):
                     "Provenance query failed (install the backend with install-bst-tools.sh --provenance). "
                     + str(error)
                 ) from error
-            report = json.loads(text)
+            report = decode(text)
         report = select(
             validate_report(report),
             args.element if args.from_report else None,

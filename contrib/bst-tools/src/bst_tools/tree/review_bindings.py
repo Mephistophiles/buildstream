@@ -14,8 +14,9 @@
 """Offline review bindings for explicit tar pairs, local digests and saved reports."""
 
 from dataclasses import dataclass
-import json
 from pathlib import Path
+
+from bst_tools.core.json_input import Budget, read_json
 
 
 @dataclass(frozen=True)
@@ -26,8 +27,8 @@ class TreePair:
     database: str | None = None
 
 
-def read_report(path):
-    data = json.loads(Path(path).read_text(encoding="utf-8"))
+def read_report(path, budget=None):
+    data = read_json(path, budget)
     if (
         not isinstance(data, dict)
         or type(data.get("format_version")) is not int
@@ -54,19 +55,26 @@ def read_report(path):
         not isinstance(previews, dict)
         or not all(isinstance(v, str) for v in previews.values())
         or not isinstance(analyses, list)
-        or not all(isinstance(a, dict) for a in analyses)
+        or not all(
+            isinstance(a, dict)
+            and isinstance(a.get("tool"), str)
+            and isinstance(a.get("status"), str)
+            and (a.get("path") is None or isinstance(a["path"], str))
+            for a in analyses
+        )
     ):
         raise ValueError(f"Invalid artifact analyses or text diffs in {path}")
     return data
 
 
 def attachments(args, names):
+    budget = Budget()
     result = {}
     for name, *paths in args.artifact_report + args.archives:
         if name not in names or name in result:
             raise ValueError(f"Unknown or duplicate artifact element: {name}")
         if len(paths) == 1:
-            result[name] = read_report(paths[0])
+            result[name] = read_report(paths[0], budget)
         else:
             if any(not Path(p).is_file() for p in paths):
                 raise ValueError(f"Expected two local archive files for {name}")

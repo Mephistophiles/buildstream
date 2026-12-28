@@ -13,11 +13,12 @@
 #
 """Conservative virtual-sysroot resolution. Never consult the host loader or cache."""
 
-from collections import defaultdict, deque
-import json
-from pathlib import PurePosixPath
 import posixpath
 import re
+from collections import defaultdict, deque
+from pathlib import PurePosixPath
+
+from bst_tools.core.json_input import read_json
 
 DEFAULT_PROFILE = {
     "format_version": 1,
@@ -38,8 +39,7 @@ def normalize(value):
 def load_profile(path=None, library_path=()):
     profile = dict(DEFAULT_PROFILE)
     if path:
-        with open(path, encoding="utf-8") as stream:
-            value = json.load(stream)
+        value = read_json(path)
         if not isinstance(value, dict) or set(value) - set(profile):
             raise ValueError("Unknown profile fields")
         profile.update(value)

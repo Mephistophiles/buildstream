@@ -21,10 +21,11 @@ from collections import Counter, defaultdict, deque
 from graphlib import CycleError, TopologicalSorter
 
 from bst_tools.artifacts import Artifact
-from bst_tools.elf.analysis import analyze_image
+from bst_tools.core.json_input import Budget, document
 from bst_tools.core.paths import normalize_path
+from bst_tools.elf.analysis import analyze_image
 
-from .link_map import bounded, contributions, digest
+from .link_map import contributions, digest
 from .link_script import match_dynamic
 from .trace import replay
 
@@ -62,12 +63,21 @@ def _provider(candidate, index, files, searched):
     record = index[_text(candidate["id"])]
     if (candidate["owner"], candidate["path"]) != (record["owner"], record["path"]):
         raise ValueError("Conflicting bst-elf candidate identity")
-    path = searched[-1]
     links = []
     for link in _strings(candidate["links"]):
         owner, sep, name = link.rpartition("::")
+        if not sep or owner != record["owner"]:
+            raise ValueError("Missing or conflicting image link")
+        links.append(name)
+    check_provider(files, searched, links, record["path"])
+    return {"path": record["path"], "links": links}
+
+
+def check_provider(files, searched, links, provider):
+    path = searched[-1]
+    for name in links:
         entry = files.get(name, {})
-        if not sep or owner != record["owner"] or entry.get("type") not in ("symlink", "hardlink"):
+        if entry.get("type") not in ("symlink", "hardlink"):
             raise ValueError("Missing or conflicting image link")
         if path != name and not path.startswith(name + "/"):
             raise ValueError("Broken bst-elf link chain")
@@ -76,10 +86,24 @@ def _provider(candidate, index, files, searched):
             target = name.rsplit("/", 1)[0] + "/" + target
         # Resolve only in the virtual image, never on the host.
         path = posixpath.normpath("/" + target.lstrip("/") + path[len(name) :])
-        links.append(name)
-    if path != record["path"]:
+    if path != provider:
         raise ValueError("bst-elf candidate no longer matches the image")
-    return {"path": path, "links": links}
+
+
+def check_elf_header(profile, coverage):
+    if not isinstance(profile, dict) or not isinstance(coverage, dict) or type(coverage.get("complete")) is not bool:
+        raise ValueError("Invalid bst-elf profile or coverage")
+    version = profile.get("format_version", 1)
+    if type(version) is not int or version != 1:
+        raise ValueError("Unsupported embedded loader profile version")
+    for field in ("selected", "inspected"):
+        if field in coverage and (type(coverage[field]) is not int or coverage[field] < 0):
+            raise ValueError(f"Invalid bst-elf coverage.{field}")
+    for field in ("errors", "missing", "skipped"):
+        if field in coverage and not isinstance(coverage[field], list):
+            raise ValueError(f"Invalid bst-elf coverage.{field}")
+    if coverage["complete"] and (coverage.get("errors") or coverage.get("missing")):
+        raise ValueError("Conflicting bst-elf coverage")
 
 
 def elf_evidence(files, data):
@@ -89,11 +113,9 @@ def elf_evidence(files, data):
         or type(data.get("format_version")) is not int
         or data["format_version"] != 1
         or data.get("query") != "elf-dependencies"
-        or not isinstance(data.get("profile"), dict)
-        or not isinstance(data.get("coverage"), dict)
-        or type(data["coverage"].get("complete")) is not bool
     ):
         raise ValueError("Expected a bst-elf v1 JSON report")
+    check_elf_header(data.get("profile"), data.get("coverage"))
 
     index = {}
     owners = set()
@@ -312,6 +334,23 @@ def inventory_digest(entries):
     return manifest.hexdigest()
 
 
+def coverage_counts(report):
+    """Use the same definitions during capture and import, including early v1."""
+    counts = {
+        "unresolved": sum(r["status"] != "resolved" for r in report["requirements"]),
+        "unmatched_members": sum(r["status"] != "matched" for r in report["members"]),
+        "ambiguous_outputs": len({r["after"] for r in report["transforms"] if r["status"] == "ambiguous"}),
+    }
+    # Missing optional tables are unknown, not evidence for zero gaps.
+    if "lto" in report:
+        counts["lto_gaps"] = sum(r["status"] != "emitted" for r in report["lto"])
+    if "scripts" in report:
+        counts["script_gaps"] = sum(
+            i["status"] not in ("matched", "resolved") for r in report["scripts"] for i in r["inputs"]
+        )
+    return counts
+
+
 def analyze(
     image,
     *,
@@ -328,6 +367,7 @@ def analyze(
     trace=None,
     consumer=None,
     include_sha1=False,
+    budget=None,
 ):
     if (trace is not None) != bool(consumer) or (trace is not None and len(links) != 1):
         raise ValueError("Trace witnesses require --trace, --consumer and exactly one --link")
@@ -337,18 +377,19 @@ def analyze(
         filename = normalize_path(filename)
     if elf is not None and elf_options is not None:
         raise ValueError("Choose either --analyze-elf or --elf")
+    budget = budget or Budget()
     artifact = Artifact.from_archive(image, elf_owner, include_sha1=include_sha1)
     files = inventory(artifact)
     requirements, roots, profile, coverage = [], set(), None, None
     if elf is not None or elf_options is not None:
         try:
-            data = json.loads(bounded(elf)) if elf is not None else analyze_image(artifact, **elf_options)
+            data = document(elf, budget) if elf is not None else analyze_image(artifact, **elf_options)
             requirements, roots, profile, coverage = elf_evidence(files, data)
         except (KeyError, TypeError, IndexError, RecursionError) as exc:
             raise ValueError("Malformed bst-elf evidence") from exc
     del artifact  # Release tar member offsets before loading link maps and traces.
     requirements = _dependencies(requirements)
-    members, evidence = contributions(links, archives, lto, scripts)
+    members, evidence = contributions(links, archives, lto, scripts, budget=budget)
     transformations = transform_graph((kind, digest(src), digest(dst)) for kind, src, dst in transforms)
     match_dynamic(evidence["scripts"], requirements, files, transformations)
     missing = sorted(path for path, e in files.items() if e.get("elf") and e["type"] == "file" and path not in roots)
@@ -362,18 +403,9 @@ def analyze(
         "members": members,
         "transforms": transformations,
         **evidence,
-        "coverage": {
-            "elf": coverage,
-            "unaudited": missing,
-            "unresolved": sum(r["status"] != "resolved" for r in requirements),
-            "unmatched_members": sum(m["status"] != "matched" for m in members),
-            "ambiguous_outputs": len({t["after"] for t in transformations if t["status"] == "ambiguous"}),
-            "lto_gaps": sum(r["status"] != "emitted" for r in evidence["lto"]),
-            "script_gaps": sum(
-                item["status"] not in ("matched", "resolved") for r in evidence["scripts"] for item in r["inputs"]
-            ),
-        },
+        "coverage": {"elf": coverage, "unaudited": missing},
     }
+    result["coverage"].update(coverage_counts(result))
     if trace is not None:
         result["trace"] = _trace(trace, consumer, members)
     if provider is not None or filename is not None:

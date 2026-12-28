@@ -31,7 +31,18 @@ def _tokens(text):
             yield value
 
 
+_DIRECTIVES = ("GROUP", "INPUT", "AS_NEEDED", "SEARCH_DIR", "OUTPUT_FORMAT", "OUTPUT_ARCH", "TARGET", "ENTRY")
 _LAYOUT = {"SECTIONS", "MEMORY", "PHDRS", "VERSION"}
+
+
+def valid_directives(names):
+    if len(names) == 1 and (names[0] == "INCLUDE" or names[0] in _LAYOUT):
+        return True
+    return (
+        0 < len(names) <= 64
+        and names[-1] in ("GROUP", "INPUT", "AS_NEEDED", "SEARCH_DIR")
+        and all(name in _DIRECTIVES for name in names)
+    )
 
 
 def _skip_layout(tokens):
@@ -60,7 +71,7 @@ def inputs(data):
         elif token in _LAYOUT and not stack:
             _skip_layout(tokens)
             yield token, [token]
-        elif token in ("GROUP", "INPUT", "AS_NEEDED", "SEARCH_DIR", "OUTPUT_FORMAT", "OUTPUT_ARCH", "TARGET", "ENTRY"):
+        elif token in _DIRECTIVES:
             if next(tokens, None) != "(" or len(stack) >= 64:
                 raise ValueError("Invalid linker script directive")
             stack.append(token)
@@ -79,12 +90,17 @@ def inputs(data):
 
 def correlate(data, members):
     """A script can name a candidate. Only independent map evidence establishes contribution."""
+    return correlate_inputs(inputs(data), members)
+
+
+def correlate_inputs(pairs, members):
+    """Also used to verify saved script evidence without reopening the script."""
     mapped = defaultdict(list)
     for row in members:
         if row["status"] == "matched":
             mapped[row["archive"].removeprefix("./")].append(row)
     result = []
-    for name, directives in inputs(data):
+    for name, directives in pairs:
         if not name or "\0" in name:
             raise ValueError("Invalid linker script input")
         candidates = mapped.get(name.removeprefix("./"), [])

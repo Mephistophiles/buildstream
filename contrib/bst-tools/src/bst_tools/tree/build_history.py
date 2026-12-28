@@ -13,10 +13,11 @@
 #
 """Portable timings for successful BuildStream scheduler jobs."""
 
-import json
 from collections import defaultdict
 from datetime import timedelta
 from statistics import median
+
+from bst_tools.core.json_input import read_json
 
 from .context import require_context
 
@@ -55,8 +56,7 @@ def validate(data):
 
 
 def read_history(path):
-    with open(path, encoding="utf-8") as stream:
-        return validate(json.load(stream))
+    return validate(read_json(path))
 
 
 def check_history(history, graphs=(), *, strict=False):

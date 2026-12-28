@@ -19,6 +19,7 @@ from contextlib import ExitStack
 
 from bst_tools.core import cli
 from bst_tools.core.cli import positive_int
+from bst_tools.core.json_input import Budget
 from bst_tools.elf.analysis import MAX_CONTEXTS, MAX_ELF_SIZE, load_profile
 
 from .cli_common import command
@@ -247,10 +248,10 @@ def render(report):
     return "\n".join(lines)
 
 
-def _inventories(args):
+def _inventories(args, budget):
     if args.report:
         for name, path in args.report:
-            yield name, read_report(path)
+            yield name, read_report(path, budget)
         return
     if args.elf and len(args.elf) != len(args.image):
         raise ValueError("Supply one --elf per --image in the same order, or omit all ELF reports")
@@ -275,6 +276,7 @@ def _inventories(args):
                 trace=stack.enter_context(open(args.trace, "rb")) if args.trace else None,
                 consumer=args.consumer,
                 elf=stream,
+                budget=budget,
                 elf_options=options,
                 elf_owner=args.elf_owner or "image.bst",
                 links=args.link,
@@ -313,10 +315,11 @@ def run(args):
         raise ValueError("--report uses the saved ELF evidence")
     if spdx and (multi or args.file or args.provider or args.baseline or args.needed is not None):
         raise ValueError("SPDX exports a single full image. Use text or json for queries and comparisons")
+    budget = Budget()
     if args.baseline:
         with open(args.baseline, "rb") as stream:
-            baseline = read_baseline(stream)
-    reports = _inventories(args)
+            baseline = read_baseline(stream, budget)
+    reports = _inventories(args, budget)
     if multi or args.needed is not None:
         report = search(reports, provider=args.provider, filename=args.file, needed=args.needed)
     else:

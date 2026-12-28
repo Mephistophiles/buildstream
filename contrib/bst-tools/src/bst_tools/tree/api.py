@@ -28,6 +28,7 @@ from .lint import check as lint, policy
 from .lint_metrics import read_sizes
 from .model import Graph, read_snapshot, write_snapshot
 from .optimize import optimize
+from .output_contracts import output_contracts, output_schema, validate_stream
 from .plan import plan
 from .semantic import SemanticDiff, has_semantic_changes
 from .trends import trends
@@ -53,6 +54,7 @@ __all__ = (
     "has_semantic_changes",
     "lint",
     "optimize",
+    "output_contracts",
     "plan",
     "policy",
     "query_graph",
@@ -63,11 +65,12 @@ __all__ = (
     "report_schema",
     "simulate",
     "trends",
+    "validate_stream",
     "write_snapshot",
 )
 
 
-def report_schema(command: str, version: int = 1) -> dict:
+def report_schema(command: str, version: int = 1, *, mode=None, framing="json") -> dict:
     """Return a standalone JSON Schema for one executable and format_version.
 
     Every call returns an independent document with local references only.
@@ -75,6 +78,8 @@ def report_schema(command: str, version: int = 1) -> dict:
     """
     if not isinstance(command, str) or type(version) is not int:
         raise ValueError("Expected a command name and integer report version")
+    if mode is not None or framing != "json" or command in ("bst-cas", "bst-diff", "bst-elf"):
+        return output_schema(command, version, mode, framing)
     schema = json.loads(files(__package__).joinpath("report-schemas.json").read_text(encoding="utf-8"))
     ref = {"$ref": f"#/$defs/{command}-v{version}"}
     if ref not in schema.pop("anyOf"):

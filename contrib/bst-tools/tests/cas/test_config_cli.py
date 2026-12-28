@@ -163,3 +163,27 @@ def test_find_distinguishes_streams_and_index_documents(cas, database, capsys):
     assert "--digest" in capsys.readouterr().err
     assert main([*args, "grep", "--checkout", "pattern", "target.bst"]) == 2
     assert "--checkout" in capsys.readouterr().err
+
+
+def test_index_contracts(cas, database, tmp_path, capsys):
+    from jsonschema import Draft202012Validator
+    from bst_tree import api
+
+    tree = cas.tree(files=[("file", cas.put(b"data"), False)])
+    refs = tmp_path / "refs"
+    refs.mkdir()
+    args = ["--json", "--cas-directory", str(cas.directory), "--cas-index", str(database)]
+    for mode, options in [
+        ("index", [tree]), ("find", ["file"]), ("stats", []),
+        ("index-cache", ["--refs-directory", str(refs)]), ("prune", []),
+    ]:
+        assert main([*args, mode, *options]) == 0
+        data = json.loads(capsys.readouterr().out)
+        validator = Draft202012Validator(api.report_schema("bst-cas", mode=mode))
+        validator.validate(data)
+        assert not validator.is_valid(dict(data, query="other"))
+    (refs / "broken").write_bytes(b"bad")
+    assert main([*args, "index-cache", "--refs-directory", str(refs)]) == 2
+    partial = json.loads(capsys.readouterr().out)
+    assert partial["complete"] is False
+    Draft202012Validator(api.report_schema("bst-cas", mode="index-cache")).validate(partial)

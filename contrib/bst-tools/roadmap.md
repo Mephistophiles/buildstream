@@ -38,18 +38,23 @@ a live repository, a local CAS, tracing privileges or Textual.
 
 [Findings A7 and A8](ARCHITECTURE.md#findings-and-priorities)
 
-- [ ] Fix the negative and inconsistent `lto_gaps` and `script_gaps`
+- [x] Fix the negative and inconsistent `lto_gaps` and `script_gaps`
   reproductions in both saved search and baseline paths. Validate rows,
   types and references before propagation. Derive counters when sufficient
   evidence exists. Preserve the meaning of absent optional v1 tables.
-- [ ] Introduce bounded readers for profiles, saved plans, history, sizes,
+- [x] Introduce bounded readers for profiles, saved plans, history, sizes,
   artifact reviews and imported evidence. Reject duplicate keys, non-finite
   numbers, unsupported versions and truncated input. Keep per-record,
   per-document and aggregate budgets distinct.
-- [ ] Add machine contracts for diff, ELF and CAS documents and for grep,
+- [x] Add machine contracts for diff, ELF and CAS documents and for grep,
   blame and CAS streams. Identify the command mode, version, record kind,
   terminal summary and incomplete/error cases. Keep the existing API
   registry usable without new runtime dependencies.
+
+[Input limits and v1 compatibility](API.md#input-limits-and-saved-evidence) ·
+[Output contracts](API.md#output-modes-and-streams) ·
+[Import tests](tests/tree/test_saved_evidence.py) ·
+[Stream tests](tests/core/test_output_contracts.py)
 
 **Exit test.** Mutate each counter, remove a referenced row and truncate
 a stream. Invalid imports exit 2 with a useful diagnostic. Every successful
