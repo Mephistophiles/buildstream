@@ -74,7 +74,7 @@ report changes to the requested target set where applicable.
 | `read_history(path)`, `estimate(elements, history)` | History v1 rows are unscoped. For v2, each returned row carries the shared `context`. Pass rows intact as `history` to planners and optimizers. Mixed contexts raise `ValueError`. |
 | `plan(graph, targets=None, *, deps="run", cold=False, retry_failed=False, history=None, jobs=None)` | Predicted jobs and optional timing. Capture cache state or request a cold plan. A worker count requires history. |
 | `analyze_runs(pairs, ...)`, `audit(pairs, ...)` | Timing and cache reports. Supply chronological pairs of snapshot paths and distinct main log paths. |
-| `optimize(graph, targets=None, ...)`, `trends(paths, targets=(), ...)` | Single-graph rankings or trends across ordered strict snapshots. Both accept `history`, `limit`, `explain` and explicit removals. Single graphs support `suggest=True` or `suggest_build=consumer`. |
+| `optimize(graph, targets=None, ...)`, `trends(paths, targets=(), ...)` | Single-graph rankings or trends across ordered strict snapshots. Both accept `history`, `limit`, `explain` and explicit removals. Single graphs support `suggest=True` or `suggest_build=consumer`. With the latter, pass `traces` as an iterable of open binary JSONL streams to constrain edits by recorded usage. The caller owns the streams. |
 | `report_schema(command, version=1)` | An independent JSON Schema document with local references. Unknown executable/version pairs raise `ValueError`. |
 
 A graph exposes `targets`, `metadata`, `nodes` and `edges`. Edges map
@@ -158,9 +158,9 @@ For commands with `--check`, omit the flag for an informational report.
 | `bst-graph-diff` | `snapshot_versions`, `metadata`, `nodes`, `edges` and `summary` | `--check` exits 1 on selected fields, edges, nodes or targets changing |
 | `bst-closure-diff` | `comparison` is `semantic`. Check `scope`, `targets` and `summary`. | `--check` exits 1 on membership, role or target changes. A retained route alone succeeds. |
 | `bst-key-explain` | `records`, `warnings` and optional `groups`. Also embedded as `explanation` in diffs. | `--check` uses the selected declared graph changes |
-| `bst-impact` | `impact` with `mode` set to `consumers`, `compare` or `simulate` | `--check` exits 1 for affected targets, membership or observed key changes |
+| `bst-impact` | `impact` with `mode` set to `consumers`, `compare` or `simulate`. [Trace review](README.md#simulating-unobserved-build-roles) adds `usage` to simulations and optionally estimates avoided cold work. | `--check` exits 1 for affected targets, membership or observed key changes. Trace review excludes `--check`. |
 | `bst-lint` | `lint` with `failed`, `findings`, optional `baseline` and `metrics` | 1 when the configured threshold is reached. With a baseline only new violations count. |
-| `bst-optimize` | `optimize` with rankings, optional `suggestions` and `scenario`, or `optimize-series` with `intervals` | `--check` exits 1 for redundant roles on the original single graph |
+| `bst-optimize` | `optimize` with rankings, optional `suggestions`, `usage` and `scenario`, or `optimize-series` with `intervals` | `--check` exits 1 for redundant roles on the original single graph. Trace review excludes `--check`. |
 | `bst-build-history` | `measurements` of successful build jobs | Empty history is valid and produces a warning for unrecognized input |
 | `bst-usage` | `usage` with per-attempt `dependencies`, action and file witnesses, `ambiguous` inputs, coverage and gaps. [Provider statuses](README.md#reviewing-build-dependency-usage) describe one attempt. | Valid journals exit 0 including unobserved inputs and recorded build failures. Invalid inputs and snapshot key mismatches exit 2. |
 | `bst-trace` | `trace` with `attempts`, `inputs` per attempt, `dropped` and `exit_code`. [The JSONL journal](BUILD_TRACE.md#trace-v1) is separate from the JSON report. | Live capture returns the build exit code. Valid replay exits 0 even for a failed build. Invalid inputs exit 2. |

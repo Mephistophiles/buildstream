@@ -169,6 +169,13 @@ to at least one provider, and no loss or unsupported actions can produce
 A snapshot supplies paths, never evidence of a file access. Each direct build
 input is checked against its runtime closure before applying display filters.
 
+[Trace review](README.md#simulating-unobserved-build-roles) in `bst-impact`
+and `bst-optimize` reuses the same evidence for read-only simulations.
+It intersects direct unobserved build roles across all supplied attempts.
+The reports separate the consumer's build inputs from cold jobs shared by
+other targets. Neither predicted savings nor partial observations establish
+that removing a role is safe.
+
 The following criteria guide future removal experiments. Trace v1 has no
 complete-coverage mode and never emits a removal recommendation.
 Use [bst-blame](../bst-blame/README.md) for candidate owners and the

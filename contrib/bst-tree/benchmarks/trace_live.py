@@ -125,6 +125,23 @@ def check(root):
         rows = usage(label, target, *graph)
         assert len(rows) == 3 and all(row["status"] == "unknown" for row in rows.values())
 
+    def review(command, *labels):
+        flags = [flag for label in labels for flag in ("--trace", str(root / (label + ".jsonl")))]
+        result = run(command, *graph, "--suggest-build", target, *flags, "--format", "json")
+        report = json.loads(result.stdout)
+        print(command, labels, report["usage"]["edits"], flush=True)
+        return report
+
+    impact = review("bst-impact", "cold")
+    optimized = review("bst-optimize", "cold")
+    assert impact["usage"] == optimized["usage"]
+    assert impact["usage"]["eligible"] == ["unused.bst"]
+    assert impact["usage"]["build_inputs"]["removed"] == ["unused.bst"]
+    assert impact["removals"]["edges"] == [{"from": target, "to": "unused.bst", "roles": ["build"]}]
+    assert optimized["scenario"]["avoided"]["elements"] == ["unused.bst"]
+    assert "scenario" not in review("bst-optimize", "cold", "warm")
+    assert not review("bst-impact", "hooks")["removals"]["edges"]
+
     # Test the hypothesis only in this generated project, with a fresh cache.
     original = (project / "elements" / target).read_text()
     write(project / "elements/without.bst", original.replace("- unused.bst\n", ""))

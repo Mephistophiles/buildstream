@@ -388,6 +388,10 @@ last path. **Still reachable** shows a surviving path for every package
 affected by a cut that remains reachable, even when its shortest path stayed
 the same. An edge cut outside the selected view has no effect on its counts.
 
+To simulate candidates identified by `bst-usage`, use a strict snapshot
+with [trace review](#simulating-unobserved-build-roles). This selects only
+the build side of a declaration and leaves the runtime side in place.
+
 ### Compare with an actual change
 
 ```sh
@@ -1430,6 +1434,8 @@ by known exclusive cold work and then by job count. The consumer must be
 reachable from a selected target. **These hypotheses can break the build.**
 The graph alone cannot establish whether a build command needs a tool or
 header. A lost input can remain reachable elsewhere in the graph.
+Use [`--trace`](#simulating-unobserved-build-roles) to filter this list
+by recorded usage before applying `--top`.
 
 Both modes accept one live graph or snapshot. Use `--provenance` with the
 private backend for live source locations, or reuse a snapshot captured with
@@ -1645,6 +1651,46 @@ witnesses. Status still covers the entire provider. Ambiguous events
 stay separate from attributed inputs. Retries and parallel consumers
 remain separate attempts. Read one journal per invocation, up to 64 MiB
 by default (`--max-bytes`). See the [usage evidence notes](BUILD_TRACE.md#p17-which-dependency-supplied-this-input).
+
+### Simulating unobserved build roles
+
+Use the original `bst-trace` journal with the strict snapshot used for
+`bst-usage`. Both commands replay the complete journal so a display filter
+cannot hide a witness. They require no live project or BuildStream installation.
+
+```sh
+bst-impact --snapshot graph.json --suggest-build app.bst --trace run.jsonl
+bst-optimize --snapshot graph.json --suggest-build app.bst --trace run.jsonl \
+    --all --build-history timings.json --jobs 4
+```
+
+Only **direct build roles** marked `unobserved` in every selected attempt
+enter the simulation. Repeat `--trace` for additional runs of the same
+consumer and configuration. A positive observation, runtime contribution
+or unknown status in any attempt excludes the corresponding role. For
+example, adding a cache-only run leaves no candidates. Each journal must
+have a distinct run ID, a matching attempt and matching strict keys. Use
+separate snapshots and reviews for different architectures. Each journal
+is limited to 64 MiB. One input can be `-` for stdin.
+
+- `bst-impact` simulates all eligible changes together. `--target` selects
+  roots and `--scope` limits root views. The local `usage.build_inputs`
+  still explains what the consumer loses and shows surviving paths, even
+  when it is nested inside an image. With `--build-history` the estimate
+  counts only jobs leaving the full graph across **all** selected roots.
+- `bst-optimize` ranks eligible edits, then simulates the first ten by
+  default. Use `--all` to match the impact batch. It compares each edit
+  alone and the whole batch. Shared work can disappear only after the
+  last path is removed. Missing timings leave totals unknown.
+- Both JSON reports include `usage.attempts` with per-provider statuses,
+  `usage.eligible` before any limit and `usage.edits` with roles before
+  and after each selected edit. A `build+run` edge always keeps `run`.
+  With no candidates, impact shows an unchanged graph and optimization
+  omits `scenario`.
+
+Trace review is advisory. Successful analysis exits 0. Incompatible
+inputs, explicit removals and `--check` in this mode exit 2. Verify a
+proposed change in a disposable build before editing the project.
 
 ## Planning local builds
 

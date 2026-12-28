@@ -510,6 +510,46 @@
         "estimate": {"$ref": "#/$defs/estimate"}
       }
     },
+    "usageReview": {
+      "type": "object",
+      "required": ["advisory", "consumer", "key", "attempts", "eligible", "edits", "build_inputs"],
+      "properties": {
+        "advisory": {"const": true},
+        "consumer": {"$ref": "#/$defs/elementName"},
+        "key": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "eligible": {"$ref": "#/$defs/names"},
+        "build_inputs": {"$ref": "#/$defs/impactScope"},
+        "attempts": {
+          "type": "array", "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": ["run_id", "exit_code", "attempt", "status", "coverage", "gaps", "unresolved", "providers"],
+            "properties": {
+              "run_id": {"$ref": "#/$defs/bst-trace-v1/properties/run_id"},
+              "exit_code": {"$ref": "#/$defs/bst-trace-v1/properties/exit_code"},
+              "attempt": {"$ref": "#/$defs/traceAttempt/properties/attempt"},
+              "status": {"$ref": "#/$defs/traceAttempt/properties/status"},
+              "coverage": {"$ref": "#/$defs/traceAttempt/properties/coverage"},
+              "gaps": {"$ref": "#/$defs/traceAttempt/properties/gaps"},
+              "unresolved": {"$ref": "#/$defs/traceAttempt/properties/unresolved"},
+              "providers": {"type": "object", "additionalProperties": {"$ref": "#/$defs/usageDependency/properties/status"}}
+            }
+          }
+        },
+        "edits": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["provider", "before", "after"],
+            "properties": {
+              "provider": {"$ref": "#/$defs/elementName"},
+              "before": {"$ref": "#/$defs/edgeTypes"},
+              "after": {"$ref": "#/$defs/roles"}
+            }
+          }
+        }
+      }
+    },
     "impact-simulate": {
       "type": "object",
       "required": [
@@ -527,6 +567,7 @@
         "format_version": {"const": 1},
         "query": {"const": "impact"},
         "mode": {"const": "simulate"},
+        "usage": {"$ref": "#/$defs/usageReview"},
         "scope": {"$ref": "#/$defs/scope"},
         "cache_checked": {"const": false},
         "targets_added": {"$ref": "#/$defs/names"},
@@ -1463,6 +1504,7 @@
       "properties": {
         "format_version": {"const": 1},
         "query": {"const": "optimize"},
+        "usage": {"$ref": "#/$defs/usageReview"},
         "model": {"const": "strict-cold"},
         "targets": {"$ref": "#/$defs/names"},
         "limit": {"type": ["integer", "null"], "minimum": 0},

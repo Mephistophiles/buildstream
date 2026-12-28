@@ -157,6 +157,17 @@ def _delta(old_adj, new_adj, target, scope, changed_edges):
     }, old_names & new_names
 
 
+def build_input_changes(graph, edited, consumer):
+    """Report the local staging delta even if the consumer is nested below a target."""
+    changes = [
+        (edge, kinds, edited.edges.get(edge))
+        for edge, kinds in graph.edges.items()
+        if edge[0] == consumer and kinds != edited.edges.get(edge)
+    ]
+    view, _ = _delta(graph.adjacency(), edited.adjacency(), consumer, "build", changes)
+    return view
+
+
 def _observed_keys(old, new, names):
     changed, unknown = [], []
     for name in sorted(names):
@@ -207,6 +218,11 @@ def compare_impact(old, new, *, targets=None, scope="all", simulated=False):
 
 def removal_impact(graph, *, targets=None, scope="all", remove=(), remove_edges=(), remove_roles=()):
     new = simulate(graph, targets=targets, remove=remove, remove_edges=remove_edges, remove_roles=remove_roles)
+    return simulation_report(graph, new, scope=scope)
+
+
+def simulation_report(graph, new, *, scope="all"):
+    """Report a previously simulated graph, including an empty review batch."""
     result = compare_impact(graph, new, targets=new.targets, scope=scope, simulated=True)
     result["removals"] = {
         "elements": sorted(graph.nodes.keys() - new.nodes.keys()),

@@ -1,5 +1,27 @@
 [
   {
+    "argv": ["bst-impact", "--snapshot", "after.json", "--suggest-build", "app.bst", "--trace", "tool-only.jsonl", "--build-history", "history.json", "--format", "json"],
+    "exit": 0,
+    "expect": {
+      "/usage/advisory": true,
+      "/usage/eligible": ["lib.bst"],
+      "/usage/edits/0/after": ["run"],
+      "/usage/build_inputs/retained/0/path": ["app.bst", "tool.bst", "lib.bst"],
+      "/removals/edges/0/roles": ["build"],
+      "/estimate/serial_seconds": 0
+    }
+  },
+  {
+    "argv": ["bst-optimize", "--snapshot", "after.json", "--suggest-build", "app.bst", "--trace", "tool-only.jsonl", "--format", "json"],
+    "exit": 0,
+    "expect": {
+      "/usage/attempts/0/providers/tool.bst": "observed",
+      "/usage/edits/0/before": ["build", "run"],
+      "/suggestions/edits/0/remaining": ["run"],
+      "/scenario/avoided/count": 0
+    }
+  },
+  {
     "argv": ["bst-usage", "trace.jsonl", "--snapshot", "after.json", "--format", "json"],
     "exit": 0,
     "expect": {

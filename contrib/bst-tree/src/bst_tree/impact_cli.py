@@ -15,6 +15,7 @@
 
 import json
 
+from . import usage_review
 from .adapter import capture
 from .cli_common import command, project_arguments
 from .impact import compare_impact, consumers, has_impact, removal_impact
@@ -28,6 +29,7 @@ def configure_parser(parser):
         "%(prog)s ELEMENT [TARGET ...] [--snapshot FILE] [options]\n"
         "       %(prog)s [TARGET ...] [--snapshot FILE] --remove ELEMENT [options]\n"
         "       %(prog)s [TARGET ...] [--snapshot FILE] --remove-edge FROM TO [options]\n"
+        "       %(prog)s --snapshot FILE --suggest-build CONSUMER --trace JSONL [options]\n"
         "       %(prog)s --compare BEFORE AFTER [options]"
     )
     parser.add_argument("names", nargs="*", help="Element followed by targets, or just targets for simulation")
@@ -58,7 +60,11 @@ def configure_parser(parser):
     parser.add_argument(
         "--check", action="store_true", help="Exit 1 for affected roots, membership or observed key changes"
     )
-    parser.add_argument("--build-history", metavar="FILE", help="Estimate serial work for changed keys in a comparison")
+    parser.add_argument(
+        "--build-history", metavar="FILE", help="Estimate changed key work or avoided cold work in trace review"
+    )
+    parser.add_argument("--suggest-build", metavar="CONSUMER", help="Simulate unobserved build roles with --trace")
+    usage_review.trace_argument(parser)
     project_arguments(parser)
 
 
@@ -79,6 +85,20 @@ def analyze(args):
         pair = args.names
     if (args.snapshot or pair) and (args.directory or args.option):
         raise ValueError("Offline inputs cannot be combined with -C or project options")
+    if args.trace or args.suggest_build is not None:
+        if not args.trace:
+            raise ValueError("--suggest-build requires --trace")
+        usage_review.validate_trace_options(args)
+        from .build_history import read_history
+
+        return usage_review.impact_report(
+            _load(args.snapshot),
+            args.suggest_build,
+            usage_review.streams(args.trace),
+            targets=args.names + args.target,
+            scope=args.scope,
+            history=read_history(args.build_history) if args.build_history else None,
+        )
     if pair:
         if editing or (args.compare and args.names):
             raise ValueError("Use --target with --compare and omit simulated edits and positional elements")
@@ -139,6 +159,8 @@ def render(report):
         lines.extend(f"  - target {n}" for n in report["targets_removed"])
         if not report["targets"]:
             lines.append("No common targets to compare.")
+    if "usage" in report:
+        lines.extend(usage_review.render(report["usage"]))
     for row in report["targets"]:
         lines.append("\n" + row["target"])
         for scope, view in row["scopes"].items():
@@ -168,8 +190,12 @@ def render(report):
     if "estimate" in report:
         from .build_history import render_estimate
 
-        lines.extend(["\nObserved key changes across targets", render_estimate(report["estimate"])])
-    lines.append("\nGraph analysis only. Cache availability and actual builds were not checked.")
+        label = "Avoided cold work across targets" if "usage" in report else "Observed key changes across targets"
+        lines.extend(["\n" + label, render_estimate(report["estimate"])])
+    if "usage" in report:
+        lines.append("\nSimulation only. Cache availability and edited builds were not checked.")
+    else:
+        lines.append("\nGraph analysis only. Cache availability and actual builds were not checked.")
     return "\n".join(lines)
 
 

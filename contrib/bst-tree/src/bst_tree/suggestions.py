@@ -19,7 +19,7 @@ from .costs import Work, rank
 from .traversal import path_to, reachable, walk
 
 
-def select(graph, roots, adjacency, redundant, exclusive, consumer, limit):
+def select(graph, roots, adjacency, redundant, exclusive, consumer, limit, *, eligible=None):
     """Select whole declarations before applying the output limit."""
     candidates = []
     if consumer is None:
@@ -32,7 +32,7 @@ def select(graph, roots, adjacency, redundant, exclusive, consumer, limit):
         # edge, so none of the child's exclusive cold jobs disappear.
         rows = []
         for child, types in adjacency[consumer]:
-            if "build" in types:
+            if "build" in types and (eligible is None or child in eligible):
                 work = exclusive.get(child, Work()) if "run" not in types else Work()
                 rows.append({"from": consumer, "to": child, **work.fields()})
         candidates = [(consumer, row["to"], ["build"]) for row in rank(rows, None)]
@@ -113,4 +113,4 @@ def evaluate(proposal, adjacency, compare):
             for key in ("avoided", "critical_path_saved_seconds", "scheduled_saved_seconds", "rebuild_avoided")
             if key in individual
         }
-    return combined
+    return edited, combined

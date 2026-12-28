@@ -18,7 +18,7 @@ import shlex
 
 from bst_tools_core.cli import positive_int
 
-from . import suggestions
+from . import suggestions, usage_review
 from .adapter import capture
 from .build_history import estimate, read_history
 from .cli_common import command, project_arguments
@@ -107,11 +107,14 @@ def optimize(
     jobs=None,
     suggest=False,
     suggest_build=None,
+    traces=None,
 ):
     roots = sorted(set(targets or graph.targets))
     missing = set(roots) - graph.nodes.keys()
     if missing:
         raise ValueError("Unknown targets: " + ", ".join(sorted(missing)))
+    if traces is not None and not suggest_build:
+        raise ValueError("Trace review requires --suggest-build CONSUMER")
     manual = bool(remove or remove_edges or remove_roles)
     automatic = suggest or suggest_build is not None
     if automatic and manual:
@@ -191,9 +194,17 @@ def optimize(
     if not (manual or automatic):
         return report
     if automatic:
-        proposal = suggestions.select(graph, roots, adjacency, removable, exclusive, suggest_build, limit)
+        eligible = None
+        if traces is not None:
+            report["usage"] = usage_review.collect(graph, suggest_build, traces)
+            eligible = set(report["usage"]["eligible"])
+        proposal = suggestions.select(
+            graph, roots, adjacency, removable, exclusive, suggest_build, limit, eligible=eligible
+        )
         report["suggestions"] = proposal
         if not proposal["edits"]:
+            if traces is not None:
+                usage_review.effects(report["usage"], graph, graph)
             return report
     before = _cold_plan(graph, roots, history, jobs)
 
@@ -202,7 +213,9 @@ def optimize(
         return edited, _scenario(graph, edited, before, costs, history, jobs, explain, affected)
 
     if automatic:
-        report["scenario"] = suggestions.evaluate(proposal, adjacency, compare)
+        edited, report["scenario"] = suggestions.evaluate(proposal, adjacency, compare)
+        if traces is not None:
+            usage_review.effects(report["usage"], graph, edited)
     else:
         _, report["scenario"] = compare(remove_roles)
     return report
@@ -283,6 +296,9 @@ def render(report):
         lines.append("  Rebuild   " + ", ".join(row["elements"]))
         if row["missing"]:
             lines.append("  No history   " + ", ".join(row["missing"]))
+    if "usage" in report:
+        lines.append("")
+        lines.extend(usage_review.render(report["usage"]))
     if "suggestions" in report:
         lines.extend(_render_suggestions(report["suggestions"]))
     if "scenario" in report:
@@ -358,6 +374,7 @@ def configure(parser):
     source = parser.add_mutually_exclusive_group()
     source.add_argument("--snapshot", metavar="FILE", help="Read a graph offline (- for stdin)")
     source.add_argument("--series", nargs="+", metavar="FILE", help="Compare consecutive snapshots, oldest first")
+    usage_review.trace_argument(parser)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--suggest", action="store_true", help="Suggest edits preserving all dependency roles")
     mode.add_argument(
@@ -388,6 +405,8 @@ def configure(parser):
 
 
 def run(args):
+    if args.trace:
+        usage_review.validate_trace_options(args)
     targets = list(dict.fromkeys(args.targets + args.target))
     if (args.snapshot or args.series) and (args.directory or args.option):
         raise ValueError("Offline inputs cannot be combined with live project options")
@@ -430,6 +449,7 @@ def run(args):
             jobs=args.jobs,
             suggest=args.suggest,
             suggest_build=args.suggest_build,
+            traces=usage_review.streams(args.trace) if args.trace else None,
             **options,
         )
         display = render

@@ -75,9 +75,11 @@ positive witnesses and keep negative recommendations disabled.
 - [ ] Distinguish tool execution, header reads, probes, integration effects,
   unobserved inputs and unknown ownership. Explain transitive inputs and
   overlaps with actual staging evidence.
-- [ ] Feed eligible candidates to `bst-optimize` and `bst-impact`. Show lost
-  inputs, surviving paths, role changes and predicted savings. Offer advisory
-  baseline findings in `bst-lint` only with comparable coverage.
+- [x] Feed [trace candidates](README.md#simulating-unobserved-build-roles)
+  to `bst-optimize` and `bst-impact`. Intersect attempts before ranking.
+  Show lost inputs, surviving paths, role changes and predicted savings.
+- [ ] Offer advisory baseline findings in `bst-lint` only with comparable
+  coverage.
 
 **Done when** the fixture identifies a deliberately unused input and
 preserves a header-only provider, a generator, a transitive runtime input
