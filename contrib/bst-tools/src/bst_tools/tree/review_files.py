@@ -18,8 +18,8 @@ import json
 from threading import Event
 from typing import ClassVar
 
-from bst_tools.artifacts import Artifact
-from bst_tools.core.archive import archive_text_diff, compare_entries
+from bst_tools.diff.artifacts import ArtifactComparison
+from bst_tools.core.process import Cancelled
 from bst_tools.core.ui import diff_text
 from rich.text import Text
 from textual import on
@@ -27,6 +27,7 @@ from textual.binding import Binding
 from textual.screen import Screen
 from textual.widgets import DataTable, Footer, Input, RichLog, Static
 
+from .review_bindings import TreePair
 from .result_table import ResultTable, compact_name
 
 
@@ -40,6 +41,10 @@ class ArtifactScreen(Screen):
         ("escape", "back", "Back"),
         ("slash", "search", "Search"),
         Binding("enter", "preview", "Preview", priority=True),
+        ("a", "analyze('abidiff')", "ABI"),
+        ("b", "analyze('bloaty')", "Size"),
+        ("d", "analyze('diffoscope')", "File detail"),
+        Binding("D", "analyze('diffoscope', True)", "Archive detail", key_display="Shift+D"),
         ("v", "details", "Scroll details"),
         ("q", "quit", "Quit"),
         Binding("j", "row(1)", "Down", show=False),
@@ -50,7 +55,8 @@ class ArtifactScreen(Screen):
         super().__init__()
         self.heading = f"{target} · {scope} · {name}"
         self.attachment = attachment
-        self.archives = None
+        self.session = None
+        self.busy = False
         self.cancelled = Event()
         self.report = None
         self.rows = []
@@ -72,41 +78,70 @@ class ArtifactScreen(Screen):
             self.report = self.attachment
             self.populate()
         else:
-            self.query_one(RichLog).write("Reading local archives…")
-            self.run_worker(self.load_archives())
+            pair = self.attachment
+            if isinstance(pair, TreePair):
+                self.session = ArtifactComparison(
+                    pair.before,
+                    pair.after,
+                    cas_trees=True,
+                    cas_options={"directory": pair.directory, "database": pair.database},
+                )
+            else:
+                self.session = ArtifactComparison(*pair, archives=True)
+            self.cancelled = self.session.cancelled
+            self.query_one(RichLog).write("Reading local artifact files…")
+            self.run_worker(self.load_artifacts())
 
     def compare(self):
-        self.archives = [Artifact.from_archive(path, cancelled=self.cancelled) for path in self.attachment]
-        old, new = self.archives
-        return {"changes": compare_entries(old.entries, new.entries)}
+        self.session.load()
+        return self.session.report()
 
-    async def load_archives(self):
+    async def load_artifacts(self):
         try:
-            self.report = await asyncio.to_thread(self.compare)
+            report = await asyncio.to_thread(self.compare)
             if not self.cancelled.is_set():
+                self.report = report
                 self.populate()
         except (OSError, ValueError) as exc:
             if not self.cancelled.is_set():
                 self.query_one(RichLog).write("Artifact comparison failed: " + str(exc))
 
-    def on_unmount(self):
+    def close_session(self):
         self.ready = False
-        self.cancelled.set()
+        if self.session is not None:
+            self.session.close()
+        else:
+            self.cancelled.set()
+
+    def on_unmount(self):
+        self.close_session()
 
     def check_action(self, action, parameters):
         if isinstance(self.focused, Input) and action != "back":
+            return False
+        if action == "analyze":
+            if self.busy or not self.ready or self.session is None:
+                return False
+            if len(parameters) > 1:
+                return self.session.cas_options is None
+            return bool(self.current and self.session.pair(self.current["path"], elf=parameters[0] != "diffoscope"))
+        if action == "preview" and self.busy:
             return False
         if action in ("row", "preview") and not isinstance(self.focused, DataTable):
             return False
         return super().check_action(action, parameters)
 
     def action_back(self):
-        if isinstance(self.focused, (Input, RichLog)):
+        if self.busy:
+            self.close_session()
+            self.dismiss()
+        elif isinstance(self.focused, (Input, RichLog)):
             self.query_one(ResultTable).focus()
         else:
             self.dismiss()
 
     def action_quit(self):
+        self.close_session()
         self.app.exit()
 
     def action_search(self):
@@ -146,6 +181,7 @@ class ArtifactScreen(Screen):
         if record is not None and record is self.current:
             return
         self.current = record
+        self.refresh_bindings()
         log = self.query_one(RichLog)
         log.clear()
         if record is None:
@@ -164,25 +200,52 @@ class ArtifactScreen(Screen):
             saved = self.report.get("text_diffs", {}).get(path)
             if saved:
                 log.write(diff_text(saved))
-            elif self.archives:
+            elif self.session:
                 log.write("Enter for a text diff")
         for analysis in self.report.get("analyses", []):
             if analysis.get("path") is None or (record and analysis.get("path") == record["path"]):
                 log.write(json.dumps(analysis, sort_keys=True, indent=2, ensure_ascii=False))
         log.scroll_home(animate=False)
 
+    def action_analyze(self, tool, whole=False):
+        parameters = (tool, True) if whole else (tool,)
+        if not self.check_action("analyze", parameters):
+            return
+        path = None if whole else self.current["path"]
+        self.busy = True
+        self.refresh_bindings()
+        self.query_one(RichLog).write(f"Running {tool}… Esc cancels and returns to the review.")
+        self.run_worker(self.analyze(tool, path))
+
+    async def analyze(self, tool, path):
+        try:
+            await asyncio.to_thread(self.session.analyze, tool, path)
+            if self.ready:
+                self.report["analyses"] = list(self.session.analyses.values())
+                self.current = None
+                self.show_file()
+        except Cancelled:
+            pass
+        except (OSError, ValueError) as exc:
+            if self.ready:
+                self.query_one(RichLog).write(f"{tool} failed: {exc}")
+        finally:
+            self.busy = False
+            if self.ready:
+                self.refresh_bindings()
+
     def action_preview(self):
-        if self.current and self.archives:
+        if self.current and self.session:
             self.run_worker(self.preview(self.current), exclusive=True, group="preview")
         else:
             self.action_details()
 
     async def preview(self, record):
         try:
-            text = await asyncio.to_thread(archive_text_diff, self.archives, record["path"])
+            text = await asyncio.to_thread(self.session.text_diff, record["path"])
         except (OSError, ValueError) as exc:
             text = "Cannot read preview: " + str(exc)
-        if self.ready and self.current is record:
+        if self.ready and not self.busy and self.current is record:
             log = self.query_one(RichLog)
             log.clear()
             log.write(Text(record["path"], style="bold"))

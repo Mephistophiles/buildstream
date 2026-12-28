@@ -5,8 +5,8 @@ for delivered features and the [architecture review](ARCHITECTURE.md) for
 the evidence behind this plan. Checked items have shipped on the branch.
 
 P21 delivers a single wheel with 32 standalone executables and the supported
-Python API. P22 shares artifact access across commands. P23 and P24 connect
-analyses and align CLI options while preserving existing scripts.
+Python API. P22 shares artifact access across commands. P23 integrates ELF,
+SBOM, usage and artifact review. P24 aligns the CLI and wrappers.
 
 | Order | Outcome | Depends on |
 | --- | --- | --- |
@@ -18,7 +18,7 @@ analyses and align CLI options while preserving existing scripts.
 | P20 · complete | Bound offline reads and reduce repeated graph work | Independent, apply reader limits before large trace imports |
 | P21 · complete | Consolidate seven distributions into `contrib/bst-tools` | P19 import checks and P20 baselines |
 | P22 · complete | Share inventory, ownership and CAS reads | P21 |
-| P23 · integrated analysis | Connect ELF, SBOM, usage and artifact review | P22 |
+| P23 · complete | Connect ELF, SBOM, usage and artifact review | P22 |
 | P24 · CLI consistency | Align options and retire redundant wrappers safely | P21–P23 |
 
 Keep [standalone commands](README.md#commands), [API v1](API.md), existing
@@ -187,16 +187,20 @@ checkout behavior and limits of CAS metadata.
 
 ## P23 — Connect related analyses
 
-- [ ] Let `bst-sbom` call the ELF analyzer directly on the same inventory.
+- [x] Let `bst-sbom` call the ELF analyzer directly on the same inventory.
   Keep `--elf` replay, loader profiles, root-specific resolution and explicit
   coverage when ELF analysis is absent.
-- [ ] Share owner lookup between `bst-blame` and `bst-usage`. Retain staging
+- [x] Share owner lookup between `bst-blame` and `bst-usage`. Retain staging
   order, ambiguous providers and trace coverage when reasoning about use.
-- [ ] Let `bst-review` compare artifacts through the `bst-diff` library.
+- [x] Let `bst-review` compare artifacts through the `bst-diff` library.
   Keep saved reports and cancellation of optional external analyzers.
 
-**Done when** direct calls and saved-report replay agree on the same fixtures,
-including unresolved libraries, overlapping paths and partial evidence.
+**Verified** — [ELF and SBOM](tests/elf/test_cli.py) agree for direct and
+saved analysis, including multiple images, missing libraries, restricted roots
+and unreadable ELF files. [Ownership tests](tests/tree/test_usage.py) cover
+late overlaps, repeated stages and incomplete traces. [Review tests](tests/tree/test_review.py)
+cover saved reports, on-demand analyzers and cancellation. [CAS review](tests/cas/test_artifacts.py)
+uses explicit files-tree digests without resolving a live owner.
 
 ## P24 — Consistent CLI and wrapper migration
 

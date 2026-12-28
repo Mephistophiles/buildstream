@@ -261,3 +261,19 @@ def test_transformation_cycle_and_partial_inventory(evidence):
         analyze(image, elf=stream(report))
     report["coverage"]["complete"] = False
     assert analyze(image, elf=stream(report))["coverage"]["unaudited"] == ["/usr/lib/plugin.so"]
+
+
+def test_direct_elf_mode_requires_image_and_explicit_opt_in(evidence, capsys):
+    from bst_tools.tree.sbom_cli import main as sbom
+
+    image, _, _, _ = evidence
+    for args in (
+        ["--image", str(image), "--analyze-elf", "--elf", "-"],
+        ["--image", str(image), "--elf-root", "/bin/x"],
+        ["--image", str(image), "--profile", "profile.json"],
+        ["--report", "sample", "saved.json", "--analyze-elf"],
+    ):
+        assert sbom(args) == 2
+        assert "--analyze-elf" in capsys.readouterr().err
+    assert sbom(["--image", str(image)]) == 0
+    assert "ELF analysis absent" in capsys.readouterr().out

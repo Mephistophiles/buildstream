@@ -20,7 +20,15 @@ from pathlib import Path
 SOURCE = Path(__file__).resolve().parents[2] / "src/bst_tools"
 
 
-def test_application_packages_do_not_import_each_other():
+# Only these headless library interfaces cross application boundaries.
+SERVICES = {
+    "tree/sbom.py": "bst_tools.elf.analysis.",
+    "tree/sbom_cli.py": "bst_tools.elf.analysis.",
+    "tree/review_files.py": "bst_tools.diff.artifacts.",
+}
+
+
+def test_application_packages_only_import_declared_services():
     domains = {"tree", "diff", "elf", "blame", "grep", "cas", "core"}
     for domain in domains | {"artifacts"}:
         paths = list((SOURCE / domain).rglob("*.py"))
@@ -48,6 +56,9 @@ def test_application_packages_do_not_import_each_other():
                     root, _, rest = name.partition(".")
                     assert root != "bst_tree", (path, name)
                     if root == "bst_tools" and rest:
+                        service = SERVICES.get(path.relative_to(SOURCE).as_posix())
+                        if service and name.startswith(service):
+                            continue
                         assert rest.split(".")[0] in permitted, (path, name)
 
 

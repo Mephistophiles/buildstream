@@ -33,8 +33,8 @@ EXEC = dict(OPEN, path="/bin/generator", operation="execve")
 UNUSED = dict(LIB, provider="extra.bst", artifact="demo/extra/" + "d" * 64, paths=["/include/extra.h"])
 
 
-def report(*events, stats=STATS, end=END, **kwargs):
-    rows = (HEADER, *events, stats, end)
+def report(*events, stats=STATS, end=END, header=HEADER, **kwargs):
+    rows = (header, *events, stats, end)
     return analyze(io.BytesIO(b"".join(map(encode, rows))), **kwargs)
 
 
@@ -157,3 +157,44 @@ def test_bad_queries_do_not_emit_partial_reports(options, capsys):
     assert main([str(DATA / "trace.jsonl"), *options]) == 2
     output = capsys.readouterr()
     assert output.err and not output.out
+
+
+def test_staging_order_overlaps_and_coverage_survive_filtering(tmp_path):
+    import tarfile
+    from bst_tools.blame.index import collect
+
+    path = OPEN["path"]
+    stages = [dict(event, paths=[path]) for event in (TOOL, UNUSED, LIB)]
+    archives = {}
+    for stage in stages:
+        owner = stage["provider"]
+        archive = tmp_path / owner
+        with tarfile.open(archive, "w") as bundle:
+            bundle.addfile(tarfile.TarInfo(path.lstrip("/")))
+        archives[owner] = archive
+    index, coverage = collect(None, None, path, archives=archives)
+    assert coverage["complete"]
+    owners = {item["element"] for item in index[path]}
+    events = (START, stages[0], stages[0], ACTION, OPEN, *stages[1:], OPEN, dict(OPEN, operation="read"), FINISH)
+    header = dict(HEADER, observer="file-access")
+    result = report(*events, filename=path, header=header, stats=dict(STATS, dropped=2))
+    (item,) = result["attempts"]
+    assert owners == set(providers(result)) == {"extra.bst", "lib.bst", "tool.bst"}
+    assert [s["provider"] for s in item["staged_owners"]] == ["tool.bst", "tool.bst", "extra.bst", "lib.bst"]
+    assert [s["after_action"] for s in item["staged_owners"]] == [0, 0, 1, 1]
+    assert item["coverage"] == "partial" and "event-loss" in item["gaps"]
+    assert item["ambiguous"][0]["provider"] is None and item["ambiguous_files"][0]["provider"] is None
+    assert providers(result)["tool.bst"]["inputs"] == [
+        dict(action=1, operation="openat", path=path, provider="tool.bst", artifact=TOOL["artifact"])
+    ]
+    assert providers(result)["lib.bst"]["status"] == "unknown"
+    filtered = report(*events, filename=path, header=header, provider="extra.bst")
+    assert set(providers(filtered)) == {"extra.bst"}
+    assert filtered["attempts"][0]["staged_owners"] == item["staged_owners"]
+    assert "staged after action 1" in render(filtered)
+
+
+def test_same_provider_different_artifact_remains_ambiguous():
+    result = report(START, LIB, dict(LIB, artifact="demo/lib/other"), ACTION, OPEN, FINISH, filename=OPEN["path"])
+    assert result["attempts"][0]["ambiguous"][0]["artifact"] is None
+    assert "overlapping-path" in providers(result)["lib.bst"]["reasons"]

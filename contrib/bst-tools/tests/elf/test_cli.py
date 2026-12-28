@@ -13,8 +13,6 @@
 #
 import io
 import json
-import os
-from pathlib import Path
 import shutil
 import subprocess
 import tarfile
@@ -22,8 +20,6 @@ import tarfile
 import pytest
 from bst_tools.elf.archive import scan
 from bst_tools.elf.cli import main
-from bst_tools.elf.elf import read_elf
-from bst_tools.core.process import CommandRunner
 
 
 def build_archives(tmp_path):
@@ -182,3 +178,90 @@ def test_live_config_library_path_resolves_real_elf(tmp_path, monkeypatch, capsy
     # Offline input must not query BuildStream or inherit host/project paths.
     assert main(['--archive', 'product', str(archive), '--path', '/bin/app', '--json', '--check']) == 1
     assert json.loads(capsys.readouterr().out)['profile']['library_path'] == []
+
+
+@pytest.mark.parametrize("case", ["missing", "resolved", "partial", "restricted"])
+def test_sbom_reuses_one_inventory_and_matches_replay(tmp_path, capsys, monkeypatch, case):
+    from bst_tools.core.archive import Archive
+    from bst_tools.tree.sbom_cli import main as sbom
+
+    build_archives(tmp_path)
+    image = tmp_path / "image.tar"
+    with tarfile.open(image, "w") as tar:
+        tar.add(tmp_path / "app", arcname="bin/app")
+        if case != "missing":
+            tar.add(tmp_path / "libanswer.so", arcname="custom/answer.so.1")
+            link = tarfile.TarInfo("custom/libanswer.so")
+            link.type = tarfile.SYMTYPE
+            link.linkname = "answer.so.1"
+            tar.addfile(link)
+        if case == "partial":
+            bad = tarfile.TarInfo("bad")
+            bad.size = 4
+            tar.addfile(bad, io.BytesIO(b"\x7fELF"))
+    profile = tmp_path / "loader.json"
+    profile.write_text(json.dumps({"default_dirs": [], "inherit_rpath": False}))
+    options = ["--profile", str(profile), "--library-path", "/custom"]
+    if case == "restricted":
+        options.extend(["--path", "/bin/app"])
+    expected = 2 if case == "partial" else 0
+    assert main(["--archive", "final", str(image), "--json", *options]) == expected
+    saved = tmp_path / "elf.json"
+    saved.write_text(capsys.readouterr().out)
+    args = ["--image", str(image), "--format", "json"]
+    assert sbom([*args, "--elf", str(saved)]) == 0
+    replayed = json.loads(capsys.readouterr().out)
+    scans = []
+    original = Archive.scan
+
+    def scan_once(self, **kwargs):
+        scans.append(self.path)
+        return original(self, **kwargs)
+
+    monkeypatch.setattr(Archive, "scan", scan_once)
+    assert sbom([*args, "--analyze-elf", "--elf-owner", "final", *options]) == 0
+    direct = json.loads(capsys.readouterr().out)
+    assert direct == replayed and scans == [image]
+    assert direct["profile"]["library_path"] == ["/custom"]
+    assert direct["coverage"]["elf"]["complete"] == (case != "partial")
+    requirement, = direct["requirements"]
+    assert requirement["root"] == "/bin/app"
+    if case == "missing":
+        assert requirement["status"] == "missing"
+        assert direct["coverage"]["unresolved"] == 1
+    else:
+        assert requirement["candidates"] == [{"path": "/custom/answer.so.1", "links": ["/custom/libanswer.so"]}]
+    if case == "restricted":
+        assert direct["coverage"]["unaudited"] == ["/custom/answer.so.1"]
+    if case == "partial":
+        assert direct["coverage"]["unaudited"] == ["/bad"]
+        assert direct["coverage"]["elf"]["errors"][0]["path"] == "/bad"
+    if case == "resolved":
+        baseline = tmp_path / "baseline.json"
+        baseline.write_text(json.dumps(replayed))
+        assert sbom([*args, "--analyze-elf", *options, "--baseline", str(baseline), "--check"]) == 0
+        assert json.loads(capsys.readouterr().out)["comparison"]["requirements"]["new_unresolved"] == []
+
+
+def test_sbom_multi_image_direct_and_replay(tmp_path, capsys):
+    from bst_tools.tree.sbom_cli import main as sbom
+
+    build_archives(tmp_path)
+    images = [tmp_path / "app.tar", tmp_path / "complete.tar"]
+    with tarfile.open(images[1], "w") as tar:
+        tar.add(tmp_path / "app", arcname="bin/app")
+        tar.add(tmp_path / "libanswer.so", arcname="lib/libanswer.so")
+    flags = ["--format", "json", "--needed", "libanswer.so"]
+    reports = []
+    for image in images:
+        assert main(["--archive", "image.bst", str(image), "--json"]) == 0
+        saved = image.with_suffix(".json")
+        saved.write_text(capsys.readouterr().out)
+        flags += ["--image", str(image)]
+        reports += ["--elf", str(saved)]
+    assert sbom([*flags, "--analyze-elf"]) == 0
+    direct = json.loads(capsys.readouterr().out)
+    assert sbom([*flags, *reports]) == 0
+    assert direct == json.loads(capsys.readouterr().out)
+    statuses = {row["name"]: row["matches"][0]["status"] for row in direct["images"]}
+    assert statuses == {str(images[0]): "missing", str(images[1]): "resolved"}

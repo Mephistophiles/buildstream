@@ -21,6 +21,7 @@ from collections import Counter, defaultdict, deque
 from graphlib import CycleError, TopologicalSorter
 
 from bst_tools.artifacts import Artifact
+from bst_tools.elf.analysis import analyze_image
 from bst_tools.core.paths import normalize_path
 
 from .link_map import bounded, contributions, digest
@@ -28,8 +29,7 @@ from .link_script import match_dynamic
 from .trace import replay
 
 
-def inventory(image, *, include_sha1=False):
-    archive = Artifact.from_archive(image, include_sha1=include_sha1)
+def inventory(archive):
     files = {}
     for name, entry in sorted(archive.entries.items()):
         if entry["type"] == "directory":
@@ -82,9 +82,8 @@ def _provider(candidate, index, files, searched):
     return {"path": path, "links": links}
 
 
-def elf_evidence(files, stream):
+def elf_evidence(files, data):
     """Use one final image report. Keep resolution contexts scoped to their original roots."""
-    data = json.loads(bounded(stream))
     if (
         not isinstance(data, dict)
         or type(data.get("format_version")) is not int
@@ -317,6 +316,8 @@ def analyze(
     image,
     *,
     elf=None,
+    elf_options=None,
+    elf_owner="image.bst",
     links=(),
     archives=(),
     lto=(),
@@ -334,13 +335,18 @@ def analyze(
         raise ValueError("Supply one lowercase SHA-256 digest or one image path")
     if filename is not None:
         filename = normalize_path(filename)
-    files = inventory(image, include_sha1=include_sha1)
+    if elf is not None and elf_options is not None:
+        raise ValueError("Choose either --analyze-elf or --elf")
+    artifact = Artifact.from_archive(image, elf_owner, include_sha1=include_sha1)
+    files = inventory(artifact)
     requirements, roots, profile, coverage = [], set(), None, None
-    if elf is not None:
+    if elf is not None or elf_options is not None:
         try:
-            requirements, roots, profile, coverage = elf_evidence(files, elf)
+            data = json.loads(bounded(elf)) if elf is not None else analyze_image(artifact, **elf_options)
+            requirements, roots, profile, coverage = elf_evidence(files, data)
         except (KeyError, TypeError, IndexError, RecursionError) as exc:
             raise ValueError("Malformed bst-elf evidence") from exc
+    del artifact  # Release tar member offsets before loading link maps and traces.
     requirements = _dependencies(requirements)
     members, evidence = contributions(links, archives, lto, scripts)
     transformations = transform_graph((kind, digest(src), digest(dst)) for kind, src, dst in transforms)

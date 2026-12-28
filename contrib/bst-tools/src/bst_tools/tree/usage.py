@@ -20,24 +20,31 @@ from .traversal import path_to, walk
 
 
 class _Staging:
-    """Collect exceptions while replay still has the previous path owner."""
+    """Record conflicts and the ordered staging history of the requested path."""
 
     def __init__(self, filename):
         self.filename = filename
         self.matches = defaultdict(set)
+        self.history = defaultdict(list)
         self.uncertain = defaultdict(lambda: defaultdict(set))
 
-    def stage(self, item, path, candidate, previous):
+    def stage(self, item, path, candidate, first):
         index = item["attempt"]
-        provider = candidate[0]
+        provider = candidate.element
         if path == self.filename:
             self.matches[index].add(provider)
+            self.history[index].append(
+                {
+                    "provider": provider,
+                    "artifact": candidate.artifact,
+                    "after_action": len(item["actions"]),
+                }
+            )
         if item["actions"]:
             self.uncertain[index][provider].add("late-stage")
-        if previous is not None and candidate != previous:
+        if candidate != first:
             self.uncertain[index][provider].add("overlapping-path")
-            if previous[0] is not None:
-                self.uncertain[index][previous[0]].add("overlapping-path")
+            self.uncertain[index][first.element].add("overlapping-path")
 
 
 def _routes(adjacency, consumer, staged):
@@ -172,6 +179,8 @@ def analyze(
                 for field in ("inputs", "file_events"):
                     row[field] = [event for event in row[field] if event["path"] == filename]
             rows.append(row)
+        if filename is not None:
+            item["staged_owners"] = staging.history[index]
         item["action_count"] = len(item["actions"])
         item["dependencies"] = rows
         item["ambiguous"] = [
@@ -206,6 +215,8 @@ def render(report):
             continue
         gaps = ", ".join(item["gaps"]) or "selected syscalls only"
         lines.append(f"#{item['attempt']} {item['element']}   {item['status']}   coverage {item['coverage']} ({gaps})")
+        for stage in item.get("staged_owners", ()):
+            lines.append(f"  staged after action {stage['after_action']}   {stage['provider']}   {stage['artifact']!r}")
         for row in item["dependencies"]:
             role = "+".join(row["roles"]) or ("transitive" if row["path"] else "staged")
             reasons = ", ".join(row["reasons"])

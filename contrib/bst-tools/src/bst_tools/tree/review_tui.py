@@ -22,6 +22,7 @@ from textual.binding import Binding
 from textual.containers import Horizontal
 from textual.widgets import DataTable, Input, RichLog, Select, Static, Tabs
 
+from .review_bindings import TreePair
 from .diff_tui import DiffExplorer, word_diff_text
 from .explain import overview, unified
 from .input_diff import input_changes, location, render_inputs
@@ -306,12 +307,14 @@ class ReviewApp(DiffExplorer):
             attachment = self.artifacts.get(name)
             if attachment is None:
                 log.write(
-                    "No artifact pair attached. Pass --artifact-report ELEMENT REPORT.json or --archives ELEMENT BEFORE.tar AFTER.tar. A cache key alone does not describe file changes."
+                    "No artifact pair attached. Pass --artifact-report ELEMENT REPORT.json, --archives ELEMENT BEFORE.tar AFTER.tar or --cas-trees ELEMENT OLD_DIGEST NEW_DIGEST. A cache key alone does not describe file changes."
                 )
             else:
                 log.write("Press a to inspect file changes. The element binding is supplied by the reviewer.")
                 if isinstance(attachment, dict):
                     log.write(f"{len(attachment['changes'])} reported files")
+                elif isinstance(attachment, TreePair):
+                    log.write(f"Local CAS   {attachment.before} → {attachment.after}")
                 else:
                     log.write(" → ".join(attachment))
         log.scroll_home(animate=False)

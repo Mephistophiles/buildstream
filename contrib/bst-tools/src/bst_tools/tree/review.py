@@ -13,7 +13,6 @@
 #
 """Offline review entry point and explicit artifact bindings. No UI imports at startup."""
 
-import json
 from pathlib import Path
 
 from bst_tools.core.cli import positive_int
@@ -24,6 +23,7 @@ from .cache_audit import audit
 from .cli_common import command, planning_arguments
 from .diff_cli import require_terminal, snapshots
 from .model import read_snapshot, snapshot_window
+from .review_bindings import attachments, read_report as read_report
 from .traversal import SCOPES
 
 
@@ -55,6 +55,12 @@ def configure(parser):
         help="Attach a saved bst-diff JSON report to one exact element (repeatable)",
     )
     parser.add_argument(
+        "--cas-trees", nargs=3, action="append", default=[], metavar=("ELEMENT", "OLD_DIGEST", "NEW_DIGEST"),
+        help="Compare two exact local files-tree HASH/SIZE digests on demand (repeatable)",
+    )
+    parser.add_argument("--cas-directory", help="Local CAS directory for --cas-trees")
+    parser.add_argument("--cas-index", help="Derived index outside the CAS for --cas-trees")
+    parser.add_argument(
         "--archives",
         metavar=("ELEMENT", "BEFORE.tar", "AFTER.tar"),
         nargs=3,
@@ -62,54 +68,6 @@ def configure(parser):
         default=[],
         help="Compare local artifacts on demand (repeatable)",
     )
-
-
-def read_report(path):
-    data = json.loads(Path(path).read_text(encoding="utf-8"))
-    if (
-        not isinstance(data, dict)
-        or type(data.get("format_version")) is not int
-        or data["format_version"] != 1
-        or data.get("comparison") != "artifacts"
-        or not isinstance(data.get("changes"), list)
-    ):
-        raise ValueError(f"Expected a bst-diff v1 artifact report in {path}")
-    seen = set()
-    for item in data["changes"]:
-        if (
-            not isinstance(item, dict)
-            or not isinstance(item.get("path"), str)
-            or not item["path"]
-            or item["path"] in seen
-            or item.get("change") not in ("added", "removed", "modified", "unchanged")
-            or not all(k in item and (item[k] is None or isinstance(item[k], dict)) for k in ("old", "new"))
-        ):
-            raise ValueError(f"Invalid or duplicate file change in {path}")
-        seen.add(item["path"])
-    previews = data.get("text_diffs", {})
-    analyses = data.get("analyses", [])
-    if (
-        not isinstance(previews, dict)
-        or not all(isinstance(v, str) for v in previews.values())
-        or not isinstance(analyses, list)
-        or not all(isinstance(a, dict) for a in analyses)
-    ):
-        raise ValueError(f"Invalid artifact analyses or text diffs in {path}")
-    return data
-
-
-def attachments(args, names):
-    result = {}
-    for name, *paths in args.artifact_report + args.archives:
-        if name not in names or name in result:
-            raise ValueError(f"Unknown or duplicate artifact element: {name}")
-        if len(paths) == 1:
-            result[name] = read_report(paths[0])
-        else:
-            if any(not Path(p).is_file() for p in paths):
-                raise ValueError(f"Expected two local archive files for {name}")
-            result[name] = tuple(paths)
-    return result
 
 
 class ReviewSeries:
@@ -153,8 +111,10 @@ class ReviewSeries:
 
 def run(args):
     require_terminal(args)
+    if (args.cas_directory or args.cas_index) and not args.cas_trees:
+        raise ValueError("CAS options require --cas-trees ELEMENT OLD_DIGEST NEW_DIGEST")
     if args.runs:
-        if args.old or args.new or args.actual or args.archives or args.artifact_report:
+        if args.old or args.new or args.actual or args.archives or args.artifact_report or args.cas_trees:
             raise ValueError("--run supplies its own comparison and logs. Attach artifacts in two-snapshot mode.")
     elif not args.old or not args.new or args.days:
         raise ValueError("Supply BEFORE AFTER or --run SNAPSHOT LOG pairs. --days requires --run.")

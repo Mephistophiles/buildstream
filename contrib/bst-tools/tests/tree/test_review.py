@@ -13,6 +13,7 @@
 #
 import io
 import json
+from pathlib import Path
 import sys
 import tarfile
 
@@ -256,3 +257,89 @@ def test_review_plan_cli(tmp_path, monkeypatch):
     (app,) = launched
     assert app.plan_targets == ["app.bst"] and app.planning["deps"] == "none"
     assert app.planning["cold"] and app.build_log["session"] == "success"
+
+
+def archive_pair(tmp_path):
+    files = []
+    for side in ("old", "new"):
+        archive = tmp_path / (side + ".tar")
+        with tarfile.open(archive, "w") as tar:
+            info = tarfile.TarInfo("lib/demo.so")
+            content = b"\x7fELF" + side.encode()
+            info.size = len(content)
+            tar.addfile(info, io.BytesIO(content))
+        files.append(str(archive))
+    return tuple(files)
+
+
+async def test_review_uses_diff_session_and_never_reruns_saved_analyses(tmp_path, monkeypatch, capsys):
+    from bst_tools.diff.cli import main as artifact_diff
+
+    files = archive_pair(tmp_path)
+    for tool in ("abidiff", "bloaty", "diffoscope"):
+        executable = tmp_path / tool
+        executable.write_text("#!/bin/sh\necho ran-" + tool + "\n")
+        executable.chmod(0o755)
+    monkeypatch.setenv("PATH", str(tmp_path))
+    assert artifact_diff([*files, "--archives", "--format", "json"]) == 0
+    expected = json.loads(capsys.readouterr().out)
+    app = ReviewApp(*pair(), artifacts={"app.bst": files})
+    async with app.run_test() as pilot:
+        await pilot.press("a")
+        await app.workers.wait_for_complete()
+        screen = app.screen
+        assert screen.report["changes"] == expected["changes"]
+        assert screen.report["providers"] == expected["providers"]
+        for key, tool in (("a", "abidiff"), ("b", "bloaty"), ("d", "diffoscope"), ("D", "diffoscope")):
+            await pilot.press(key)
+            await app.workers.wait_for_complete()
+            await pilot.pause()
+            assert "ran-" + tool in detail(app)
+        saved = screen.report
+        assert [row["path"] for row in saved["analyses"]] == ["lib/demo.so"] * 3 + [None]
+        await pilot.press("escape")
+        await pilot.pause()
+        assert not screen.session.root.exists()
+
+    path = tmp_path / "report.json"
+    path.write_text(json.dumps(saved))
+    for file in files:
+        Path(file).unlink()
+    app = ReviewApp(*pair(), artifacts={"app.bst": read_report(path)})
+    async with app.run_test() as pilot:
+        await pilot.press("a")
+        await pilot.pause()
+        screen = app.screen
+        assert screen.session is None and "ran-abidiff" in detail(app)
+        assert not screen.check_action("analyze", ("diffoscope",))
+        await pilot.press("d", "D")
+        assert app.screen is screen and screen.report == saved
+
+
+async def test_review_cancel_analyzer_reaps_process_and_removes_copies(tmp_path, monkeypatch):
+    import asyncio
+
+    executable = tmp_path / "diffoscope"
+    executable.write_text("#!/bin/sh\nexec /bin/sleep 30\n")
+    executable.chmod(0o755)
+    monkeypatch.setenv("PATH", str(tmp_path))
+    app = ReviewApp(*pair(), artifacts={"app.bst": archive_pair(tmp_path)})
+    async with app.run_test() as pilot:
+        await pilot.press("a")
+        await app.workers.wait_for_complete()
+        screen = app.screen
+        await pilot.press("d")
+        for _ in range(100):
+            process = screen.session.runner.process
+            if process is not None:
+                break
+            await asyncio.sleep(0.02)
+        assert process and screen.busy
+        await pilot.press("escape")
+        for _ in range(100):
+            if process.poll() is not None and not screen.session.root.exists():
+                break
+            await asyncio.sleep(0.02)
+        assert process.poll() is not None and process.returncode != 0
+        assert not screen.session.root.exists() and screen.cancelled.is_set()
+        assert app.screen is not screen

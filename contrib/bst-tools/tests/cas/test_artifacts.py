@@ -206,3 +206,40 @@ def test_search_saved_archives_without_bst(tmp_path, monkeypatch, capsys):
         record, summary = map(json.loads, capsys.readouterr().out.splitlines())
         assert record["element"] == "first" and record["origin"] == "archive"
         assert summary["matched_files"] == 1 and summary["searched"] == 2
+
+
+async def test_review_explicit_local_trees(cas, database):
+    from argparse import Namespace
+    from textual.app import App
+    from textual.widgets import RichLog
+    from bst_tools.tree.review import attachments
+    from bst_tools.tree.review_files import ArtifactScreen
+
+    roots = [cas.tree(files=[("data", cas.put(data), False)]) for data in (b"old\n", b"new\n")]
+    args = Namespace(
+        archives=[],
+        artifact_report=[],
+        cas_trees=[["app", *roots]],
+        cas_directory=str(cas.directory),
+        cas_index=str(database),
+    )
+    binding = attachments(args, {"app"})["app"]
+    app = App()
+    async with app.run_test() as pilot:
+        screen = ArtifactScreen("app", "all", "app", binding)
+        await app.push_screen(screen)
+        await app.workers.wait_for_complete()
+        await pilot.pause()
+        assert not screen.report["may_fetch"]
+        assert [p["tree"] for p in screen.report["providers"]] == roots
+        assert not screen.check_action("analyze", ("diffoscope", True))
+        await pilot.press("enter")
+        await app.workers.wait_for_complete()
+        text = "\n".join(line.text for line in screen.query_one(RichLog).lines)
+        assert "-old" in text and "+new" in text
+        await pilot.press("escape", "escape")
+        await pilot.pause()
+        assert screen.session.cas is None
+    args.cas_trees *= 2
+    with pytest.raises(ValueError, match="duplicate"):
+        attachments(args, {"app"})

@@ -19,6 +19,8 @@ import threading
 from collections import Counter
 from pathlib import PurePosixPath
 
+from bst_tools.core.ownership import Owner, PathOwners
+
 FILE_OPERATIONS = ("read", "pread64", "access", "faccessat", "newfstatat", "statx")
 DEFAULT_LIMIT = 64 * 1024 * 1024
 RECORD_LIMIT = 64 * 1024
@@ -148,14 +150,12 @@ def _update(item, owners, row, graph=None, on_stage=None):
         if not isinstance(paths, list):
             raise ValueError("Invalid stage paths")
         item["staged"][provider] += len(paths)
+        candidate = Owner(provider, artifact)
         for path in paths:
             path = sandbox_path(path)
-            candidate = (provider, artifact)
+            first = owners.add(path, candidate)
             if on_stage is not None:
-                on_stage(item, path, candidate, owners.get(path))
-            if owners.get(path, candidate) != candidate:
-                candidate = (None, None)
-            owners[path] = candidate
+                on_stage(item, path, candidate, first)
     elif kind == "request":
         item["requests"].append(_text(row.get("executable")))
         if row.get("integration") is not None:
@@ -173,9 +173,11 @@ def _update(item, owners, row, graph=None, on_stage=None):
         if not action or action != len(item["actions"]) or item["actions"][-1]["mode"] != "syscalls":
             raise ValueError("Observation without matching local trace action")
         path = sandbox_path(row.get("path"))
-        if path not in owners:
-            raise ValueError("Observation without a stage record")
-        provider, artifact = owners[path]
+        try:
+            owner = owners.unique(path)
+        except KeyError:
+            raise ValueError("Observation without a stage record") from None
+        provider, artifact = (owner.element, owner.artifact) if owner else (None, None)
         operation = _choice(row.get("operation"), ("execve", "openat", *FILE_OPERATIONS))
         events = item.setdefault("file_events", []) if operation in FILE_OPERATIONS else item["inputs"]
         events.append(
@@ -232,7 +234,7 @@ def replay(stream, *, limit=DEFAULT_LIMIT, element=None, graph=None, on_stage=No
                 item = attempts[index] = _attempt(row)
                 if selected_attempt(item):
                     _check_snapshot(graph, item)
-                owners[index] = {}
+                owners[index] = PathOwners()
             elif index not in attempts:
                 raise ValueError("Trace event without attempt")
             else:

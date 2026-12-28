@@ -22,11 +22,10 @@ import tarfile
 from ruamel.yaml.error import YAMLError
 
 from bst_tools import artifacts
-from bst_tools.core.paths import normalize_path as path_name
 from bst_tools.core.cli import positive_int as positive, positive_float as seconds
 from bst_tools.core.process import CommandRunner
 from bst_tools.core.project import Project
-from .resolve import Resolver, load_profile
+from .analysis import MAX_CONTEXTS, MAX_ELF_SIZE, audit, inspector, load_profile
 
 
 def parser():
@@ -68,8 +67,8 @@ def parser():
     p.add_argument(
         "--expect-machine", metavar="EM_NAME", help="Report unexpected ELF e_machine values, e.g. EM_AARCH64"
     )
-    p.add_argument("--max-elf-size", type=positive, default=512 * 1024 * 1024, metavar="BYTES")
-    p.add_argument("--max-contexts", type=positive, default=10000)
+    p.add_argument("--max-elf-size", type=positive, default=MAX_ELF_SIZE, metavar="BYTES")
+    p.add_argument("--max-contexts", type=positive, default=MAX_CONTEXTS)
     p.add_argument(
         "--timeout", type=seconds, default=120, metavar="SECONDS", help="Timeout per bst invocation (default: 120)"
     )
@@ -105,11 +104,7 @@ def project_library_path(project, targets):
 
 
 def collect(args, runner, cas=None, *, profile=None):
-    try:
-        from .archive import inspect
-    except ImportError as error:
-        raise ValueError("ELF analysis requires pyelftools. Install bst-tools[elf]") from error
-
+    inspect = inspector()
     entries = []
     coverage = {"selected": 0, "inspected": 0, "missing": [], "skipped": [], "errors": [], "complete": False}
     if args.archive and (args.targets or args.directory or args.option):
@@ -213,34 +208,14 @@ def main(argv=None):
             entries, coverage = collect(args, runner, cas, profile=profile)
             if cas is not None:
                 coverage["cas_index"] = cas.stats()
-        try:
-            contexts, findings, errors = Resolver(entries, profile).audit(
-                [path_name(p) for p in args.path], args.expect_machine, args.max_contexts
-            )
-        except ValueError as error:
-            contexts, findings, errors = [], [], [{"message": str(error)}]
-        coverage["errors"].extend(errors)
-        coverage["complete"] &= not errors
-        report = {
-            "format_version": 1,
-            "query": "elf-dependencies",
-            "profile": profile,
-            "files": sorted([e for e in entries if "elf" in e], key=lambda e: e["id"]),
-            "contexts": contexts,
-            "findings": findings,
-            "coverage": coverage,
-            "limitations": [
-                "Declared DT_NEEDED/interpreter analysis only; no target code executed.",
-                "No host library lookup, ld.so.cache, hwcaps, LD_PRELOAD, secure-execution simulation, dlopen or symbol binding.",
-                "Artifact overlaps remain ambiguous; no staging winner or post-integration filesystem is inferred.",
-            ],
-        }
+        report = audit(entries, coverage, profile, roots=args.path, expect_machine=args.expect_machine,
+                       max_contexts=args.max_contexts)
         print(
             json.dumps(report, ensure_ascii=True, indent=2, sort_keys=True)
             if args.format == "json"
             else render(report)
         )
-        return 2 if not coverage["complete"] else 1 if not report["files"] or (args.check and findings) else 0
+        return 2 if not report["coverage"]["complete"] else 1 if not report["files"] or (args.check and report["findings"]) else 0
     except KeyboardInterrupt:
         if args.format == "json":
             print(json.dumps({"format_version": 1, "error": "Interrupted", "complete": False}))

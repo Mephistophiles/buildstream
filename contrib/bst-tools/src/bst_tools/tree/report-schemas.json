@@ -1277,6 +1277,18 @@
         "unresolved": {"$ref": "#/$defs/traceAttempt/properties/unresolved"},
         "ambiguous": {"$ref": "#/$defs/traceAttempt/properties/inputs"},
         "ambiguous_files": {"$ref": "#/$defs/fileEvents"},
+        "staged_owners": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["provider", "artifact", "after_action"],
+            "properties": {
+              "provider": {"$ref": "#/$defs/elementName"},
+              "artifact": {"type": "string", "minLength": 1},
+              "after_action": {"type": "integer", "minimum": 0}
+            }
+          }
+        },
         "integrations": {"$ref": "#/$defs/names"},
         "action_count": {"type": "integer", "minimum": 0},
         "dependencies": {"type": "array", "items": {"$ref": "#/$defs/usageDependency"}}

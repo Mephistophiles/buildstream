@@ -16,6 +16,7 @@
 import fnmatch
 from bst_tools import artifacts
 from bst_tools.core.paths import normalize_path
+from bst_tools.core.ownership import Owner, PathOwners
 import re
 
 EMPTY = "This element has no associated artifacts"
@@ -109,7 +110,7 @@ def batches(names, limit=64):
 
 
 def collect(project, graph, pattern, glob=False, *, cas=None, archives=None, compare=False):
-    index, inspected, errors = {}, set(), []
+    index, inspected, errors = PathOwners(), set(), []
     if archives is not None:
         keys, unavailable, skipped = dict.fromkeys(archives), [], []
     else:
@@ -154,7 +155,7 @@ def collect(project, graph, pattern, glob=False, *, cas=None, archives=None, com
                 owner["artifact_digest"] = artifact.provider.tree
                 if owner["kind"] == "hardlink":
                     owner.update(kind="file", link_target=None)
-            index.setdefault(path, []).append(owner)
+            index.add(path, Owner(name, keys[name], owner))
 
     if cas is not None or archives is not None:
         for result in artifacts.read_many(keys, project=project, index=cas, archives=archives):
@@ -165,7 +166,7 @@ def collect(project, graph, pattern, glob=False, *, cas=None, archives=None, com
     else:
         for batch in batches(keys):
             inspect(batch)
-    return index, {
+    return {path: [o.details for o in owners] for path, owners in index.items()}, {
         "selected": len(graph.selected) if graph else len(keys),
         "inspected": len(inspected),
         "missing": missing,

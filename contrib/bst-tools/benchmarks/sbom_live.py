@@ -91,12 +91,7 @@ config:
     run("bst", "build", "image.bst")
     run(*checkout, "--tar", "image.tar", "image.bst")
     write(project / "elf.json", run("bst-elf", "--archive", "image.bst", "image.tar", "--json"))
-    flags = (
-        "bst-sbom",
-        "--image",
-        "image.tar",
-        "--elf",
-        "elf.json",
+    evidence = (
         "--archive",
         "/usr/lib/libcodec.a",
         archive,
@@ -114,8 +109,11 @@ config:
         "--format",
         "json",
     )
+    flags = ("bst-sbom", "--image", "image.tar", "--elf", "elf.json", *evidence)
+    direct = ("bst-sbom", "--image", "image.tar", "--analyze-elf", *evidence)
     sha = hashlib.sha256(archive.read_bytes()).hexdigest()
     result = json.loads(run(*flags, "--provider", sha))
+    assert json.loads(run(*direct, "--provider", sha)) == result
     print("Provider witnesses", result["selection"], result["trace"], flush=True)
     assert [row["member"] for row in result["members"]] == ["decode.o"]
     assert {row["path"] for row in result["files"]} == {
@@ -132,7 +130,7 @@ config:
     reverse = json.loads(run(*flags, "--file", "/usr/bin/player"))
     assert any(edge["from"] == sha for edge in reverse["selection"]["matches"][0]["edges"])
     # Validate the installed exporter with the independent SPDX parser and validator.
-    write(project / "image.spdx.json", run(*flags[:-2], "--format", "spdx-json"))
+    write(project / "image.spdx.json", run(*direct[:-2], "--format", "spdx-json"))
     run("pyspdxtools", "-i", "image.spdx.json")
     with tarfile.open(project / "complete.tar", "w") as tar:
         tar.add(project / "image/usr", arcname="usr")

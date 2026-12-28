@@ -570,6 +570,7 @@ graphs and does not search for consumers outside them.
 bst-review before.json after.json
 bst-review before.json after.json --target image.bst --scope run --group-by cause
 bst-review before.json after.json --archives lib.bst old.tar new.tar
+bst-review before.json after.json --cas-trees lib.bst "$OLD_TREE" "$NEW_TREE"
 bst-diff old.tar new.tar --archives --format json > lib-diff.json
 bst-review before.json after.json --artifact-report lib.bst lib-diff.json
 ```
@@ -616,16 +617,26 @@ of the current navigation target and `--scope`. Following a job switches to
 a covering target and expands the scope when needed. A log-only job with
 no path in either snapshot has no input or key view.
 
-Snapshots contain no artifact bytes. Repeat `--archives ELEMENT OLD.tar NEW.tar`
-or `--artifact-report ELEMENT REPORT.json` for different elements. Supply each
-exact name only once. The reviewer supplies the association with each pair.
-A snapshot key cannot authenticate an archive. Include the element in the
-chosen target's scope. Local tar files are scanned on demand with the same
-reader as `bst-diff`, with no extraction or symlink traversal. In the file
-list, `/` filters paths and Enter opens a bounded text diff. Use `v` to scroll
-metadata, then Esc to return to the list and Esc again to return to the same
-element. Saved bst-diff v1 reports show only the file records, analyses and
-optional text diffs actually captured in the report.
+Snapshots contain no artifact bytes. Attach one pair per exact in-scope
+element. The reviewer supplies the association. A snapshot key cannot
+authenticate an archive or identify its files-tree digest.
+
+- `--archives ELEMENT OLD.tar NEW.tar` compares saved tar files on demand.
+- `--cas-trees ELEMENT OLD_TREE NEW_TREE` reads two local files-tree digests
+  in `HASH/SIZE` form. Install the CAS extra and optionally set
+  `--cas-directory` and `--cas-index`. No project query or pull is performed.
+- `--artifact-report ELEMENT REPORT.json` replays a saved bst-diff v1 report.
+  It only shows captured changes, analyses and text diffs. Opening a report
+  never executes a command from it.
+
+Press `a` on an element to open its file list. Local pairs use the
+[bst-diff comparison engine](docs/diff.md). Use `/` to filter, Enter to
+preview text and `v` to scroll details. Esc returns to the list and then to
+the selected element. In the file list, `a` runs abidiff and `b` runs Bloaty
+on a pair of ELF files. Press `d` for diffoscope on a regular file pair,
+or Shift+D for whole tar archives. External analyzers are optional and
+run only on request. During analysis Esc cancels the process and returns
+to the snapshot review. Closing the screen releases private copies.
 
 ### Reviewing cache history
 
@@ -1737,8 +1748,13 @@ their staged providers, including those hidden by output filters.
 
 Use `--file` with an absolute sandbox path to find every provider that
 staged it, even when it was never opened. This restricts the displayed
-witnesses. Status still covers the entire provider. Ambiguous events
-stay separate from attributed inputs. Retries and parallel consumers
+witnesses. Status still covers the entire provider. The JSON field
+`attempts[].staged_owners` lists each stage for that path in journal order,
+including repeated stages. `after_action` counts action records already
+seen in that attempt. Provider filtering keeps this context. As in
+`bst-blame`, different owners of one path stay distinct. An input seen
+before an overlap keeps its original owner. Later ambiguous inputs stay
+separate and cannot prove use of either owner. Retries and parallel consumers
 remain separate attempts. Read one journal per invocation, up to 64 MiB
 by default (`--max-bytes`). See the [usage evidence notes](BUILD_TRACE.md#p17-which-dependency-supplied-this-input).
 
@@ -1794,10 +1810,27 @@ archives stay out of `files` unless present there.
 bst artifact checkout --deps none --no-integrate --tar image.tar image.bst
 bst-sbom --image image.tar
 
-# Use the separate bst-elf command to audit every ELF root in the same tar.
+# Analyze ELF from the same inventory (install bst-tools[elf]).
+bst-sbom --image image.tar --analyze-elf --file /usr/bin/player
+bst-sbom --image image.tar --analyze-elf --elf-root /usr/bin/player --profile loader.json
+
+# Alternatively, replay a saved ELF report.
 bst-elf --archive image.bst image.tar --json > elf.json
 bst-sbom --image image.tar --elf elf.json --file /usr/bin/player
 ```
+
+`--analyze-elf` runs the [ELF analyzer](docs/elf.md) in process and shares
+the scanned inventory. Use `--elf-owner` to override the default label
+`image.bst`. The analyzer audits all ELF roots unless restricted by repeatable
+`--elf-root` (alias `--path`). Use `--file` to select a result without limiting
+the audit. The options `--profile`, `--library-path`,
+`--max-elf-size` and `--max-contexts` use the same semantics as bst-elf.
+
+With no ELF input, `coverage.elf` is null and `coverage.unaudited` lists
+the ELF roots without an audit. With either direct or saved evidence,
+review `coverage.elf.errors`, `coverage.unaudited` and `coverage.unresolved`
+separately. A missing provider is an audit result. An omitted root or
+unreadable ELF limits coverage. Baseline checks reject incomplete audits.
 
 To follow a static archive, save the original link output and its map
 (`-Wl,-Map=media.map`), the exact archive used, and the post-strip file.
@@ -1873,8 +1906,8 @@ bst-sbom --image desktop.tar --elf desktop.elf.json \
     --image recovery.tar --elf recovery.elf.json --file /usr/bin/player
 ```
 
-With repeated `--image`, give one `--elf` per archive in order or omit all
-ELF reports. Use separate single-image invocations to bind maps, scripts,
+With repeated `--image`, use `--analyze-elf` for all images, give one
+`--elf` per archive in order, or omit ELF analysis. Use separate single-image invocations to bind maps, scripts,
 transforms, archives and traces before searching saved reports. No evidence
 passes between images, even if they contain identical files. Saved reports
 are trusted inputs limited to 64 MiB each. A previous selection is ignored.

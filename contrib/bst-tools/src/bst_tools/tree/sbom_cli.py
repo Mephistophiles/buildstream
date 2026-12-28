@@ -17,6 +17,9 @@ import json
 import sys
 from contextlib import ExitStack
 
+from bst_tools.core.cli import positive_int
+from bst_tools.elf.analysis import MAX_CONTEXTS, MAX_ELF_SIZE, load_profile
+
 from .cli_common import command
 from .sbom import analyze
 from .sbom_diff import compare, read_baseline
@@ -41,6 +44,28 @@ def configure(parser):
         default=[],
         metavar="JSON",
         help="bst-elf report for that same archive (- reads stdin)",
+    )
+    direct = parser.add_argument_group("Direct ELF analysis")
+    direct.add_argument(
+        "--analyze-elf", action="store_true", help="Resolve ELF dependencies in each image (requires bst-tools[elf])"
+    )
+    direct.add_argument("--elf-owner", help="Label for the final archive (default: image.bst)")
+    direct.add_argument(
+        "--elf-root",
+        "--path",
+        action="append",
+        metavar="PATH",
+        help="Audit a specific ELF root and its dependencies (repeatable)",
+    )
+    direct.add_argument("--profile", help="bst-elf loader profile JSON")
+    direct.add_argument(
+        "--library-path", action="append", metavar="DIR", help="Additional target library directory (repeatable)"
+    )
+    direct.add_argument(
+        "--max-elf-size", type=positive_int, metavar="BYTES", help="Per-file ELF limit (default: 512 MiB)"
+    )
+    direct.add_argument(
+        "--max-contexts", type=positive_int, help="Limit ELF resolution contexts per image (default: 10000)"
     )
     parser.add_argument(
         "--link",
@@ -148,7 +173,9 @@ def _render_coverage(coverage):
             f"   unmatched members   {coverage['unmatched_members']}"
         )
     ]
-    if coverage["elf"] is not None and not coverage["elf"]["complete"]:
+    if coverage["elf"] is None:
+        lines.append("ELF analysis absent. Use --analyze-elf or --elf JSON.")
+    elif not coverage["elf"]["complete"]:
         lines.append("Incomplete bst-elf coverage")
     for field in ("ambiguous_outputs", "lto_gaps", "script_gaps"):
         if coverage.get(field):
@@ -228,6 +255,14 @@ def _inventories(args):
         raise ValueError("Supply one --elf per --image in the same order, or omit all ELF reports")
     if args.elf.count("-") > 1:
         raise ValueError("Only one ELF report may use stdin")
+    options = None
+    if args.analyze_elf:
+        options = {
+            "profile": load_profile(args.profile, args.library_path or ()),
+            "roots": args.elf_root or (),
+            "max_elf_size": args.max_elf_size or MAX_ELF_SIZE,
+            "max_contexts": args.max_contexts or MAX_CONTEXTS,
+        }
     for index, image in enumerate(args.image):
         with ExitStack() as stack:
             stream = None
@@ -239,6 +274,8 @@ def _inventories(args):
                 trace=stack.enter_context(open(args.trace, "rb")) if args.trace else None,
                 consumer=args.consumer,
                 elf=stream,
+                elf_options=options,
+                elf_owner=args.elf_owner or "image.bst",
                 links=args.link,
                 archives=args.archive,
                 transforms=args.transform,
@@ -252,6 +289,15 @@ def _inventories(args):
 
 
 def run(args):
+    if args.analyze_elf and (args.elf or args.report):
+        raise ValueError("--analyze-elf requires --image and cannot be combined with --elf or --report")
+    if not args.analyze_elf and any(
+        v is not None
+        for v in (args.profile, args.library_path, args.elf_root, args.elf_owner, args.max_elf_size, args.max_contexts)
+    ):
+        raise ValueError("ELF loader and root options require --analyze-elf")
+    if args.elf_owner == "":
+        raise ValueError("--elf-owner must be nonempty")
     if args.archive and not args.link:
         raise ValueError("--archive requires --link")
     if args.check and not args.baseline:

@@ -82,6 +82,8 @@ with tempfile.TemporaryDirectory() as temporary:
     inventory = run_tool("bst-sbom", "--image", archives[0], "--format", "json")
     assert inventory.returncode == 0, inventory.stderr
     assert json.loads(inventory.stdout)["files"][0]["path"] == "/config"
+    direct = run_tool("bst-sbom", "--image", archives[0], "--analyze-elf")
+    assert direct.returncode == 2 and "bst-tools[elf]" in direct.stderr, direct
     assert artifact_diff([*archives, "--archives", "--format", "json", "--check"]) == 1
     assert artifact_diff([archives[0], archives[0], "--archives", "--check"]) == 0
     graph = Graph(

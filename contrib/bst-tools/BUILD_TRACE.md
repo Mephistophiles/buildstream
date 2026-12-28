@@ -177,6 +177,13 @@ path. Subsequent observations at an overlapping path have unknown ownership.
 A late stage or an overlap excludes affected providers from the unobserved
 list. A recorded observation remains visible even in a failed attempt.
 
+The [path owner index](src/bst_tools/core/ownership.py) is shared with
+`bst-blame`. A trace has a separate index for each attempt. Repeating the
+same provider and artifact preserves a unique attribution. A different
+artifact from the same provider creates an overlap. With `--file`, the
+ordered `staged_owners` history includes repeated stages and survives
+provider filters. Staging alone never constitutes an observed input.
+
 Only successful runs with a consumer key, local syscall evidence attributed
 to at least one provider, and no loss or unsupported actions can produce
 `unobserved` rows. Unresolved syscall lines still leave coverage partial.
@@ -222,7 +229,8 @@ options and targets. Never modify the user's YAML or fail CI on silence alone.
 queries from a provider digest and reverse queries from a shipped binary.
 The [Linux fixture](benchmarks/sbom_live.py) builds a shared library in
 BuildStream, follows an archive through LLD and strip, then checks the
-final image with `bst-elf`. GNU ld and ELF LLD input-section rows are the
+final image through both `bst-sbom --analyze-elf` and saved `bst-elf` JSON.
+The two provider reports must agree. GNU ld and ELF LLD input-section rows are the
 first supported sources of static evidence. Unsupported map formats,
 thin archives and multiple maps for a single output digest are rejected.
 [Optimized links and library scripts](README.md#lto-linker-scripts-and-ambiguous-transformations)
