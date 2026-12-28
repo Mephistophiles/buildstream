@@ -33,7 +33,17 @@ GAPS = {
     "missing-sandbox-strace": (
         "blocked",
         "BuildStream could not find strace on the sandbox PATH.",
-        "Add strace and its runtime libraries to the consumer's build dependencies and check its sandbox PATH.",
+        "Install system strace on the worker and use the automatic fallback without --no-host-strace.",
+    ),
+    "missing-host-strace": (
+        "blocked",
+        "No system strace was available for the fallback.",
+        "Install the system strace package on the worker and rerun bst-doctor --probe.",
+    ),
+    "host-strace-runtime": (
+        "blocked",
+        "Could not prepare the private host strace runtime.",
+        "Check system ldd, the strace runtime libraries and executable temporary storage. Run bst-doctor --probe.",
     ),
     "sandbox-path-unset": (
         "blocked",
@@ -125,7 +135,7 @@ LOG_RULES = {
     "strace-options": (
         rb"strace:.{0,100}(?:invalid|unknown|unrecognized|unsupported)",
         "A tracer option or syscall may be unsupported.",
-        "Check staged strace support for -y, -z and the selected syscall set.",
+        "Check the selected strace for support for -y, -z and the selected syscall set.",
     ),
     "strace-missing": (
         rb"strace.{0,80}(?:command not found|not found|no such file|not executable)",
@@ -140,7 +150,7 @@ LOG_RULES = {
     "sandbox-tracer": (
         rb"missing-sandbox-strace|strace was not found on the sandbox path",
         "The sandbox could not find strace.",
-        "Check the staged build dependencies and sandbox PATH.",
+        "Check the sandbox PATH and run bst-doctor --probe to test the system fallback.",
     ),
     "legacy-gap": (
         rb"missing-strace-or-bind-mount",
@@ -263,6 +273,8 @@ def journal(add, path, element, limit):
         "remote-cache",
         "missing-strace-or-bind-mount",
         "missing-sandbox-strace",
+        "missing-host-strace",
+        "host-strace-runtime",
         "missing-bind-mount",
         "sandbox-path-unset",
     }
@@ -273,6 +285,8 @@ def journal(add, path, element, limit):
             "Tracing was unavailable without a specific cause.",
             "Run --probe and check the sandbox strace tool.",
         )
+    if any(action.get("tracer") == "host" for row in attempts for action in row["actions"]):
+        add("trace.host-strace", "ok", "At least one local action selected the temporary host strace mount.")
     if operations:
         add("trace.matches", "ok", "The journal contains matched file or execution events.")
     if report["observer"] == "file-access" and modes["syscalls"]:
@@ -303,7 +317,7 @@ def journal(add, path, element, limit):
                 "trace.stage",
                 "unknown",
                 "No affected attempt recorded a staged path ending in /strace.",
-                "Check whether the consumer stages a native strace tool. Host installation alone is insufficient.",
+                "Check the system strace fallback with bst-doctor --probe on the worker.",
             )
     bst_version = report["bst_version"]
     return {

@@ -52,7 +52,10 @@ To map the sample attempt numbers back to project elements locally, use
 | `trace.runner` | Which buildbox-run the adapter chose. A PATH executable can shadow the bundled copy |
 | `trace.bind-mount` | The current runner's advertised capability. A successful capability query leaves runtime permissions untested |
 | `trace.missing-bind-mount` | The runner during that recorded action lacked the capability. Check which runner was selected on that worker |
-| `trace.missing-sandbox-strace` | BuildStream could not find strace in the action's virtual filesystem on its PATH. Stage a native tracer and its libraries as build dependencies |
+| `trace.missing-sandbox-strace` | BuildStream could not find strace in the action's virtual filesystem on its PATH. Check for a disabled or unavailable host fallback and run `--probe` |
+| `trace.host-strace` | A local action selected the automatic system fallback. Check `trace.matches` or `trace.reads` for observed inputs |
+| `trace.missing-host-strace` | Install the system strace package on the Linux worker |
+| `trace.host-strace-runtime` | Check system ldd, shared libraries and execute permission on temporary storage |
 | `trace.sandbox-path-unset` | Check the consumer's effective environment with `bst-inputs` locally |
 | `trace.missing-strace-or-bind-mount` | Older journals collapsed two causes. Stage records can narrow this down. Only a fresh recording with the updated recorder can distinguish both checks directly |
 | `trace.buildbox-run-failed` | The runner failed while a mount was requested. Inspect local stderr with `--log` before attributing the failure to the mount |
@@ -78,11 +81,12 @@ and reader versions.
 
 `--probe` additionally creates a temporary local BuildStream project,
 private configuration, home and empty cache. It stages the host system's
-sh, mkdir and strace with libraries located by ldd. A real
-`bst-trace --file-access` action must deliver a matching read of a
-known file through the FIFO. The host strace installation is needed for
-this experiment. In a real project the staged tool comes from that
-project. The probe never clears caches or retries user builds.
+sh and mkdir with libraries located by ldd. The test project deliberately
+omits strace. A real `bst-trace --file-access` action must use the
+automatic host fallback and deliver a matching read through the FIFO.
+Real projects prefer their staged tool when available. Use
+`--no-host-strace` on bst-trace to disable host injection. The probe
+never clears caches or retries user builds.
 
 `--timeout` sets the per-process time limit for the test build (60 seconds
 by default). Short helper checks use at most 5 or 10 seconds each.

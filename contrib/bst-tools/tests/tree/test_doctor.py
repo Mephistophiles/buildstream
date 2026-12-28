@@ -69,6 +69,8 @@ def test_sandbox_prerequisites(caps, staged, env, expected):
     "reason",
     [
         "missing-sandbox-strace",
+        "missing-host-strace",
+        "host-strace-runtime",
         "missing-bind-mount",
         "buildbox-run-failed",
         "trace-fifo-failed",

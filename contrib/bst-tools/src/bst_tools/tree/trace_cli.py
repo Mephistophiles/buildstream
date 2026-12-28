@@ -51,7 +51,10 @@ def configure(parser):
         metavar="N",
         help="Show the last N task log lines on build failure (stderr only)",
     )
-    parser.add_argument("--syscalls", action="store_true", help="Use staged strace for local BuildBox actions")
+    parser.add_argument("--syscalls", action="store_true", help="Trace local BuildBox actions with strace")
+    parser.add_argument(
+        "--no-host-strace", action="store_true", help="Require staged strace and disable the automatic system fallback"
+    )
     parser.add_argument(
         "--file-access", action="store_true", help="Include local syscall tracing, reads and metadata checks"
     )
@@ -85,6 +88,8 @@ def build_command(args):
 def record(args):
     if not args.targets or args.output == "-" or args.snapshot or args.element:
         raise ValueError("Supply build targets and a new --output file. --snapshot and --element require --replay")
+    if args.no_host_strace and not (args.syscalls or args.file_access):
+        raise ValueError("--no-host-strace requires --syscalls or --file-access")
     if not sys.platform.startswith("linux"):
         raise ValueError("Live traces require Linux")
     try:
@@ -116,6 +121,7 @@ def record(args):
             str(fd),
             str(remaining),
             "file-access" if args.file_access else "syscalls" if args.syscalls else "hooks",
+            "staged" if args.no_host_strace else "auto",
             *build_command(args),
         ]
         if hints.enabled(args):
@@ -152,6 +158,7 @@ def run(args):
             or args.retry_failed
             or args.syscalls
             or args.file_access
+            or args.no_host_strace
         ):
             raise ValueError("Replay cannot use targets or build options")
         if args.snapshot == args.replay == "-":

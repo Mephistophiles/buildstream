@@ -1684,20 +1684,29 @@ and cache decisions. It leaves the build commands unchanged. Use
 and `--retry-failed` to select the build. The output file must be new.
 Use `--format json` for the summary on stdout. Build progress goes to stderr.
 
-For a trusted local project whose build sandbox already provides strace,
-enable the additional observer on a build that will actually execute.
+For a trusted local project, enable syscall tracing on a build that will
+actually execute. Install the system strace package on the Linux worker
+if the build sandbox does not already provide it.
 
 ```sh
 bst-trace -C /project --syscalls -o observed.jsonl app.bst
 bst-trace --replay observed.jsonl --element app.bst
 ```
 
-This wraps local BuildBox actions with the sandbox's `strace`. It changes
-the execution command and can affect timing or the action digest. Use an
-isolated cache for experiments. The command never clears a cache or edits
-YAML. Installing strace on the host alone is insufficient. Unsupported
-backends and missing tools are reported as gaps. If a staged tracer fails
-during execution, the build failure is preserved.
+Both `--syscalls` and `--file-access` prefer the sandbox's `strace`.
+If it is absent from the sandbox PATH, bst-trace automatically mounts
+a private copy of system strace, its loader and libraries for each local
+BuildBox action. No YAML changes or additional build dependencies are
+needed. The fallback requires bind-mount support, an executable temporary
+directory, system ldd and permission to trace child processes.
+Run `bst-doctor --probe` to test the fallback on the same worker.
+
+Use `--no-host-strace` to require the sandbox tool. If the observer cannot
+be prepared, the journal records gaps and the original command runs.
+A runtime failure after launch is preserved without a second execution.
+Tracing changes the execution command and can affect timing or the action
+digest. Use an isolated cache for experiments. A cache hit cannot yield
+new file observations. The command never clears a cache.
 
 For additional evidence, `bst-trace --file-access -o files.jsonl app.bst`
 includes syscall tracing and collects positive `read` and `pread64` results

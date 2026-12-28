@@ -39,7 +39,7 @@ EXAMPLES = {
     ],
     "bst-trace": [
         ("Record a real build in a new file outside source directories", "-o ../run.jsonl app.bst"),
-        ("Record file reads with strace staged in the sandbox", "--file-access -o ../files.jsonl app.bst"),
+        ("Record file reads with sandbox or system strace", "--file-access -o ../files.jsonl app.bst"),
         ("Inspect one element offline, even after a failed build", "--replay ../run.jsonl --element app.bst --json"),
         (
             "Retry failed artifacts and show more task log lines",

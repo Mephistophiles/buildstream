@@ -22,8 +22,10 @@ import tempfile
 import threading
 from contextlib import contextmanager
 from pathlib import Path
+from typing import NamedTuple
 
 from bst_tools.tree.trace import FILE_OPERATIONS, Journal, sandbox_path
+from bst_tools.tree.trace_host import stage_tracer, system_strace
 
 # strace -xx encodes every path byte. Parse only the first pathname and result.
 _PREFIX = rb"^(?:\[pid\s+\d+\]\s+|\d+\s+)?"
@@ -50,6 +52,14 @@ def observation(line):
         return match[1].decode(), sandbox_path(raw.decode())
     except ValueError:
         return None
+
+
+class TraceMount(NamedTuple):
+    source: Path
+    target: str
+    tracer: str
+    prefix: list[str]
+    output: str
 
 
 class Attempt:
@@ -124,10 +134,25 @@ def drain(fd, stop, attempt):
 
 
 @contextmanager
-def channel(attempt):
-    # Only the FIFO is mounted. No trace file is created inside a build or artifact.
+def channel(attempt, host=False):
+    # One private mount per action. Never share writable files between sandboxes.
     with tempfile.TemporaryDirectory(prefix="bst-trace-") as directory:
-        fifo = Path(directory) / "events"
+        root = Path(directory).resolve()
+        fifo = root / "events"
+        mount = "/tmp/" + root.name
+        prefix = ["strace"]
+        if host:
+            binary = system_strace()
+            if not binary:
+                attempt.emit("gap", reason="missing-host-strace")
+                yield None
+                return
+            try:
+                prefix = stage_tracer(binary, root, mount)
+            except (OSError, ValueError):
+                attempt.emit("gap", reason="host-strace-runtime")
+                yield None
+                return
         try:
             os.mkfifo(fifo, 0o600)
             fd = os.open(fifo, os.O_RDWR | os.O_NONBLOCK)
@@ -138,8 +163,11 @@ def channel(attempt):
         reader = threading.Thread(target=drain, args=(fd, stop, attempt), daemon=True)
         try:
             reader.start()
-            attempt.pipe = (fifo, "/tmp/" + Path(directory).name)
-            yield attempt.pipe[1]
+            if host:
+                attempt.pipe = TraceMount(root, mount, "host", prefix, mount + "/events")
+            else:
+                attempt.pipe = TraceMount(fifo, mount, "sandbox", prefix, mount)
+            yield attempt.pipe
         finally:
             attempt.pipe = None
             stop.set()
@@ -161,7 +189,7 @@ def observer_gaps(sandbox, env):
     return gaps
 
 
-def install(journal, syscalls, file_access=False):
+def install(journal, syscalls, file_access=False, allow_host=True):
     from buildstream import Element
     from buildstream._exceptions import CachedFailure, SandboxError
     from buildstream._scheduler.queues import QueueStatus
@@ -180,6 +208,7 @@ def install(journal, syscalls, file_access=False):
     pull = PullQueue._pull_or_skip
     request = Sandbox.run
     local_run = SandboxBuildBoxRun._run
+    create_command = SandboxBuildBoxRun._create_command
     launch = SandboxBuildBoxRun._run_buildbox
     current = threading.local()
     sequence = itertools.count(1)
@@ -282,18 +311,32 @@ def install(journal, syscalls, file_access=False):
         if not attempt or not syscalls:
             return local_run(self, command, flags=flags, cwd=cwd, env=env)
         gaps = observer_gaps(self, env)
-        if gaps:
+        # Only substitute for a missing tracer. A remote cache, missing
+        # bind support or an invalid sandbox PATH requires separate diagnosis.
+        host = allow_host and gaps == ["missing-sandbox-strace"]
+        if gaps and not host:
             attempt.mode = "unavailable"
             for reason in gaps:
                 attempt.emit("gap", reason=reason)
             return local_run(self, command, flags=flags, cwd=cwd, env=env)
-        attempt.mode = "syscalls"
-        with channel(attempt) as output:
+        with channel(attempt, host) as pipe:
+            if pipe is None:
+                attempt.mode = "unavailable"
+                attempt.emit("gap", reason="missing-sandbox-strace")
+            else:
+                attempt.mode = "syscalls"
+            return local_run(self, command, flags=flags, cwd=cwd, env=env)
+
+    def traced_command(self, command, *args, **kwargs):
+        # SandboxREAPI._run validates the original command in the staged
+        # filesystem. A bind-mounted tool only exists at execution time.
+        attempt = getattr(current, "attempt", None)
+        if attempt and attempt.pipe:
             calls = ["execve", "openat"]
             if file_access:
                 calls.extend(FILE_OPERATIONS)
-            wrapped = [
-                "strace",
+            command = [
+                *attempt.pipe.prefix,
                 "-f",
                 "-z",
                 "-qq",
@@ -304,17 +347,16 @@ def install(journal, syscalls, file_access=False):
                 "-e",
                 "trace=" + ",".join(calls),
                 "-o",
-                output,
+                attempt.pipe.output,
                 "--",
                 *command,
             ]
-            return local_run(self, wrapped, flags=flags, cwd=cwd, env=env)
+        return create_command(self, command, *args, **kwargs)
 
     def buildbox(self, argv, *args, **kwargs):
         attempt = getattr(current, "attempt", None)
         if attempt and attempt.pipe:
-            source, dest = attempt.pipe
-            argv = [*argv, f"--bind-mount={source}:{dest}"]
+            argv = [*argv, f"--bind-mount={attempt.pipe.source}:{attempt.pipe.target}"]
             try:
                 return launch(self, argv, *args, **kwargs)
             except (SandboxError, OSError):
@@ -334,6 +376,7 @@ def install(journal, syscalls, file_access=False):
                     action=attempt.action,
                     mode="remote" if remote else attempt.mode,
                     command_digest=action.command_digest.hash,
+                    **({"tracer": attempt.pipe.tracer} if attempt.pipe and not remote else {}),
                 )
             return execute(self, action, flags)
 
@@ -347,6 +390,7 @@ def install(journal, syscalls, file_access=False):
     PullQueue._pull_or_skip = staticmethod(pulled)
     Sandbox.run = requested
     SandboxBuildBoxRun._run = local
+    SandboxBuildBoxRun._create_command = traced_command
     SandboxBuildBoxRun._run_buildbox = buildbox
     for backend in (SandboxBuildBoxRun, SandboxRemote):
         backend._execute_action = wrap_execute(backend._execute_action, backend is SandboxRemote)
@@ -357,8 +401,8 @@ if __name__ == "__main__":
 
     with os.fdopen(int(sys.argv[1]), "wb", buffering=0) as stream:
         writer = Journal(stream, int(sys.argv[2]))
-        install(writer, sys.argv[3] != "hooks", sys.argv[3] == "file-access")
+        install(writer, sys.argv[3] != "hooks", sys.argv[3] == "file-access", sys.argv[4] == "auto")
         try:
-            cli.main(args=sys.argv[4:], prog_name="bst")
+            cli.main(args=sys.argv[5:], prog_name="bst")
         finally:
             writer.finish()

@@ -94,7 +94,9 @@ def coverage(report):
         print("  Remote execution or cache access prevented local tracing. Check the worker logs.", file=sys.stderr)
     specific = {
         "missing-bind-mount": "BuildBox does not advertise bind-mount. Check the selected buildbox-run with bst-doctor.",
-        "missing-sandbox-strace": "strace was not found on the sandbox PATH. Stage it as a build dependency.",
+        "missing-sandbox-strace": "strace was not found on the sandbox PATH. Check the host fallback with bst-doctor --probe.",
+        "missing-host-strace": "Install the system strace package on the build worker.",
+        "host-strace-runtime": "Check system ldd, strace libraries and executable temporary storage.",
         "sandbox-path-unset": "Set PATH in the sandbox so BuildStream can find strace.",
         "buildbox-run-failed": "BuildBox failed with the observer requested. Inspect stderr or run bst-doctor --probe.",
         "trace-fifo-failed": "Cannot create or open the trace FIFO. Check temporary directory permissions.",
@@ -110,7 +112,7 @@ def coverage(report):
         )
     if "hooks" in gaps:
         print(
-            "  Hooks record staging only. Use --file-access on a fresh local build with staged strace.", file=sys.stderr
+            "  Hooks record staging only. Use --file-access on a fresh local build with sandbox or system strace.", file=sys.stderr
         )
     if not report["exit_code"] and not report.get("dropped"):
         if not report["attempts"]:
@@ -142,6 +144,8 @@ def trace(args, report):
             "missing-strace-or-bind-mount",
             "missing-bind-mount",
             "missing-sandbox-strace",
+            "missing-host-strace",
+            "host-strace-runtime",
             "buildbox-run-failed",
             "trace-fifo-failed",
             "sandbox-path-unset",

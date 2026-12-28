@@ -31,6 +31,7 @@ from bst_tools.core.cli import positive_float, positive_int
 from . import doctor_probe, doctor_trace
 from .cli_common import command
 from .trace import DEFAULT_LIMIT, LIVE_BST_VERSION
+from .trace_host import system_strace
 
 
 def configure(parser):
@@ -135,17 +136,20 @@ def host(add, versions, timeout):
         ("bloaty", "Binary size analysis"),
         ("diffoscope", "Detailed artifact comparisons"),
         ("bwrap", "Local Bubblewrap sandbox"),
-        ("strace", "Host tracer for the disposable probe"),
     ]:
         if shutil.which(tool):
             add("host." + tool, "ok", feature + " executable found on PATH.")
         else:
-            advice = (
-                "The disposable probe needs system strace. Project tracing uses the sandbox's own strace."
-                if tool == "strace"
-                else f"Install {tool} or check PATH if needed."
-            )
-            add("host." + tool, "warning", feature + " executable not found on PATH.", advice)
+            add("host." + tool, "warning", feature + " executable not found on PATH.", f"Install {tool} or check PATH if needed.")
+    if system_strace():
+        add("host.strace", "ok", "System strace found for the automatic fallback. Use --probe to test it.")
+    else:
+        add(
+            "host.strace",
+            "warning",
+            "No system strace for the automatic fallback.",
+            "Install the system strace package or provide strace in the sandbox.",
+        )
     from .adapter import provenance_command
 
     launcher = provenance_command()[0]

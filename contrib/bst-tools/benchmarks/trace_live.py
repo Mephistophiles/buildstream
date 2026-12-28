@@ -81,6 +81,7 @@ def check(root):
     assert [cold["key"], cold["digest"]] == expected.split(), expected
     assert expected == identity("observed")
     assert len(cold["actions"]) == 1 and cold["requests"] == ["sh", "sh"]
+    assert cold["actions"][0]["tracer"] == "sandbox"
     inputs = {(row["operation"], row["path"]): row["provider"] for row in cold["inputs"]}
     assert inputs["openat", "/usr/include/used.h"] == "used.bst"
     for name in ("clang", "ld.lld", "ninja"):
@@ -292,12 +293,24 @@ config:
 
     # A missing optional tracer must leave the original action runnable.
     (project / "tools/usr/bin/strace").unlink()
-    unavailable = trace("unavailable", target, "--syscalls")
+    unavailable = trace("unavailable", target, "--syscalls", "--no-host-strace")
     assert unavailable["actions"][0]["mode"] == "unavailable" and not unavailable["inputs"]
     assert "missing-sandbox-strace" in unavailable["gaps"]
     assert "missing-bind-mount" not in unavailable["gaps"]
 
-    # A healthy local probe and a consumer without strace can coexist.
+    # Without any project changes, the default fallback must observe the
+    # real compiler and produce the same artifact as the unwrapped build.
+    hosted = trace("hosted", target, "--file-access", cache="hosted")
+    assert hosted["actions"][0]["tracer"] == "host"
+    assert "missing-sandbox-strace" not in hosted["gaps"]
+    assert any(i["path"] == "/usr/include/used.h" and i["provider"] == "used.bst" for i in hosted["inputs"])
+    assert hosted["staged"] == unavailable["staged"]
+    assert identity("hosted") == identity("observed")
+    assert b"/tmp/bst-trace-" not in (root / "hosted.jsonl").read_bytes()
+    summary = run("bst-doctor", "--offline", "--trace", str(root / "hosted.jsonl"), "--json")
+    assert any(c["id"] == "trace.host-strace" for c in json.loads(summary.stdout)["checks"])
+
+    # A healthy local probe and an explicitly disabled fallback can coexist.
     result = run("bst-doctor", "--probe", "--trace", str(root / "unavailable.jsonl"), "--json")
     diagnosis = json.loads(result.stdout)
     checks = {item["id"]: item["status"] for item in diagnosis["checks"]}

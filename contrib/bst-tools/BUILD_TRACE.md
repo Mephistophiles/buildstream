@@ -35,7 +35,7 @@ within an attempt. Concurrent attempts may interleave.
 | `attempt` | Run-local attempt number, junction-qualified element, full key when known, initial status and optional artifact directory digest |
 | `stage` | Provider name, artifact reference and a batch of normalized destination paths from the actual staging result |
 | `request` | Allowlisted executable name or `other`. Multiple requests can share one action. |
-| `action` | Attempt-local sequence, command digest and observation mode |
+| `action` | Attempt-local sequence, command digest, observation mode and optional `tracer` source (`sandbox` or `host`) |
 | `input` | First positive witness for a staged path and operation in this action |
 | `gap` | Missing capability, unresolved observations or a classified build failure |
 | `finish` | Outcome of a started attempt and optional CAS files digest. Cached and pulled attempts have no finish record. |
@@ -62,6 +62,22 @@ artifact log. The probe inside the sandbox can affect execution and is
 suitable for trusted projects only. Treat the results as diagnostic data,
 not attestation. Remote actions and local actions using a remote action
 cache are left uninstrumented.
+
+If a local action lacks staged strace, the automatic fallback resolves
+only the system binary under `/usr/bin` or `/bin`. It uses system ldd
+with a clean environment, copies the executable and its runtime into
+a fresh directory with the FIFO and binds that directory under a random
+sandbox path. The explicit loader searches the private directory without
+changing the project's PATH or LD_LIBRARY_PATH. BuildStream validates the
+original command before the wrapper is added. The mount stays out of
+artifact staging and provider attribution. The action can see the copies,
+so the tool discards them after each action, including failed actions.
+
+`--no-host-strace` disables the fallback. Missing tools and preparation
+failures emit `missing-sandbox-strace` with `missing-host-strace` or
+`host-strace-runtime` when applicable. Missing bind support and remote
+actions never trigger host injection. A tracer present in the sandbox
+but broken at runtime does not trigger a retry.
 
 Coverage is `partial` for positive matches and `unknown` otherwise.
 An attempt can have observations and gaps at the same time. `unresolved`

@@ -125,7 +125,7 @@ def _stage(root, env, timeout):
     # Only use host system tools, never executables or sources from a project.
     run = CommandRunner()
     tools = root / "tools"
-    for name in ("sh", "mkdir", "strace"):
+    for name in ("sh", "mkdir"):
         binary = shutil.which(name, path="/usr/bin:/bin")
         if not binary:
             raise ValueError("missing fixture tool")
@@ -190,7 +190,7 @@ def probe(add, timeout):
                 "probe.tools",
                 "blocked",
                 "Cannot stage the disposable project's system tools.",
-                "The probe needs sh, mkdir, strace and ldd with their libraries under /usr/bin or /bin.",
+                "The probe needs sh, mkdir and ldd with their libraries under /usr/bin or /bin.",
             )
             return
         args = [
@@ -238,6 +238,8 @@ def probe(add, timeout):
                 if gap in (
                     "missing-bind-mount",
                     "missing-sandbox-strace",
+                    "missing-host-strace",
+                    "host-strace-runtime",
                     "buildbox-run-failed",
                     "trace-fifo-failed",
                     "sandbox-path-unset",
@@ -247,6 +249,7 @@ def probe(add, timeout):
                 not result.returncode
                 and report["dropped"] == 0
                 and row["status"] == "success"
+                and any(action.get("tracer") == "host" for action in row["actions"])
                 and any(
                     event["path"] == "/usr/share/doctor.txt" and event["operation"] in ("read", "pread64")
                     for event in row.get("file_events", ())
@@ -255,7 +258,7 @@ def probe(add, timeout):
                 add(
                     "probe.run",
                     "ok",
-                    "A fresh local sandbox delivered a staged file read through strace and the mounted FIFO.",
+                    "A fresh local sandbox delivered a staged file read through host strace and the mounted FIFO.",
                 )
                 return
         add(
