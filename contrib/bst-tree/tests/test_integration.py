@@ -160,6 +160,7 @@ def test_live_buildstream(tmp_path, monkeypatch):
 def test_live_detailed_snapshots(tmp_path, monkeypatch):
     from bst_tree.explain import analyze
     from bst_tree.optimize import optimize
+    from bst_tree.trends import trends
 
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
@@ -186,6 +187,14 @@ def test_live_detailed_snapshots(tmp_path, monkeypatch):
     path = tmp_path / "detailed.json"
     write_snapshot(new, path)
     assert read_snapshot(path).as_dict() == new.as_dict()
+    baseline = tmp_path / "baseline.json"
+    write_snapshot(old, baseline)
+    series = trends([baseline, path, baseline], explain="tool.bst", remove_roles=[("app.bst", "tool.bst", "build")])
+    assert series["rebuilds"][0]["changes"] == 2
+    assert series["build_roles"][0]["count"] == 2
+    for interval in series["intervals"]:
+        assert interval["explanation"]["elements"] == predicted
+        assert interval["avoided"]["elements"] == predicted
 
 
 @pytest.mark.skipif(

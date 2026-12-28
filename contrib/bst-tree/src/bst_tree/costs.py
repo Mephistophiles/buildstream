@@ -96,6 +96,16 @@ def exclusive_costs(order, parents, targets, costs):
     tree. Binary lifting keeps joins cheap even on deep graphs.
     """
     roots = set(targets)
+    incoming = {n: [] if n in roots else [p for p, _ in parents[n]] for n in order}
+    totals, _ = dominated_work(incoming, costs)
+    # If the child has another parent, that incoming path cannot use
+    # the removed edge without forming a cycle.
+    return {n: totals[n] for n in order if n not in roots and len(parents[n]) == 1}
+
+
+def dominated_work(parents, costs):
+    """Sum uniquely dependent work and return immediate dominators in a topologically ordered DAG."""
+    order = list(parents)
     levels = max(1, len(order).bit_length())
     depth = {None: 0}
     up = {None: [None] * levels}
@@ -115,7 +125,7 @@ def exclusive_costs(order, parents, targets, costs):
         return up[a][0]
 
     for name in order:
-        parent = None if name in roots else reduce(common, (p for p, _ in parents[name]))
+        parent = reduce(common, parents[name]) if parents[name] else None
         depth[name] = depth[parent] + 1
         ancestors = [parent]
         for bit in range(levels - 1):
@@ -127,6 +137,17 @@ def exclusive_costs(order, parents, targets, costs):
         parent = up[name][0]
         if parent is not None:
             totals[parent] += totals[name]
-    # If the child has another parent, that incoming path cannot use
-    # the removed edge without forming a cycle.
-    return {n: totals[n] for n in order if n not in roots and len(parents[n]) == 1}
+    return totals, {n: up[n][0] for n in order}
+
+
+def rank(rows, limit):
+    rows.sort(
+        key=lambda r: (
+            -(r["known_seconds"] or 0),
+            -r["count"],
+            r.get("element", ""),
+            r.get("from", ""),
+            r.get("to", ""),
+        )
+    )
+    return rows[:limit]

@@ -49,7 +49,7 @@ Installing the `bst-tree` package puts these executables on PATH.
 | `bst-chains` | Enumerate simple dependency chains between two elements |
 | [`bst-why`](#why-a-dependency-is-present) | Show roles, shortest paths, introducing edges and captured YAML locations |
 | [`bst-impact`](#impact-analysis-and-removal-simulation) | Find consumers, simulate removals and compare reachability and keys |
-| [`bst-optimize`](#finding-expensive-dependencies) | Rank rebuild costs and simulate dependency edits across selected targets |
+| [`bst-optimize`](#finding-expensive-dependencies) | Rank rebuild costs for one graph or a [snapshot series](#recurring-rebuild-costs) and simulate dependency edits |
 | [`bst-plan`](#planning-local-builds) | Estimate pending work and parallel build time from live or saved cache states |
 | [`bst-build-history`](#estimating-rebuild-time) | Collect successful job timings for rebuild and impact estimates |
 | `bst-rebuild-select` | Select and order elements on paths from a target to a changed element |
@@ -1226,6 +1226,63 @@ Negative savings indicate a longer schedule. Estimates reuse historical
 job durations, so changed build commands, actual cache hits, remote pulls
 and competing workloads can change the observed result. Verify a proposed
 edit with a fresh snapshot and [a build log](#checking-a-prediction-against-a-build-log).
+
+#### Recurring rebuild costs
+
+Use `bst-optimize --series` to prioritize dependencies over a week or month.
+Save a snapshot after each revision of interest, using consistent project
+options and the same BuildStream version. For example, run the first two
+commands in CI and collect the dated files in one directory.
+
+```sh
+mkdir -p snapshots
+bst-snapshot image.bst sdk.bst --details -o "snapshots/$(date -u +%Y-%m-%dT%H%M%SZ).json"
+
+bst-optimize --series snapshots/*.json --days 7 --build-history timings.json --top 5
+bst-optimize --series snapshots/*.json --days 30 --target image.bst \
+    --build-history timings.json --explain lib.bst --remove-role app.bst tool.bst build --format json
+```
+
+Supply at least two strict snapshots, oldest first. Without `--days`, arbitrary
+filenames work. The optional window starts N calendar days before the last
+`YYYY-MM-DD` filename prefix, inclusive. The first snapshot inside the
+window is the baseline. The report shows the actual span, without extrapolating
+missing observations or reading file modification times. Use `--target` for
+a common subset when the recorded roots differ.
+
+Every consecutive pair contributes one interval. A resolved key change counts
+once per element across all selected roots in that interval. Returning to an
+earlier key counts again. Added, removed and unresolved elements are reported
+separately. The JSON report has two independent rankings.
+
+- `rebuilds` shows how often a dependency changed among comparable intervals
+  and which work could have been avoided if its key had stayed stable. This
+  includes the dependency itself. `--explain ELEMENT` lists the corresponding
+  jobs and missing measurements by interval, even outside the top rows.
+- `build_roles` estimates consumer work that could have been avoided by
+  dropping a direct build role while keeping the dependency available.
+  For example, a tool changed twice and its only build consumer takes 40 s.
+  If that consumer also changed independently once, the role receives 40 s
+  of potential savings. Rows absent from the last graph have `current: false`.
+
+Changes propagate through build inputs and their runtime closures. A job
+is credited to a candidate only if every observed trigger passes through it.
+Observed local edits, changed declarations and uncertainty about staged keys
+or runtime membership can prevent attribution. Capturing `--details` helps
+identify independent changes. Plugin internals and workspace contents can
+still hide other causes.
+
+Rankings can overlap. Use repeated `--remove`, `--remove-edge` or
+`--remove-role` for a combined estimate. Each interval replays applicable
+edits on its ending graph, including jobs that become unreachable.
+Edits missing from every ending graph are errors. No project files change.
+
+Rankings use the sum of available job medians from `--build-history`, then
+job count. Missing timings leave `serial_seconds` null. The estimates cover
+serial work associated with key changes. Actual builds depend on cache hits,
+pulls and scheduling. The model omits the initial cost of editing declarations
+and cannot establish functional safety. `--jobs` and `--check` apply only
+to single graphs.
 
 ### Planning local builds
 

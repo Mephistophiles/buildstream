@@ -20,7 +20,7 @@ path. The standalone commands can share Python code and snapshot formats.
 | Compare graph structure and explain key changes | `bst-graph-diff`, `bst-key-explain` | [Group changes by cause](README.md#group-changes-by-candidate-cause) in text, JSON and the diff inspector. |
 | Explain dependency membership | [`bst-why`](README.md#why-a-dependency-is-present) | Per-target roles, shortest paths, introducing edges and optional YAML locations. |
 | Analyze consumers and simulate removals | [`bst-impact`](README.md#impact-analysis-and-removal-simulation) | Live and offline queries, in-memory edits, snapshot comparisons, text and JSON available. |
-| [Find expensive dependencies](README.md#finding-expensive-dependencies) | `bst-optimize` | Strict key propagation, exclusive cold work, alternative paths and combined edits. |
+| [Find expensive dependencies](README.md#finding-expensive-dependencies) | `bst-optimize` | Strict key propagation, exclusive cold work, alternative paths, combined edits and [historical rankings](README.md#recurring-rebuild-costs). |
 | [Plan local builds](README.md#planning-local-builds) | `bst-plan`, `bst-build-history` | Live and saved cache states, cold simulation, critical path and parallel estimates. |
 | Inspect graph paths and select rebuild candidates | `bst-rdeps`, `bst-path`, `bst-paths`, `bst-chains`, `bst-rebuild-select` | Available. Rebuild selection reports candidates and does not execute a build. |
 | Inspect inputs, sources, artifacts and sizes | `bst-inputs`, `bst-source-files`, `bst-artifact-files`, `bst-du` | Available. Validate live project behavior and existing integrations. |
@@ -118,3 +118,14 @@ path. The standalone commands can share Python code and snapshot formats.
   Compare candidate rebuilds, cold jobs, critical paths and parallel schedules.
 - [x] Compare rankings with repeated graph traversals and live project edits.
   [Benchmark the ranking](benchmarks/README.md#dependency-ranking) on 50k elements.
+
+## P7 — Recurring rebuild costs
+
+- [x] Compare adjacent strict snapshots, select a dated window and rank
+  dependencies by change frequency and measured serial work.
+- [x] Rank build roles separately. Account for shared causes, independent edits,
+  staged runtime dependencies, unresolved keys and incomplete timings.
+- [x] Explain individual intervals and replay combined removals in memory.
+  Report actual coverage, historical candidates and excluded observations.
+- [x] Check against independent replay on randomized graphs, real BuildStream
+  key changes and a [50k-element series](benchmarks/README.md#snapshot-series).

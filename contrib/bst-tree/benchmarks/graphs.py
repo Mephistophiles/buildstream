@@ -121,6 +121,26 @@ async def measure_browser(graph, term, size):
     return result
 
 
+def measure_series(path):
+    """Stress a full key change and a revert, including snapshot I/O."""
+    from bst_tree.trends import trends
+
+    with tempfile.TemporaryDirectory() as directory:
+        changed = Path(directory) / "changed.json"
+        graph = read_snapshot(path)
+        timings = [{"element": n, "seconds": 1} for n in graph.nodes]
+        for i, node in enumerate(graph.nodes.values()):
+            node["key"] = f"{i + len(graph.nodes):064x}"
+        write_snapshot(graph, changed)
+        del graph
+        gc.collect()
+        start = perf_counter()
+        report = trends([path, changed, path], history=timings)
+        duration = elapsed(start)
+        assert report["summary"]["count"] == 2 * len(timings)
+        print(json.dumps({"series_ms": duration, **report["summary"]}))
+
+
 def measure(paths, args):
     start = perf_counter()
     old, new = map(read_snapshot, paths)
@@ -170,12 +190,15 @@ def main():
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument("--size", type=int)
     source.add_argument("--snapshots", nargs=2, metavar=("BEFORE", "AFTER"))
+    parser.add_argument("--series", action="store_true", help="Measure a generated three-snapshot series only")
     parser.add_argument("--optimize", action="store_true", help="Time dependency rankings with one sample per node")
     parser.add_argument("--search", default="component-00000")
     parser.add_argument("--width", type=int, default=80)
     parser.add_argument("--height", type=int, default=24)
     parser.add_argument("--views", nargs="*", choices=["closure", "legacy", "browser"], default=["closure", "legacy"])
     args = parser.parse_args()
+    if args.series and (args.snapshots or args.optimize):
+        parser.error("--series requires --size and runs separately from --optimize")
     if args.snapshots:
         measure(args.snapshots, args)
     else:
@@ -185,7 +208,10 @@ def main():
             paths = [Path(directory) / name for name in ("old.json", "new.json")]
             generate(args.size, paths)
             gc.collect()
-            measure(paths, args)
+            if args.series:
+                measure_series(paths[0])
+            else:
+                measure(paths, args)
 
 
 if __name__ == "__main__":

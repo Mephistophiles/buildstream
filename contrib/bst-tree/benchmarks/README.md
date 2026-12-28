@@ -123,3 +123,13 @@ A local Python 3.12 run on the generated graph (50,000 elements, 74,994 edges)
 took 1.62 s for the rankings. The two requested roots shared 49,998 dependencies.
 Removing individual edges yielded 25,002 cuts with nonempty exclusive work and
 four potentially redundant roles. Use these counts as a reproducibility check.
+
+## Snapshot series
+
+Run `python3 contrib/bst-tree/benchmarks/graphs.py --size 50000 --series`
+to change every key in the generated graph and then restore the original
+keys. The timer includes reading three JSON snapshots, building both rankings
+and aggregating one synthetic one-second measurement per element. Generation
+and file writes are excluded. A local Python 3.12 run took 6.00 s for the
+two transitions, 49,998 changed dependencies and 100,000 changed key events.
+This stresses the analyzer independently of actual cache hits.

@@ -167,6 +167,20 @@ with tempfile.TemporaryDirectory() as temporary:
     assert result["explanation"]["elements"] == sorted([app, library])
     assert result["explanation"]["serial_seconds"] is None
 
+    graph.metadata["strict"] = True
+    for path, key in ((snapshot, "a"), (updated, "b")):
+        for node in graph.nodes.values():
+            node["key"] = key * 64
+        write_snapshot(graph, path)
+    series = run_tool(
+        "bst-optimize", "--series", str(snapshot), str(updated), "--explain", library,
+        "--build-history", str(history), "--format", "json"
+    )
+    assert series.returncode == 0, series.stderr
+    result = json.loads(series.stdout)
+    assert result["rebuilds"][0]["known_seconds"] == 12
+    assert result["intervals"][0]["explanation"]["elements"] == sorted([app, library])
+
     size = run_tool("bst-du", "--archive", app, archives[0], "--format", "json")
     assert size.returncode == 0, size.stderr
     assert json.loads(size.stdout)["total"]["file_bytes"] == len(b"before\n")

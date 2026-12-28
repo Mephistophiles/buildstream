@@ -21,29 +21,17 @@ from bst_tools_core.cli import positive_int
 from .adapter import capture
 from .build_history import estimate, read_history
 from .cli_common import command, project_arguments
-from .costs import Work, exclusive_costs, ordered_graph, rebuild_costs
+from .costs import Work, exclusive_costs, ordered_graph, rank, rebuild_costs
 from .impact import simulate
 from .input_diff import location
 from .lint import alternatives
 from .model import Graph, read_snapshot
 from .plan import plan
+from .trends import trends
 
 
 def _origin(graph, parent, child):
     return (graph.provenance or {}).get(parent, {}).get("dependency_origins", {}).get(child)
-
-
-def _rank(rows, limit):
-    rows.sort(
-        key=lambda r: (
-            -(r["known_seconds"] or 0),
-            -r["count"],
-            r.get("element", ""),
-            r.get("from", ""),
-            r.get("to", ""),
-        )
-    )
-    return rows[:limit]
 
 
 def _work(names, costs):
@@ -177,8 +165,8 @@ def optimize(
             "cuts": len(cuts),
             "redundant_roles": redundant_count,
         },
-        "rebuilds": _rank(ranking, limit),
-        "cuts": _rank(cuts, limit),
+        "rebuilds": rank(ranking, limit),
+        "cuts": rank(cuts, limit),
         "redundant": redundant,
     }
     if explain is not None:
@@ -218,9 +206,7 @@ def render(report):
     lines.append(f"\nPotentially redundant roles ({summary['redundant_roles']}, no cold jobs saved)")
     for row in report["redundant"]:
         source = " at " + location(row["origin"]) if row["origin"] else ""
-        lines.append(
-            f"  {row['from']} -> {row['to']} [{row['role']}]{source}   via " + " -> ".join(row["alternative"])
-        )
+        lines.append(f"  {row['from']} -> {row['to']} [{row['role']}]{source}   via " + " -> ".join(row["alternative"]))
     if "explanation" in report:
         row = report["explanation"]
         lines.append(f"\nChange to {row['element']}   {_cost(row)}")
@@ -251,11 +237,56 @@ def render(report):
     return "\n".join(lines)
 
 
+def render_series(report):
+    summary = report["summary"]
+    span = report["span_days"]
+    period = f" over {span} days" if span is not None else ""
+    lines = [
+        "Targets   " + ", ".join(report["targets"]),
+        f"{summary['transitions']} transitions{period}   {report['baseline']} -> {report['intervals'][-1]['snapshot']}",
+        "Changed strict keys   " + _cost(summary),
+        "Excluded observations   "
+        + " · ".join(
+            f"{sum(row[field] for row in report['intervals'])} {field}" for field in ("added", "removed", "unresolved")
+        ),
+        f"\nIf a dependency key stays stable ({summary['changed_dependencies']} changed dependencies)",
+    ]
+    for row in report["rebuilds"]:
+        suffix = "" if row["current"] else " (historical)"
+        lines.append(f"  {row['element']}{suffix}   {row['changes']}/{row['comparable']} changes   {_cost(row)}")
+    lines.append(f"\nConsumer work avoidable by removing a build role ({summary['build_roles']} candidates)")
+    for row in report["build_roles"]:
+        suffix = "" if row["current"] else " (historical)"
+        lines.append(f"  {row['from']} -> {row['to']}{suffix}   {row['intervals']} intervals   {_cost(row)}")
+    if "explain" in report:
+        lines.append("\nChanges to " + report["explain"])
+        for row in report["intervals"]:
+            if "explanation" in row:
+                detail = row["explanation"]
+                lines.append(f"  {row['snapshot']}   {_cost(detail)}   " + ", ".join(detail["elements"]))
+                if detail["missing"]:
+                    lines.append("    No history   " + ", ".join(detail["missing"]))
+    if "scenario" in report:
+        lines.append("\nCombined removal estimate   " + _cost(report["scenario"]["avoided"]))
+        for row in report["intervals"]:
+            if row["avoided"]["count"]:
+                lines.append(f"  {row['snapshot']}   " + ", ".join(row["avoided"]["elements"]))
+    if not report["details_complete"]:
+        lines.append("Some snapshots lack --details. Independent input changes may be hidden.")
+    lines.append(
+        "Changed keys estimate serial work. Actual builds can differ. Candidates overlap. Review before editing."
+    )
+    return "\n".join(lines)
+
+
 def configure(parser):
     parser.description = "Rank dependency costs and simulate edits without changing YAML or artifacts."
     parser.add_argument("targets", nargs="*", metavar="TARGET")
     parser.add_argument("--target", action="append", default=[], help="Select an exact root (repeatable)")
-    parser.add_argument("--snapshot", metavar="FILE", help="Read a graph offline (- for stdin)")
+    source = parser.add_mutually_exclusive_group()
+    source.add_argument("--snapshot", metavar="FILE", help="Read a graph offline (- for stdin)")
+    source.add_argument("--series", nargs="+", metavar="FILE", help="Compare consecutive snapshots, oldest first")
+    parser.add_argument("--days", type=positive_int, help="Look back N days from the last YYYY-MM-DD-prefixed snapshot")
     parser.add_argument("--build-history", metavar="FILE", help="Use successful job medians for cost estimates")
     parser.add_argument("--explain", metavar="ELEMENT", help="List rebuild candidates for a key change")
     count = parser.add_mutually_exclusive_group()
@@ -271,27 +302,34 @@ def configure(parser):
 
 def run(args):
     targets = list(dict.fromkeys(args.targets + args.target))
-    if args.snapshot:
-        if args.directory or args.option:
-            raise ValueError("--snapshot cannot be combined with live project options")
-        graph = Graph.from_dict(json.load(sys.stdin)) if args.snapshot == "-" else read_snapshot(args.snapshot)
+    if (args.snapshot or args.series) and (args.directory or args.option):
+        raise ValueError("Offline inputs cannot be combined with live project options")
+    if args.days is not None and not args.series:
+        raise ValueError("--days requires --series")
+    options = {
+        "history": read_history(args.build_history) if args.build_history else None,
+        "limit": None if args.all else args.top,
+        "explain": args.explain,
+        "remove": args.remove,
+        "remove_edges": args.remove_edge,
+        "remove_roles": args.remove_role,
+    }
+    if args.series:
+        if args.check or args.jobs:
+            raise ValueError("--check and --jobs apply to single graphs only")
+        report = trends(args.series, targets, days=args.days, **options)
+        display = render_series
     else:
-        if not targets:
-            raise ValueError("Supply a target or --snapshot")
-        graph = capture(targets, args.directory, args.option, timeout=args.timeout, output_limit=args.output_limit)
-    report = optimize(
-        graph,
-        targets if args.snapshot else None,
-        history=read_history(args.build_history) if args.build_history else None,
-        limit=None if args.all else args.top,
-        explain=args.explain,
-        remove=args.remove,
-        remove_edges=args.remove_edge,
-        remove_roles=args.remove_role,
-        jobs=args.jobs,
-    )
+        if args.snapshot:
+            graph = Graph.from_dict(json.load(sys.stdin)) if args.snapshot == "-" else read_snapshot(args.snapshot)
+        else:
+            if not targets:
+                raise ValueError("Supply a target, --snapshot or --series")
+            graph = capture(targets, args.directory, args.option, timeout=args.timeout, output_limit=args.output_limit)
+        report = optimize(graph, targets if args.snapshot else None, jobs=args.jobs, **options)
+        display = render
     print(
-        json.dumps(report, ensure_ascii=False, indent=2, sort_keys=True) if args.format == "json" else render(report)
+        json.dumps(report, ensure_ascii=False, indent=2, sort_keys=True) if args.format == "json" else display(report)
     )
     return 1 if args.check and report["summary"]["redundant_roles"] else 0
 
