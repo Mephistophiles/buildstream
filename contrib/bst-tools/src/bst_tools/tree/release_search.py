@@ -1,0 +1,280 @@
+#
+#  Licensed under the Apache License, Version 2.0 (the "License");
+#  you may not use this file except in compliance with the License.
+#  You may obtain a copy of the License at
+#
+#      http://www.apache.org/licenses/LICENSE-2.0
+#
+#  Unless required by applicable law or agreed to in writing, software
+#  distributed under the License is distributed on an "AS IS" BASIS,
+#  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+#  See the License for the specific language governing permissions and
+#  limitations under the License.
+#
+"""Bounded release queries. Import chains and containment paths stay independent."""
+
+from collections import defaultdict, deque
+
+from bst_tools.core.paths import normalize_path
+
+from .containment import ref
+from .nested_tar import Limits, Stop
+from .release_records import relative, require, revision, sha
+from .release_scope import Collection
+
+
+def _select(scope, output, source_revision, element, digest, from_release):
+    if from_release is not None:
+        require(any(b["id"] == from_release for b in scope.bundles), "unknown bundle ID")
+        return [key for key in scope.outputs if key.startswith(from_release + ":")]
+    if output is not None:
+        if output not in scope.outputs:
+            require(
+                any(output == b["id"] + ":" + o["id"] for b in scope.bundles for o in b["outputs"]),
+                "unknown scoped output",
+            )
+            return []
+        return [output]
+    if source_revision:
+        repo, commit = source_revision
+        relative(repo, "repository")
+        revision(commit)
+        return [
+            key
+            for key, row in scope.outputs.items()
+            if (row["repository"], row["revision"], row["source_state"]) == (repo, commit, "clean")
+        ]
+    if digest is not None:
+        sha(digest)
+        return [key for key, row in scope.outputs.items() if row["transport"]["sha256"] == digest]
+    if element is not None:
+        require(element and len(element) <= 512, "element")
+        return [key for key, row in scope.outputs.items() if row.get("element") == element]
+    return list(scope.outputs)
+
+
+class Routes:
+    def __init__(self, scope, upstream, relation):
+        self.scope = scope
+        self.graph = scope.graph
+        self.limits = self.graph.limits
+        self.upstream = upstream
+        self.relation = relation
+        self.imports = defaultdict(list)
+        self.physical = {}
+        self.verified = {}
+        for row in scope.inputs.values():
+            if row["source"] and row["status"] == "matched":
+                # One witness suffices here. The import query preserves every declaration.
+                self.verified.setdefault((row["build"], row["source"]), row["id"])
+        self.matches = {}
+        self.count = 0
+        if relation in ("all", "contained"):
+            self.physical = self.graph.edges(not upstream)
+            for stop in self.graph.stops:
+                scope.gap(stop["reason"], stop["node"], stop["path"])
+            scope.omitted += self.graph.omitted
+        if relation != "contained":
+            for key, row in scope.inputs.items():
+                if not row["source"]:
+                    continue
+                if relation in ("verified", "build-use") and row["status"] != "matched":
+                    scope.gap("unverified-input", key)
+                    continue
+                if relation == "build-use":
+                    if "use" not in row:
+                        scope.gap("use-unknown", key)
+                        continue
+                    if len(scope.by_build[row["build"]]) > 1:
+                        scope.gap("use-unknown-for-siblings", key)
+                self.imports[row["build"] if upstream else row["source"]].append(row)
+
+    def _declarations(self, key):
+        scope = self.scope
+        index = scope.outputs[key]["build"] if self.upstream else key
+        for row in self.imports.get(index, ()):
+            ends = [row["source"]] if self.upstream else scope.by_build[row["build"]]
+            for end in ends:
+                self.limits.check()
+                consumer = key if self.upstream else end
+                evidence = ["declared"]
+                if row["status"] == "matched":
+                    evidence.append("verified")
+                if "use" in row and consumer.split(":")[1] == row["staged"]["output"]:
+                    evidence.append("build-use")
+                if self.relation == "all" or self.relation in evidence:
+                    yield (
+                        end,
+                        {
+                            "source": row["source"],
+                            "consumer": consumer,
+                            "input": row["id"],
+                            "relations": evidence,
+                        },
+                    )
+
+    def _archives(self, key, path):
+        for child, edge in self.physical.get(self.graph.outputs[key], ()):
+            self.limits.check()
+            if path is not None and edge["path"] != path:
+                continue
+            for end in self.graph.nodes[child]["outputs"]:
+                source, consumer = (end, key) if self.upstream else (key, end)
+                build = self.scope.outputs[consumer]["build"]
+                yield (
+                    end,
+                    {
+                        "source": source,
+                        "consumer": consumer,
+                        "path": edge["path"],
+                        "verified_input": self.verified.get((build, source)),
+                        "evidence": edge["evidence"],
+                        "relations": ["contained"],
+                    },
+                )
+
+    def search(self, starts, destination):
+        # Every route remains in one evidence family. Do not concatenate
+        # declared dependency edges and byte edges into a delivery claim.
+        queue = deque()
+        for start in starts:
+            if len(queue) == self.limits.paths:
+                self.scope.gap("path-limit", start)
+                break
+            queue.append(((start,), [], None))
+        try:
+            while queue:
+                trail, hops, lane = queue.popleft()
+                key = trail[-1]
+                self.limits.check()
+                if hops:
+                    self.matches.setdefault(key, []).append(hops)
+                    self.count += 1
+                for kind in ("import", "archive") if lane is None else (lane,):
+                    links = (
+                        self._declarations(key)
+                        if kind == "import"
+                        else self._archives(key, destination if not hops else None)
+                    )
+                    for end, hop in links:
+                        self.limits.check()
+                        if len(hops) >= self.limits.depth:
+                            self.scope.gap("depth-limit", key)
+                            break
+                        if end in trail:
+                            self.scope.gap("cycle", key)
+                            continue
+                        if self.count + len(queue) >= self.limits.paths:
+                            self.scope.gap("path-limit", key)
+                            break
+                        queue.append(((*trail, end), [*hops, hop], kind))
+        except Stop as exc:
+            self.scope.gap(str(exc), key)
+
+
+def query(
+    path,
+    bundles,
+    *,
+    output=None,
+    source_revision=None,
+    element=None,
+    digest=None,
+    destination=None,
+    relation=None,
+    upstream=False,
+    limits=None,
+    from_release=None,
+):
+    scope = Collection(limits or Limits()).load(path, bundles)
+    starts = _select(scope, output, source_revision, element, digest, from_release)
+    if destination is not None:
+        require(relation in (None, "contained"), "destination requires containment")
+        destination = normalize_path(destination)
+        upstream, relation = True, "contained"
+        members = {
+            parent: child
+            for parent, (_, rows) in scope.graph.members.items()
+            for _, name, child in rows
+            if name == destination
+        }
+        starts = [k for k in starts if scope.graph.outputs[k] in members]
+        for key in starts:
+            if members[scope.graph.outputs[key]] not in scope.graph.nodes:
+                scope.gap("no-output-for-member", key, destination)
+    relation = relation or "all"
+    routes = Routes(scope, upstream, relation)
+    routes.search(starts, destination)
+    coverage = scope.coverage()
+    return {
+        "format_version": 1,
+        "query": "sbom-release-search",
+        "provenance": "manual",
+        "scope_sha256": scope.digest,
+        "bundles": scope.bundles,
+        "direction": "upstream" if upstream else "downstream",
+        "relation": relation,
+        "destination": destination,
+        "starts": starts,
+        "outputs": scope.outputs,
+        "inputs": scope.inputs,
+        "alternatives": {
+            ref(key): node["outputs"] for key, node in scope.graph.nodes.items() if len(node["outputs"]) > 1
+        },
+        "matches": [
+            {
+                **{
+                    k: scope.outputs[key][k]
+                    for k in ("repository", "revision", "release", "architecture", "configuration")
+                },
+                "output": key,
+                "paths": paths,
+            }
+            for key, paths in routes.matches.items()
+        ],
+        "coverage": coverage,
+        "result": "found" if routes.matches else "no-match-in-scope" if coverage["complete"] else "unknown",
+    }
+
+
+def render(report):
+    coverage = report["coverage"]
+    lines = [
+        f"Release search   {report['direction']}   {report['relation']}   {report['result']}",
+        f"Collected {coverage['counts']['imported']} of {coverage['expected']} bundles",
+    ]
+    for bundle in report["bundles"]:
+        if bundle["status"] != "imported":
+            for output in bundle["outputs"]:
+                lines.append(f"  {bundle['id']}:{output['id']}   {output['repository']}   {bundle['reason']}")
+    for start in report["starts"]:
+        row = report["outputs"][start]
+        lines.append(f"Start   {start}   {row['repository']}   {row['revision'] or 'unknown'}")
+    for match in report["matches"]:
+        lines.append(
+            f"{match['repository']}   {match['revision'] or 'unknown'}   {match['release']}   "
+            f"{match['architecture']}   {match['configuration']}   {match['output']}"
+        )
+        for n, path in enumerate(match["paths"], 1):
+            lines.append(f"  Route {n}")
+            for hop in path:
+                if "input" in hop:
+                    row = report["inputs"][hop["input"]]
+                    location = row["declaration"] + (f":{row['line']}" if "line" in row else "")
+                    detail = f"{row.get('kind', 'input')} {location}   {', '.join(hop['relations'])}"
+                else:
+                    witness = hop["verified_input"]
+                    basis = f"verified import {witness}" if witness else "bytes only"
+                    detail = f"contains bytes at {hop['path']!r}   {basis}"
+                lines.append(f"    {hop['consumer']}   {detail}   {hop['source']}")
+    for origins in report["alternatives"].values():
+        lines.append("Same bytes, possible origins   " + ", ".join(origins))
+    for gap in coverage["gaps"]:
+        location = "   " + repr(gap["path"]) if gap["path"] else ""
+        lines.append(f"  {gap['reason']}   {gap['record']}{location}")
+    if not coverage["complete"]:
+        lines.append(
+            f"Partial coverage. Missing routes remain unknown. Additional gaps omitted: {coverage['omitted']}"
+        )
+    lines.append("Imports refer to builds. Containment identifies bytes. Producer and staging mappings are manual.")
+    return "\n".join(lines)

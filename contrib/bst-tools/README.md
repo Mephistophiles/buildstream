@@ -1873,6 +1873,9 @@ Check it offline using `bst-sbom --validate-release published`. The catalog
 preserves each producer and output even when archive bytes match.
 Use `bst-sbom --containment published --containers-of base` to
 [trace intact archive paths](docs/containment.md) through enclosing images.
+For several repositories, [freeze a release scope](docs/release-scope.md)
+with `bst-sbom --make-scope` and use `--release-scope` to find downstream
+builds, verified imports or shipped copies by revision, output or path.
 
 `bst-sbom` builds an offline evidence report for **one final image**. Supply
 a tar checkout with the bytes you intend to ship. The command scans the

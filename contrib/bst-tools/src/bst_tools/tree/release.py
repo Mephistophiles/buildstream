@@ -17,12 +17,13 @@ import hashlib
 import io
 import json
 import os
-from pathlib import Path
 import shutil
 import stat
 import tempfile
+from itertools import chain
+from pathlib import Path
 
-from bst_tools.core.json_input import Budget, DOCUMENT_LIMIT, bounded, decode
+from bst_tools.core.json_input import DOCUMENT_LIMIT, Budget, bounded, decode
 
 from .release_records import fields, require, validate_records
 from .sbom import analyze
@@ -109,8 +110,13 @@ def _write(path, raw):
         os.fsync(stream.fileno())
 
 
+class StaleReport(ValueError):
+    """The supplied inventory differs from the release reference."""
+
+
 def _check_report(raw, ref):
-    require(_identity(raw) == {"sha256": ref["sha256"], "size": ref["size"]}, "native report digest or size mismatch")
+    if _identity(raw) != {"sha256": ref["sha256"], "size": ref["size"]}:
+        raise StaleReport("Invalid release: native report digest or size mismatch")
     report = read_baseline(io.BytesIO(raw))
     # Only the inventory captured from the published tar is distributable.
     # Rich loader metadata and arbitrary extensions stay in external reports.
@@ -205,7 +211,43 @@ def read_release(directory, budget, expected, *, on_report=None, allow_missing=F
         os.close(fd)
 
 
-def validate_release(directory, *, artifacts=(), attachments=(), inputs=(), expected=None):
+def _input_use(manifest, traces, budget, *, publish):
+    """Bind only positive events. The mapping to the staged artifact remains explicit."""
+    from .trace import replay
+
+    paths = _paths(traces, manifest["inputs"], "input trace")
+    if not paths:
+        return
+    builds = {b["id"]: b for b in manifest["builds"]}
+    outputs = {o["id"]: o for o in manifest["outputs"]}
+    for row in manifest["inputs"]:
+        if row["id"] not in paths:
+            continue
+        require("staged" in row and row["status"] == "matched", "input trace requires staged and verified input")
+        staged = row["staged"]
+        build = builds[row["build"]]
+        output = outputs[staged["output"]]
+        with _open(paths[row["id"]]) as stream:
+            raw = bounded(stream, budget)
+        trace = replay(io.BytesIO(raw), element=output["element"])
+        require(trace["run_id"] == build["run"] and trace["dropped"] == 0, "wrong or incomplete trace run")
+        attempt = next((a for a in trace["attempts"] if a["attempt"] == build["attempt"]), None)
+        require(attempt and attempt["key"] == output["key"] and attempt["status"] == "success", "trace attempt")
+        for event in chain(attempt["inputs"], attempt.get("file_events", ())):
+            if event["operation"] in ("read", "pread64", "execve") and all(
+                event[k] == staged[k] for k in ("path", "artifact", "provider")
+            ):
+                use = {"journal": _identity(raw), "operation": event["operation"], "action": event["action"]}
+                if publish:
+                    row["use"] = use
+                else:
+                    require(row.get("use") == use, "stale input trace")
+                break
+        else:
+            raise ValueError("No positive trace witness for this staged input")
+
+
+def validate_release(directory, *, artifacts=(), attachments=(), inputs=(), traces=(), expected=None):
     budget = Budget()
     manifest, digest = read_release(directory, budget, expected)
     outputs = manifest["outputs"]
@@ -222,10 +264,11 @@ def validate_release(directory, *, artifacts=(), attachments=(), inputs=(), expe
     for row in manifest["inputs"]:
         if row["id"] in supplied:
             require(_bytes(supplied[row["id"]]) == row["expected"], "input digest or size mismatch")
+    _input_use(manifest, traces, budget, publish=False)
     return manifest, digest
 
 
-def export_release(spec, destination, *, artifacts, attachments=(), inputs=()):
+def export_release(spec, destination, *, artifacts, attachments=(), inputs=(), traces=()):
     destination = Path(destination)
     if os.path.lexists(destination):
         raise ValueError("Release destination already exists")
@@ -245,6 +288,8 @@ def export_release(spec, destination, *, artifacts, attachments=(), inputs=()):
             row["observed"] = _bytes(supplied[row["id"]])
             require(row["observed"] == row["expected"], "input digest or size mismatch")
             row["status"] = "matched"
+
+    _input_use(manifest, traces, budget, publish=True)
 
     # Stage on the destination filesystem. Only a fully readable bundle can
     # become visible at its final name, even on interruption or ENOSPC.

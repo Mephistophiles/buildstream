@@ -4,7 +4,7 @@ The [P24 architecture audit](ARCHITECTURE.md) covers all 32 commands.
 The next goal is to answer **which repositories and releases consume this
 output, where its bytes survive, and what evidence supports each hop**.
 Start with the [three-image exercise](docs/sbom.md#three-image-exercise).
-The examples work on P24. The release queries below are planned.
+Continue with the [cross-repository release exercise](docs/release-scope.md).
 
 ## Next stages
 
@@ -136,19 +136,21 @@ partial search cannot claim absence.
 
 ## P29 — Find downstream repositories and releases
 
-- [ ] Publish the P27 record alongside each release. At consumption time
+- [x] Publish the P27 record alongside each release. At consumption time
   record the declaration location, resolved immutable revision, expected
   artifact digest and verified input bytes. Cover junctions, pinned VCS
   sources, downloaded release archives and explicit vendor manifests.
-- [ ] Import local bundles from several repositories into an explicit
+- [x] Import local bundles from several repositories into an explicit
   release scope. Record expected revisions, outputs and collection status.
   Detect stale reports, duplicate occurrences, variant mismatches, moving
   tags and unresolved references. Keep repository discovery separate from
   local analysis. No implicit crawling or authenticated network access.
-- [ ] Support lookup by source revision, output, element, digest and
+- [x] Support lookup by source revision, output, element, digest and
   destination path. Group by downstream repository, revision, release,
   variant and image. Let users ask separately about declarations, verified
   imports, build use and final containment. Preserve multiple routes.
+
+[Release scope guide](docs/release-scope.md) · [Release search tests](tests/tree/test_release_scope.py)
 
 **Exit test.** Use three independent fixture repositories plus an unrelated
 consumer of identical bytes. From one upstream release list direct SDK

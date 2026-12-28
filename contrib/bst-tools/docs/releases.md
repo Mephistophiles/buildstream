@@ -71,7 +71,7 @@ including CAS, snapshot and source identities.
 
 Validation checks every bundled report, its exact length and digest,
 its binding to the recorded transport, and its recomputed inventory.
-Repeat any of the three binding flags to recheck external files. With
+Repeat the relevant binding flags to recheck external files. With
 `--artifact` the validator rescans the archive. With `--attach-report`
 it checks the original report bytes, including whitespace. Without those
 files the check covers only the bundle. Exit 0 means the supplied checks
@@ -112,6 +112,28 @@ the base archive at `/vendor/base.tar`.
   stays `unverified`. Later validation preserves that publication status.
   Matching bytes alone cannot identify which repository supplied them or
   whether the packaging action used them.
+
+## Record inputs and build use
+
+For [cross-repository search](release-scope.md), add optional `kind`
+(`junction`, `vcs`, `archive` or `vendor`), declaration `line` and `ref`
+label to an input. Record the full resolved `revision` even when retaining
+a tag. A null revision leaves the input unresolved. Pin the upstream
+`output`, `manifest_sha256`, `architecture` and `configuration` when known.
+CI supplies these records explicitly.
+
+To preserve a positive build observation, add a `staged` object to the
+input. Its `output` is the local consuming output ID. Set `provider`,
+`artifact` and absolute sandbox `path` from the staging record. Supply
+`--verify-input dep received.tar --input-trace dep build.jsonl` during
+export. The consumer must have an element and full key. The journal must
+match its run and successful attempt with zero dropped events. Only a
+matching read, pread64 or execve qualifies. An open alone is insufficient.
+
+Keep the original journal private. The published `use` contains its digest
+and length, operation and action number. Repeat `--input-trace` with
+`--validate-release` to recheck it. The staging association remains a manual
+claim. The trace cannot establish the origin of staged bytes by itself.
 
 ## Byte identities in version 1
 

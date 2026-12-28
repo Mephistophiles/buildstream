@@ -49,6 +49,27 @@ def configure(parser):
     )
     source.add_argument("--validate-release", metavar="DIR", help="Check a portable release and its native reports")
     source.add_argument("--containment", metavar="DIR", help="Trace intact archive members in a release directory")
+    source.add_argument("--make-scope", action="store_true", help="Print portable JSON pins for the supplied bundles")
+    source.add_argument("--release-scope", metavar="JSON", help="Search a pinned cross-repository collection offline")
+    scope = parser.add_argument_group("Release search")
+    scope.add_argument(
+        "--bundle", nargs=2, action="append", metavar=("ID", "DIR"), help="Local release directory (repeatable)"
+    )
+    start = scope.add_mutually_exclusive_group()
+    start.add_argument("--from-release", metavar="ID", help="Select all outputs in one bundle")
+    start.add_argument("--output", metavar="ID:OUTPUT", help="Select a scoped output")
+    start.add_argument(
+        "--source-revision", nargs=2, metavar=("REPO", "REV"), help="Select a repository and full revision"
+    )
+    start.add_argument("--element", metavar="NAME", help="Select an exact qualified element")
+    start.add_argument("--digest", metavar="SHA256", help="Select all producers of these archive bytes")
+    scope.add_argument(
+        "--destination", metavar="PATH", help="Trace a shipped archive path upstream, optionally within --output"
+    )
+    scope.add_argument("--upstream", action="store_true", help="Follow inputs toward producers")
+    scope.add_argument(
+        "--relation", choices=("all", "declared", "verified", "build-use", "contained"), help="Limit release evidence"
+    )
     trace = parser.add_argument_group("Archive containment")
     direction = trace.add_mutually_exclusive_group()
     direction.add_argument("--contents-of", metavar="OUTPUT", help="Descend into embedded outputs")
@@ -67,9 +88,7 @@ def configure(parser):
     trace.add_argument(
         "--max-paths", type=positive_int, metavar="N", help="Path and frontier limit (default 100, up to 1000)"
     )
-    trace.add_argument(
-        "--timeout", type=positive_float, metavar="SECONDS", help="Containment traversal time (default 30)"
-    )
+    trace.add_argument("--timeout", type=positive_float, metavar="SECONDS", help="Traversal time (default 30)")
     release = parser.add_argument_group("Release bindings")
     release.add_argument(
         "--artifact",
@@ -94,6 +113,14 @@ def configure(parser):
         action="append",
         default=[],
         help="Check the bytes of a declared import (repeatable)",
+    )
+    release.add_argument(
+        "--input-trace",
+        nargs=2,
+        action="append",
+        default=[],
+        metavar=("INPUT", "JOURNAL"),
+        help="Bind or recheck a staged input read or execution in a local bst-trace journal",
     )
     release.add_argument("--expect-manifest", metavar="SHA256", help="Require a trusted manifest digest on validation")
     parser.add_argument(
@@ -276,7 +303,9 @@ def render(report):
         if row["status"] == "ambiguous":
             lines.append(f"  ambiguous {row['kind']}   {row['before']} -> {row['after']}")
     for row in report["lto"]:
-        lines.append(f"  LTO   {row.get('archive')!r}({row.get('member')!r})   {row.get('symbol')!r}   {row['status']}")
+        lines.append(
+            f"  LTO   {row.get('archive')!r}({row.get('member')!r})   {row.get('symbol')!r}   {row['status']}"
+        )
     for script in report["scripts"]:
         for item in script["inputs"]:
             lines.append(
@@ -369,22 +398,15 @@ def _only(args, allowed):
 
 
 def _containment(args):
-    from .containment import Limits, query, render as render_paths
+    from .containment import query
+    from .containment import render as render_paths
 
     _only(args, _CONTAINMENT | {"containment", "artifact", "expect_manifest", "format", "hints"})
     if args.contents_of is None and args.containers_of is None:
         raise ValueError("--containment requires --contents-of or --containers-of")
     if args.scan_nested != bool(args.artifact):
         raise ValueError("Nested scanning requires both --scan-nested and --artifact OUTPUT TAR")
-    if (args.max_depth or 0) > 64 or (args.max_paths or 0) > 1000:
-        raise ValueError("Containment limits are at most 64 hops and 1000 paths")
-    limits = Limits(
-        **{
-            key.removeprefix("max_"): value
-            for key, value in vars(args).items()
-            if key in _CONTAINMENT and (key.startswith("max_") or key == "timeout") and value is not None
-        }
-    )
+    limits = _limits(args)
     reverse = args.containers_of is not None
     result = query(
         args.containment,
@@ -399,6 +421,67 @@ def _containment(args):
     return 0
 
 
+def _limits(args):
+    from .nested_tar import Limits
+
+    if (args.max_depth or 0) > 64 or (args.max_paths or 0) > 1000:
+        raise ValueError("Containment limits are at most 64 hops and 1000 paths")
+    return Limits(
+        **{
+            key.removeprefix("max_"): value
+            for key, value in vars(args).items()
+            if key in _CONTAINMENT and (key.startswith("max_") or key == "timeout") and value is not None
+        }
+    )
+
+
+_SCOPE = {
+    "bundle",
+    "from_release",
+    "output",
+    "source_revision",
+    "element",
+    "digest",
+    "relation",
+    "destination",
+    "upstream",
+}
+
+
+def _scope(args):
+    from .release import encode_record
+    from .release_scope import make_scope
+    from .release_search import query
+    from .release_search import render as render_search
+
+    allowed = {"bundle", "format", "hints"}
+    if args.make_scope:
+        _only(args, allowed | {"make_scope"})
+        sys.stdout.write(encode_record(make_scope(args.bundle)).decode("ascii"))
+        return 0
+    _only(args, allowed | _SCOPE | {"release_scope", "max_entries", "max_depth", "max_paths", "timeout"})
+    if not any(
+        v is not None
+        for v in (args.from_release, args.output, args.source_revision, args.element, args.digest, args.destination)
+    ):
+        raise ValueError("Select --from-release, --output, --source-revision, --element, --digest or --destination")
+    result = query(
+        args.release_scope,
+        args.bundle or (),
+        from_release=args.from_release,
+        output=args.output,
+        source_revision=args.source_revision,
+        element=args.element,
+        digest=args.digest,
+        destination=args.destination,
+        upstream=args.upstream,
+        relation=args.relation,
+        limits=_limits(args),
+    )
+    print(json.dumps(result, indent=2, sort_keys=True) if args.format == "json" else render_search(result))
+    return 0
+
+
 def _release(args):
     from .release import encode_record, export_release, validate_release
 
@@ -408,12 +491,18 @@ def _release(args):
         "artifact",
         "attach_report",
         "verify_input",
+        "input_trace",
         "expect_manifest",
         "format",
         "hints",
     }
     _only(args, allowed)
-    options = dict(artifacts=args.artifact, attachments=args.attach_report, inputs=args.verify_input)
+    options = {
+        "artifacts": args.artifact,
+        "attachments": args.attach_report,
+        "inputs": args.verify_input,
+        "traces": args.input_trace,
+    }
     if args.export_release:
         if args.expect_manifest is not None:
             raise ValueError("--expect-manifest requires --validate-release")
@@ -454,13 +543,23 @@ def _release(args):
 
 
 def run(args):
+    if args.make_scope or args.release_scope is not None:
+        return _scope(args)
+    if any(getattr(args, k) is not None and getattr(args, k) is not False for k in _SCOPE):
+        raise ValueError("Release search options require --release-scope or --make-scope")
     if args.containment is not None:
         return _containment(args)
     if any(getattr(args, k) is not None and getattr(args, k) is not False for k in _CONTAINMENT):
         raise ValueError("Containment options require --containment DIR")
     if args.export_release or args.validate_release is not None:
         return _release(args)
-    if args.artifact or args.attach_report or args.verify_input or args.expect_manifest is not None:
+    if (
+        args.artifact
+        or args.attach_report
+        or args.verify_input
+        or args.input_trace
+        or args.expect_manifest is not None
+    ):
         raise ValueError("Release bindings require --export-release or --validate-release")
     if args.analyze_elf and (args.elf or args.report):
         raise ValueError("--analyze-elf requires --image and cannot be combined with --elf or --report")
@@ -501,7 +600,9 @@ def run(args):
     if args.baseline:
         diff = report["comparison"] = compare(baseline, report)
         if args.check:
-            status = cli.check_status(args, lambda: diff["requirements"]["new_unresolved"], incomplete=bool(diff["gaps"]))
+            status = cli.check_status(
+                args, lambda: diff["requirements"]["new_unresolved"], incomplete=bool(diff["gaps"])
+            )
     if spdx:
         report = export_spdx(report)
     print(render(report) if args.format == "text" else json.dumps(report, indent=2, sort_keys=True))

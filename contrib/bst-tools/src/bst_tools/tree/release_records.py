@@ -123,11 +123,43 @@ def _output(row, build, published):
             require(ref["binding"] in allowed, "report binding")
 
 
-def _input(row, published):
+def _input(row, published, outputs):
     required = ("id", "build", "declaration", "repository", "revision", "release", "expected")
     if published:
         required += ("status",)
-    fields(row, required, ("observed",) if published else ())
+    optional = ("kind", "line", "ref", "output", "manifest_sha256", "architecture", "configuration", "staged")
+    fields(row, required, optional + (("observed", "use") if published else ()))
+    if "kind" in row:
+        require(row["kind"] in ("junction", "vcs", "archive", "vendor"), "input kind")
+    if "line" in row:
+        require(type(row["line"]) is int and row["line"] > 0, "declaration line")
+    if "ref" in row:
+        relative(row["ref"], "ref label")
+    for name in ("output", "architecture", "configuration"):
+        if name in row:
+            token(row[name], name)
+    if "manifest_sha256" in row:
+        sha(row["manifest_sha256"])
+    if "staged" in row:
+        staged = row["staged"]
+        fields(staged, ("output", "provider", "artifact", "path"))
+        token(staged["output"], "consuming output")
+        target = outputs.get(staged["output"])
+        require(target and target["build"] == row["build"] and "element" in target, "staged consumer")
+        require(isinstance(staged["path"], str) and staged["path"].startswith("/"), "staged path")
+        relative(staged["path"][1:], "staged path")
+        relative(staged["artifact"], "artifact name")
+        require(isinstance(staged["provider"], str) and len(staged["provider"]) <= 512, "provider")
+        for part in staged["provider"].split(":"):
+            relative(part, "provider")
+    if "use" in row:
+        require("staged" in row and "observed" in row, "use requires a verified staged input")
+        use = row["use"]
+        fields(use, ("journal", "action", "operation"))
+        digest_size(use["journal"])
+        require(use["journal"]["size"] > 0, "empty use journal")
+        require(type(use["action"]) is int and use["action"] > 0, "use action")
+        require(use["operation"] in ("read", "pread64", "execve"), "use operation")
     relative(row["declaration"], "input declaration")
     relative(row["repository"], "upstream repository")
     revision(row["revision"])
@@ -151,7 +183,7 @@ def validate_records(data, *, published):
     token(data["release"], "release ID")
     if published:
         require(data["query"] == "sbom-release" and data["provenance"] == "manual", "release kind or trust label")
-    builds, ids, slots, used = {}, set(), set(), set()
+    builds, outputs, ids, slots, used = {}, {}, set(), set(), set()
     for table in ("builds", "outputs", "inputs"):
         rows = data.get(table, [])
         require(isinstance(rows, list) and (rows or table == "inputs"), table)
@@ -168,10 +200,11 @@ def validate_records(data, *, published):
             require(row["build"] in builds, "unknown build reference")
             if table == "outputs":
                 _output(row, builds[row["build"]], published)
+                outputs[row["id"]] = row
                 slot = row["build"], row.get("element"), row["slot"]
                 require(slot not in slots, "conflicting output slot")
                 slots.add(slot)
                 used.add(row["build"])
             else:
-                _input(row, published)
+                _input(row, published, outputs)
     require(used == builds.keys(), "build without an output")

@@ -54,6 +54,8 @@ EXAMPLES = {
     "bst-sbom": [
         ("Publish a portable release", "--export-release producer.json release --artifact base image.tar"),
         ("Check saved inventories offline", "--validate-release release --json"),
+        ("Pin local releases", "--make-scope --bundle base base-dir --bundle sdk sdk-dir"),
+        ("Find downstream consumers", "--release-scope scope.json --bundle base base-dir --bundle sdk sdk-dir --from-release base"),
         ("Find archives that ship the base image", "--containment release --containers-of base"),
         ("Trace the SDK back to base", "--containment release --contents-of sdk --to-output base --json"),
         ("Inventory a saved image and resolve ELF requirements", "--image image.tar --analyze-elf --json"),

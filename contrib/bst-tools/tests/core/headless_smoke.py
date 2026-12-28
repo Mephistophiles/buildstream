@@ -118,6 +118,14 @@ with tempfile.TemporaryDirectory() as temporary:
                       "--scan-nested", "--artifact", "base", archives[0], "--json")
     assert nested.returncode == 0, nested.stderr
     assert json.loads(nested.stdout)["result"] == "no-match-in-scope"
+    pins = run_tool("bst-sbom", "--make-scope", "--bundle", "demo", str(bundle))
+    assert pins.returncode == 0, pins.stderr
+    scope = root / "scope.json"
+    scope.write_text(pins.stdout)
+    consumers = run_tool("bst-sbom", "--release-scope", str(scope), "--bundle", "demo", str(bundle),
+                         "--output", "demo:base", "--json")
+    assert consumers.returncode == 0, consumers.stderr
+    assert json.loads(consumers.stdout)["result"] == "unknown"
     direct = run_tool("bst-sbom", "--image", archives[0], "--analyze-elf")
     assert direct.returncode == 2 and "bst-tools[elf]" in direct.stderr, direct
     assert artifact_diff([*archives, "--archives", "--format", "json", "--check"]) == 1

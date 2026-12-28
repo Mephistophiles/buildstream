@@ -160,12 +160,13 @@ as a separate observation. When a downstream build unpacks, moves or filters
 files, recover the copy or packaging record. Equal layouts cannot identify
 the assembly operation.
 
-## Proposed tracking model
+## Release tracking model
 
 [Release manifests](releases.md) preserve producer records, file and tar
 identities, and explicit input checks. [Archive queries](containment.md)
-follow intact tar files within a release. Multi-repository discovery and
-assembly tracking for unpacked layouts remain planned work.
+follow intact tar files within a release. [Release scopes](release-scope.md)
+connect those queries across explicitly collected repositories. Assembly
+tracking for unpacked layouts remains planned work.
 
 ### What each producer should keep
 
@@ -193,8 +194,8 @@ a reproducible source manifest digest or mark source identity unknown.
 
 ### Reading an answer
 
-For the example, a future query starting at `platform/base@revision-A`
-should return a row for every in-scope consumer, including incomplete ones.
+Starting at `platform/base@revision-A`, read both matches and gaps.
+The following illustrates possible conclusions across a release scope.
 
 | Consumer | Evidence | Conclusion |
 | --- | --- | --- |
