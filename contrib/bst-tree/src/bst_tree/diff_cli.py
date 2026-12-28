@@ -21,12 +21,12 @@ from bst_tools_core.cli import require_tui
 
 from .cli_common import command
 from .diff import DIFF_FIELDS, compare, has_changes, render_flat, render_tree
-from .model import Graph, read_snapshot
+from .model import read_snapshot
 
 
 def comparison_arguments(parser, formats):
-    parser.add_argument("old", help="Baseline JSON snapshot (use - for stdin)")
-    parser.add_argument("new", help="Updated JSON snapshot (use - for stdin)")
+    parser.add_argument("old", help="Baseline snapshot (use - for stdin)")
+    parser.add_argument("new", help="Updated snapshot (use - for stdin)")
     parser.add_argument("--format", choices=formats, help=f"Output format (default: {formats[0]})")
     parser.add_argument(
         "--tui", dest="format", action="store_const", const="tui", help="Open the interactive change inspector"
@@ -95,14 +95,11 @@ def configure_explain(parser):
     parser.add_argument("--history", action="store_true", help="Include saved YAML input histories")
 
 
-def snapshots(args):
+def snapshots(args, *, level="full"):
     if args.old == args.new == "-":
         raise ValueError("Only one snapshot may be read from stdin")
 
-    def load(path):
-        return Graph.from_dict(json.load(sys.stdin)) if path == "-" else read_snapshot(path)
-
-    return load(args.old), load(args.new)
+    return read_snapshot(args.old, level=level), read_snapshot(args.new, level=level)
 
 
 def selected_fields(args):
@@ -169,8 +166,13 @@ def run_graph(args):
     args.format = args.format or ("tree" if args.reverse else "flat")
     if args.reverse and args.format in ("flat", "tui"):
         raise ValueError("--reverse applies to tree output; use --format tree")
-    old, new = snapshots(args)
     fields = selected_fields(args)
+    # JSON includes both original snapshot versions. Keep all evidence
+    # there and in the combined inspector, even with field filters.
+    level = "details" if "details" in fields else "graph"
+    if args.explain or args.format in ("tui", "json"):
+        level = "full"
+    old, new = snapshots(args, level=level)
     delta = compare(old, new, fields=fields)
     if args.format == "tui":
         open_tui(args, old, new, fields)
@@ -197,7 +199,7 @@ def run_closure(args):
     dedicated_tui = args.format == "tui" and not args.explain
     if dedicated_tui:
         require_terminal(args)
-    old, new = snapshots(args)
+    old, new = snapshots(args, level="full" if args.explain else "graph")
     model = SemanticDiff(old, new, args.target)
     scope = args.scope
     if dedicated_tui:

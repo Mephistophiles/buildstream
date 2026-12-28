@@ -38,7 +38,7 @@ Installing the `bst-tree` package puts these executables on PATH.
 | --- | --- |
 | [`bst-print`](#headless-queries-and-inspection) | Print a scoped tree as text or JSON, optionally filtering by name |
 | [`bst-browse`](#navigation) | Explore a tree with search, paths, reverse navigation and live inspection |
-| `bst-snapshot` | Capture a portable JSON dependency graph and optional inputs |
+| [`bst-snapshot`](#snapshot-storage) | Capture a graph with optional inputs or convert an existing snapshot |
 | [`bst-review`](#unified-review) | Review target dependencies, resolved inputs, cache keys, artifact files and [cache history](#reviewing-cache-history) |
 | [`bst-lint`](#dependency-policies-for-ci) | Check graph policies in CI using a live project or snapshot |
 | `bst-graph-diff` | Compare element attributes, declared edges and targets |
@@ -85,8 +85,46 @@ bst-print --snapshot before.json --match llvm
 bst-browse --snapshot before.json --scope build
 ```
 
-`bst-snapshot` writes JSON to stdout by default. `-o FILE` atomically replaces the
-output file. Each headless comparison accepts `-` in place of one snapshot file.
+## Snapshot storage
+
+`bst-snapshot` writes plain JSON by default. `-o FILE` replaces a file atomically.
+Its suffix selects the storage format unless you specify `--format`.
+
+| Output | Format | Useful for |
+| --- | --- | --- |
+| `.json`, stdout or other names | `json` | Inspecting and exchanging snapshots with JSON tools |
+| `.json.gz` or any `.gz` | `gzip` | Keeping a compact JSON document for full reads |
+| `.bstsnap` | `packed` | Querying graphs or comparing long series with detailed YAML histories |
+
+```sh
+bst-snapshot -C /path/to/project app.bst --details --cache-state -o before.bstsnap
+bst-snapshot --from-snapshot after.json -o after.json.gz
+bst-closure-diff before.bstsnap after.json.gz --scope run
+bst-snapshot --from-snapshot before.bstsnap -o before.json
+bst-snapshot --from-snapshot after.json --format packed | bst-print --snapshot -
+```
+
+Conversion works offline and preserves the snapshot version, cache states,
+resolved inputs and YAML history when present. To capture history on a live
+project, use `--provenance --history` with the provenance backend. Snapshot
+readers detect the format by content. Each headless comparison accepts `-`
+for one input. Redirect binary output to a file or pipe. Reading a packed
+file from a pipe requires temporary disk space for the compressed input.
+
+A packed snapshot uses a ZIP directory to locate `graph.json`, `details.json`
+(from snapshot version 2) and `provenance.jsonl` (version 3). The graph
+stores `storage_version: 1` independently of the snapshot schema. Each history
+line maps a group of elements to provenance records. The reader opens members
+directly without extracting files. Commands such as `bst-path` and `bst-plan`
+read only the graph. `bst-optimize --series` also reads resolved inputs.
+Explanations with history and JSON reports embedding the full snapshot retain
+the captured evidence. Plain and gzip JSON require parsing the entire document.
+
+Packed queries validate the directory and the sections they read. To check
+all sections, including unused YAML history, run
+`bst-snapshot --from-snapshot before.bstsnap > /dev/null`.
+See the [storage benchmarks](benchmarks/README.md#snapshot-storage) for
+measurements and commands to compare formats on your own project.
 
 ## Navigation
 
@@ -896,11 +934,11 @@ covers elements without sources. Unresolved keys are null. A key change alone is
 not interpreted as an upstream version change. Workspace content is not captured;
 only workspace presence is recorded. Artifact contents and sizes are not compared.
 
-Basic snapshots use `format_version: 1`; `snapshot --details` writes version 2
-with a separate, validated per-element `details` map. `snapshot --provenance`
+Basic snapshots use `format_version: 1`. `bst-snapshot --details` writes version 2
+with a separate, validated per-element `details` map. `bst-snapshot --provenance`
 writes version 3 with an additional `provenance` map covering exactly those nodes.
 All three versions are readable. Provenance entries, reference coverage, and
-resolved values are validated on load.
+resolved values are validated when the provenance section is loaded.
 Snapshots contain canonical targets, metadata (bst version, project
 options and strict mode), a map of nodes keyed by full junction-qualified name,
 and typed directed edges. Basic/detailed snapshots have no timestamps or absolute

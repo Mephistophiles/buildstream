@@ -14,7 +14,6 @@
 """Rank rebuild exposure and review dependency edits without modifying a project."""
 
 import json
-import sys
 
 from bst_tools_core.cli import positive_int
 
@@ -25,7 +24,7 @@ from .costs import Work, exclusive_costs, ordered_graph, rank, rebuild_costs
 from .impact import simulate
 from .input_diff import location
 from .lint import alternatives
-from .model import Graph, read_snapshot
+from .model import read_snapshot
 from .plan import plan
 from .trends import trends
 
@@ -321,7 +320,7 @@ def run(args):
         display = render_series
     else:
         if args.snapshot:
-            graph = Graph.from_dict(json.load(sys.stdin)) if args.snapshot == "-" else read_snapshot(args.snapshot)
+            graph = read_snapshot(args.snapshot)
         else:
             if not targets:
                 raise ValueError("Supply a target, --snapshot or --series")

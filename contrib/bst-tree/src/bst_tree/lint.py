@@ -14,7 +14,6 @@
 """Read-only policy checks for resolved BuildStream dependency graphs."""
 
 import json
-import sys
 from collections import Counter, deque
 from fnmatch import fnmatchcase
 from itertools import pairwise
@@ -29,7 +28,7 @@ from .build_history import read_history
 from .cli_common import command, project_arguments
 from .input_diff import location
 from .lint_metrics import METRICS, compare_metrics, read_sizes, validate_budget
-from .model import Graph, read_snapshot
+from .model import read_snapshot
 from .semantic import SCOPES
 from .traversal import components, path_to, walk
 
@@ -426,16 +425,13 @@ def run(args):
     if bool(args.baseline_size) != bool(args.size):
         raise ValueError("Supply both --baseline-size and --size")
 
-    def load(path):
-        return Graph.from_dict(json.load(sys.stdin)) if path == "-" else read_snapshot(path)
-
-    baseline = load(args.baseline) if args.baseline else None
+    baseline = read_snapshot(args.baseline) if args.baseline else None
     history = read_history(args.build_history) if args.build_history else None
     sizes = (read_sizes(args.baseline_size), read_sizes(args.size)) if args.size else None
     if args.snapshot:
         if args.directory or args.option:
             raise ValueError("Offline snapshots cannot use -C or project options")
-        graph = load(args.snapshot)
+        graph = read_snapshot(args.snapshot)
         selected = roots or None
     else:
         if not roots:

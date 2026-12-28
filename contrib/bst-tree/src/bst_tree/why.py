@@ -14,13 +14,12 @@
 """Explain dependency membership with root-relative evidence."""
 
 import json
-import sys
 from itertools import pairwise
 
 from .adapter import capture
 from .cli_common import capture_limits, command, option_argument
 from .input_diff import location
-from .model import Graph, read_snapshot
+from .model import read_snapshot
 from .semantic import SCOPES
 from .traversal import path_to, walk
 
@@ -130,7 +129,7 @@ def run(args):
     if args.snapshot:
         if args.directory or args.option or args.provenance:
             raise ValueError("--snapshot uses captured data only. Omit -C, project options and --provenance.")
-        graph = Graph.from_dict(json.load(sys.stdin)) if args.snapshot == "-" else read_snapshot(args.snapshot)
+        graph = read_snapshot(args.snapshot)
     else:
         if not targets:
             raise ValueError("Live queries require a target")

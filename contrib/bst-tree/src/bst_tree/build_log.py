@@ -97,7 +97,7 @@ def read_log(path):
     }
 
 
-def paired_runs(pairs):
+def paired_runs(pairs, *, level="graph"):
     """Load strict snapshot/log pairs once, rejecting reused logs and incompatible project options."""
     previous = None
     seen_logs = set()
@@ -111,7 +111,7 @@ def paired_runs(pairs):
             raise ValueError(f"Duplicate input log: {path}")
         seen_logs.add(identity)
         try:
-            graph = read_snapshot(snapshot)
+            graph = read_snapshot(snapshot, level=level)
             if graph.metadata.get("strict") is not True:
                 raise ValueError("Strict snapshot required")
             current = {k: graph.metadata.get(k) for k in ("bst_version", "options")}

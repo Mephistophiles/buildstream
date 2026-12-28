@@ -15,7 +15,6 @@
 
 import heapq
 import json
-import sys
 from collections import defaultdict, deque
 
 from bst_tools_core.cli import positive_int
@@ -24,7 +23,7 @@ from .adapter import capture
 from .build_history import estimate, read_history, render_estimate
 from .build_log import compare_log, read_log, render_actual
 from .cli_common import command, project_arguments
-from .model import Graph, read_snapshot
+from .model import read_snapshot
 from .traversal import walk
 
 
@@ -237,7 +236,7 @@ def predict(args):
     if args.snapshot:
         if args.directory or args.option:
             raise ValueError("--snapshot cannot be combined with live project options")
-        graph = Graph.from_dict(json.load(sys.stdin)) if args.snapshot == "-" else read_snapshot(args.snapshot)
+        graph = read_snapshot(args.snapshot, level="graph")
     else:
         if not args.targets:
             raise ValueError("Supply a target or --snapshot")

@@ -174,7 +174,7 @@ def _run_size(args, cas):
     cancelled = threading.Event()
     try:
         if args.snapshot:
-            graph = read_snapshot(args.snapshot)
+            graph = read_snapshot(args.snapshot, level="graph")
         elif args.archive:
             graph = Graph(
                 sorted(archives),

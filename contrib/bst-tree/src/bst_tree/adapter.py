@@ -117,6 +117,7 @@ def capture(
     format_string = report_template(_fields(detailed, cache_state), marker)
     report = execute(["show", "--deps", "all", "--order", "alpha", "--format", format_string, "--", *targets])
     parsed = parse_report(report, marker, detailed=detailed, cache_state=cache_state)
+    del report
     nodes, edges = parsed[:2]
     # Resolve links/normalized target names using the same public interface.
     roots_report = execute(["show", "--deps", "none", "--format", "%{name}", "--", *targets])
@@ -166,6 +167,7 @@ def capture(
         repeated = execute(["show", "--deps", "all", "--order", "alpha", "--format", format_string, "--", *targets])
         if not same_value(parse_report(repeated, marker, detailed=True, cache_state=cache_state), parsed):
             raise ValueError("Project changed during provenance capture; retry the snapshot")
+        del repeated, parsed
         if any(not isinstance(e.get("resolved_inputs"), dict) for e in data["elements"]):
             raise ValueError("Snapshot provenance requires this fork's lossless resolved_inputs JSON export")
         # Public show YAML is a display format and may change scalar types or

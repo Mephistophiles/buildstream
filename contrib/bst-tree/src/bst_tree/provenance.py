@@ -138,7 +138,7 @@ def leaf_paths(value, prefix=""):
         yield prefix
 
 
-def validate_snapshot_provenance(provenance, nodes, details):
+def validate_snapshot_provenance(provenance, nodes, details, *, decoded=False):
     if not isinstance(provenance, dict) or set(provenance) != set(nodes):
         raise ValueError("Snapshot provenance must cover exactly the graph nodes")
     validate_report({"format_version": 1, "query": "input-provenance", "elements": list(provenance.values())})
@@ -160,6 +160,8 @@ def validate_snapshot_provenance(provenance, nodes, details):
                 raise ValueError("Snapshot provenance history is not declared")
             if any(ref["path"] not in entries for ref in entry["references"]):
                 raise ValueError("Snapshot provenance has unavailable variable references")
+    if decoded:
+        return
     try:
         json.dumps(provenance, allow_nan=False)
     except (ValueError, TypeError) as error:

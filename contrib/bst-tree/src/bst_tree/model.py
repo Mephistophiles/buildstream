@@ -14,13 +14,13 @@
 """Portable graph model and versioned snapshots (no BuildStream imports)."""
 
 import json
-import os
+import math
 import re
-import tempfile
 from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
 
+from .storage import atomic_file, load_data, write_data
 from .traversal import path_to, walk
 
 DETAIL_FIELDS = ("config", "vars", "env", "public")
@@ -48,17 +48,13 @@ def validate_details(details, nodes):
             return all(isinstance(k, str) and valid(v) for k, v in value.items())
         if isinstance(value, list):
             return all(valid(v) for v in value)
-        return value is None or type(value) in (str, bool, int, float)
+        return value is None or type(value) in (str, bool, int) or (type(value) is float and math.isfinite(value))
 
     for data in details.values():
         if not isinstance(data, dict) or set(data) != set(DETAIL_FIELDS):
             raise ValueError("Invalid snapshot detail fields")
         if not all(isinstance(v, dict) and valid(v) for v in data.values()):
             raise ValueError("Snapshot details require JSON-compatible mappings")
-    try:
-        json.dumps(details, allow_nan=False)
-    except (ValueError, TypeError) as error:
-        raise ValueError("Invalid snapshot detail values") from error
 
 
 @dataclass
@@ -144,6 +140,10 @@ class Graph:
 
     @classmethod
     def from_dict(cls, data):
+        return cls._from_dict(data, decoded=False)
+
+    @classmethod
+    def _from_dict(cls, data, *, decoded):
         if (
             not isinstance(data, dict)
             or type(data.get("format_version")) is not int
@@ -172,6 +172,9 @@ class Graph:
         if not isinstance(records, list) or not isinstance(data.get("metadata"), dict):
             raise ValueError("Invalid snapshot edges or metadata")
         edges = {}
+        # Reuse canonical node names and the three possible immutable role sets.
+        names = {name: name for name in nodes}
+        roles = {}
         for edge in records:
             if not isinstance(edge, dict) or set(edge) != {"from", "to", "types"}:
                 raise ValueError("Invalid edge")
@@ -182,7 +185,8 @@ class Graph:
                 raise ValueError("Invalid edge types")
             if (parent, child) in edges:
                 raise ValueError("Duplicate edge")
-            edges[parent, child] = frozenset(kinds)
+            types = frozenset(kinds)
+            edges[names[parent], names[child]] = roles.setdefault(types, types)
         details = data.get("details")
         if data["format_version"] >= 2:
             validate_details(details, nodes)
@@ -192,7 +196,7 @@ class Graph:
         if data["format_version"] == 3:
             from .provenance import validate_snapshot_provenance
 
-            validate_snapshot_provenance(provenance, nodes, details)
+            validate_snapshot_provenance(provenance, nodes, details, decoded=decoded)
         elif "provenance" in data:
             raise ValueError("Snapshot provenance requires format version 3")
         states = data.get("cache_state")
@@ -225,26 +229,23 @@ def snapshot_window(paths, days):
     return paths, (dates[-1] - dates[0]).days if dates else None
 
 
-def read_snapshot(path):
-    with open(path, encoding="utf-8") as stream:
-        return Graph.from_dict(json.load(stream))
+def read_snapshot(path, *, level="full"):
+    """Read a snapshot. Packed inputs may skip unused history or all resolved inputs."""
+    graph = Graph._from_dict(load_data(path, level), decoded=True)
+    # Monolithic JSON must be parsed and validated in full, but a long
+    # series need not retain its unused fields while reading the next file.
+    if level != "full":
+        graph.provenance = None
+    if level == "graph":
+        graph.details = None
+    return graph
 
 
-def write_snapshot(graph, path):
-    write_json(graph.as_dict(), path)
+def write_snapshot(graph, path, *, storage=None):
+    write_data(graph.as_dict(), path, storage)
 
 
 def write_json(data, path):
-    destination = Path(path)
-    temporary = None
-    try:
-        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=destination.parent, delete=False) as stream:
-            temporary = stream.name
-            json.dump(data, stream, ensure_ascii=False, sort_keys=True, indent=2)
-            stream.write("\n")
-            stream.flush()
-            os.fsync(stream.fileno())
-        os.replace(temporary, destination)
-    finally:
-        if temporary and os.path.exists(temporary):
-            os.unlink(temporary)
+    with atomic_file(path, binary=False) as stream:
+        json.dump(data, stream, ensure_ascii=False, sort_keys=True, indent=2)
+        stream.write("\n")

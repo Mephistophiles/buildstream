@@ -14,12 +14,11 @@
 """Standalone bst-impact entry point."""
 
 import json
-import sys
 
 from .adapter import capture
 from .cli_common import command, project_arguments
 from .impact import compare_impact, consumers, has_impact, removal_impact
-from .model import Graph, read_snapshot
+from .model import read_snapshot
 from .semantic import SCOPES
 
 
@@ -64,7 +63,7 @@ def configure_parser(parser):
 
 
 def _load(path):
-    return Graph.from_dict(json.load(sys.stdin)) if path == "-" else read_snapshot(path)
+    return read_snapshot(path, level="graph")
 
 
 def analyze(args):
@@ -75,7 +74,7 @@ def analyze(args):
         and not args.snapshot
         and not pair
         and len(args.names) == 2
-        and all(n.endswith(".json") or n == "-" for n in args.names)
+        and all(n.endswith((".json", ".json.gz", ".bstsnap")) or n == "-" for n in args.names)
     ):
         pair = args.names
     if (args.snapshot or pair) and (args.directory or args.option):

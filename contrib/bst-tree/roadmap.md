@@ -70,8 +70,8 @@ They share the `bst_tree` Python package and snapshot formats. See the
   unexpected runtime tools and cycles. Flag potentially redundant declarations
   for review because direct dependencies may carry additional configuration.
 - [x] [Benchmark graphs of 1k, 10k and 50k elements](benchmarks/README.md).
-  Keep the snapshot format unchanged. Revisit persistent indexes, lazy input
-  loading and compression after measuring detailed project snapshots.
+  Keep the JSON schema unchanged. See [P12](#p12--snapshot-storage-and-memory)
+  for measurements of detailed snapshots and selective reads.
 
 ## P3 — Build history and migration
 
@@ -182,10 +182,13 @@ They share the `bst_tree` Python package and snapshot formats. See the
 
 ## P12 — Snapshot storage and memory
 
-- [ ] Measure load time, peak memory and disk usage on detailed project
-  snapshots with input histories and on long snapshot series.
-- [ ] Evaluate compression, lazy loading and persistent indexes against these
-  measurements. Verify equivalent reports across storage formats.
+- [x] [Measure load time, peak RSS and disk usage](benchmarks/README.md#snapshot-storage)
+  on snapshots with input histories, a live BuildStream project in CI and
+  series of up to 100 snapshots.
+- [x] Support [plain JSON, gzip and packed snapshots](README.md#snapshot-storage)
+  with offline conversion. Use the ZIP directory as a persistent section
+  index so graph queries skip input history without a separate cache.
+  Verify identical reports on mixed inputs and preserve snapshot versions 1–3.
 
 ## P13 — Dependency simplification
 

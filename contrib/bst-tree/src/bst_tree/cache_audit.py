@@ -146,7 +146,7 @@ def _collect(pairs, deps, explain):
     runs = []
     keys = defaultdict(set)
     previous = None
-    for snapshot, path, graph, log in paired_runs(pairs):
+    for snapshot, path, graph, log in paired_runs(pairs, level="details" if explain else "graph"):
         try:
             run = _observe(graph, previous, log, deps, explain)
         except (ValueError, OSError) as exc:

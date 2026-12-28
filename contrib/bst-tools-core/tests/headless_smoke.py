@@ -68,6 +68,11 @@ with tempfile.TemporaryDirectory() as temporary:
     graph.edges[app, library] = frozenset({"build"})
     updated = root / "updated.json"
     write_snapshot(graph, updated)
+    packed = root / "updated.bstsnap"
+    convert = run_tool("bst-snapshot", "--from-snapshot", str(updated), "-o", str(packed))
+    assert convert.returncode == 0, convert.stderr
+    equivalent = run_tool("bst-graph-diff", str(packed), str(updated), "--check")
+    assert equivalent.returncode == 0, equivalent.stderr
 
     graph_delta = run_tool(
         "bst-graph-diff", str(snapshot), "-", "--format", "json", "--check", input=updated.read_text()

@@ -261,14 +261,11 @@ def run_graph_query(args):
     )
     runner = CliRunner(args.timeout, args.output_limit)
     try:
-        if args.snapshot == "-":
-            graph = Graph.from_dict(json.load(sys.stdin))
+        if args.snapshot:
+            embedded = args.format == "json" and args.command in ("tree", "rdeps")
+            graph = read_snapshot(args.snapshot, level="full" if embedded else "graph")
         else:
-            graph = (
-                read_snapshot(args.snapshot)
-                if args.snapshot
-                else capture(targets, args.directory, args.option, run=runner)
-            )
+            graph = capture(targets, args.directory, args.option, run=runner)
         report = query_graph(
             graph,
             args.command,

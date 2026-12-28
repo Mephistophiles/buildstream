@@ -133,3 +133,51 @@ and aggregating one synthetic one-second measurement per element. Generation
 and file writes are excluded. A local Python 3.12 run took 6.00 s for the
 two transitions, 49,998 changed dependencies and 100,000 changed key events.
 This stresses the analyzer independently of actual cache hits.
+
+## Snapshot storage
+
+Run from the repository root. The first two commands generate strict version 3
+snapshots with cache states, resolved inputs and two history steps per entry.
+The last command converts an existing chronological series in a temporary
+directory. Omit `--compare` to time the original files as supplied.
+
+```sh
+python3 contrib/bst-tree/benchmarks/storage.py --size 1000 --count 12
+python3 contrib/bst-tree/benchmarks/storage.py --size 200 --count 100
+python3 contrib/bst-tree/benchmarks/storage.py --compare before.json after.json
+```
+
+The [live project benchmark](#live-project) also compares all three formats
+on a pair captured by BuildStream in the Python 3.14 `bst-origin` job.
+Each operation runs in a fresh process. Times include reading, decoding,
+validation of loaded sections and the requested analysis. Generation,
+conversion and interpreter startup are excluded. Peak RSS includes the
+interpreter. The benchmark checks the node, path and interval counts across
+formats. `tests/test_storage.py` compares complete reports on mixed formats.
+
+Local Linux measurements on Python 3.12.16, medians of three runs on the same
+12 files of 1,000 elements each. Cells show **milliseconds / peak MiB**.
+The pair loads all data in the first two snapshots. The path query reads
+the first graph. The series analyzes all 11 adjacent transitions.
+
+| Storage | Total bytes | Full pair | One path | Series |
+| --- | ---: | ---: | ---: | ---: |
+| JSON before P12 (`11ce8b5`) | 79,110,768 | 236.8 / 59.0 | 117.6 / 37.8 | 1,626.4 / 59.6 |
+| JSON | 79,110,768 | 220.1 / 65.2 | 86.8 / 38.3 | 1,149.3 / 53.0 |
+| gzip JSON | 1,022,256 | 119.5 / 49.7 | 73.6 / 35.2 | 990.8 / 37.5 |
+| Packed | 831,094 | 191.7 / 47.2 | 5.1 / 18.4 | 187.8 / 23.1 |
+
+On a second workload of 100 snapshots with 200 elements each, one run over
+99 intervals took 1,615.8 ms / 24.9 MiB for JSON, 1,614.4 ms / 22.6 MiB
+for gzip and 312.7 ms / 18.2 MiB for packed storage. Total file sizes
+were 131,856,400, 1,869,553 and 1,502,268 bytes respectively.
+
+These inputs repeat many strings. Real compression ratios depend on the
+project and filesystem cache state affects timings. Plain JSON remains
+the default for interchange. Its full-pair peak grew in this sample.
+Gzip was fastest for reading all history. Packed files use the persistent
+ZIP directory to skip entire sections, which helped both path queries and
+series analysis. Both operations still traverse the graph. A separate
+per-element index would require maintaining another copy or invalidating a
+cache after updates. Revisit it if workloads need random access to individual
+histories. These measurements are observations, not CI timing thresholds.

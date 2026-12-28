@@ -104,7 +104,7 @@ def _replay(new, roots, selected, incoming, edits, unmatched):
 
 def _load(path, roots, context):
     try:
-        graph = read_snapshot(path)
+        graph = read_snapshot(path, level="details")
         if graph.metadata.get("strict") is not True:
             raise ValueError("Strict keys are required for --series")
         current = {k: graph.metadata.get(k) for k in ("bst_version", "options")}

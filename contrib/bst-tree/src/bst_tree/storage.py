@@ -1,0 +1,192 @@
+#
+#  Licensed under the Apache License, Version 2.0 (the "License");
+#  you may not use this file except in compliance with the License.
+#  You may obtain a copy of the License at
+#
+#      http://www.apache.org/licenses/LICENSE-2.0
+#
+#  Unless required by applicable law or agreed to in writing, software
+#  distributed under the License is distributed on an "AS IS" BASIS,
+#  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+#  See the License for the specific language governing permissions and
+#  limitations under the License.
+#
+"""Portable snapshot storage. A packed file uses the ZIP directory as a section index."""
+
+import gzip
+import io
+import json
+import math
+import os
+import shutil
+import sys
+import tempfile
+import zipfile
+import zlib
+from contextlib import contextmanager, nullcontext
+from pathlib import Path
+
+FORMATS = ("json", "gzip", "packed")
+_SECTIONS = ("graph.json", "details.json", "provenance.jsonl")
+_MAGIC = b"PK\x03\x04"
+
+
+def _number(text):
+    value = float(text)
+    if not math.isfinite(value):
+        raise ValueError(f"Non-finite snapshot number: {text}")
+    return value
+
+
+def _decode(raw):
+    # Reject NaN, Infinity and overflowing exponents at decode time. This
+    # avoids re-encoding the entire YAML history to check its scalar values.
+    if isinstance(raw, bytes):
+        raw = raw.decode("utf-8")
+    return json.loads(raw, parse_float=_number, parse_constant=_number)
+
+
+def _unpack(stream, level):
+    with zipfile.ZipFile(stream) as archive:
+        members = archive.infolist()
+        if any(m.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED) or m.flag_bits & 1 for m in members):
+            raise ValueError("Unsupported packed snapshot compression or encryption")
+        if "graph.json" not in archive.namelist():
+            raise ValueError("Missing packed snapshot graph")
+        data = _decode(archive.read("graph.json"))
+        if (
+            not isinstance(data, dict)
+            or type(data.get("storage_version")) is not int
+            or data.pop("storage_version") != 1
+        ):
+            raise ValueError("Unsupported packed snapshot storage version")
+        version = data.get("format_version")
+        if type(version) is not int or version not in (1, 2, 3):
+            raise ValueError("Unsupported packed snapshot format")
+        if sorted(archive.namelist()) != sorted(_SECTIONS[:version]) or "details" in data or "provenance" in data:
+            raise ValueError("Invalid packed snapshot sections")
+        if version >= 2 and level != "graph":
+            data["details"] = _decode(archive.read("details.json"))
+        if version == 3 and level == "full":
+            records = {}
+            with archive.open("provenance.jsonl") as entries:
+                for line in entries:
+                    block = _decode(line)
+                    if not isinstance(block, dict) or not block or not records.keys().isdisjoint(block):
+                        raise ValueError("Invalid or duplicate packed provenance block")
+                    records.update(block)
+            data["provenance"] = records
+        data["format_version"] = min(version, {"graph": 1, "details": 2, "full": 3}[level])
+        return data
+
+
+def load_data(path, level):
+    if level not in ("graph", "details", "full"):
+        raise ValueError("Unknown snapshot section selection")
+    source = nullcontext(getattr(sys.stdin, "buffer", sys.stdin)) if path == "-" else open(path, "rb")
+    try:
+        with source as stream:
+            if isinstance(stream, io.TextIOBase):
+                return _decode(stream.read())
+            prefix = stream.read(4)
+            if not stream.seekable():
+                if prefix.startswith(_MAGIC):
+                    # ZIP indexes live at EOF. Never extract archive paths.
+                    with tempfile.TemporaryFile() as tmp:
+                        tmp.write(prefix)
+                        shutil.copyfileobj(stream, tmp)
+                        return _unpack(tmp, level)
+                raw = prefix + stream.read()
+                return _decode(gzip.decompress(raw) if prefix.startswith(b"\x1f\x8b") else raw)
+            stream.seek(0)
+            if prefix.startswith(b"\x1f\x8b"):
+                with gzip.GzipFile(fileobj=stream, mode="rb") as decoded:
+                    return _decode(decoded.read().decode("utf-8"))
+            if prefix.startswith(_MAGIC):
+                return _unpack(stream, level)
+            return _decode(stream.read().decode("utf-8"))
+    except (zipfile.BadZipFile, EOFError, zlib.error, NotImplementedError) as exc:
+        raise ValueError(f"Invalid compressed snapshot: {exc}") from exc
+
+
+@contextmanager
+def atomic_file(path, *, binary=True):
+    destination = Path(path)
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w+b" if binary else "w", encoding=None if binary else "utf-8", dir=destination.parent, delete=False
+        ) as stream:
+            temporary = stream.name
+            yield stream
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, destination)
+    finally:
+        if temporary and os.path.exists(temporary):
+            os.unlink(temporary)
+
+
+def _compact(value):
+    return json.dumps(value, ensure_ascii=False, sort_keys=True, allow_nan=False, separators=(",", ":")).encode()
+
+
+def _member(archive, name):
+    info = zipfile.ZipInfo(name)  # fixed timestamp for repeatable output
+    info.compress_type = zipfile.ZIP_DEFLATED
+    return archive.open(info, "w", force_zip64=True)
+
+
+def _pack(data, stream):
+    base = {k: v for k, v in data.items() if k not in ("details", "provenance")}
+    base["storage_version"] = 1
+    with zipfile.ZipFile(stream, "w") as archive:
+        with _member(archive, "graph.json") as entry:
+            entry.write(_compact(base))
+        if "details" in data:
+            with _member(archive, "details.json") as entry:
+                entry.write(_compact(data["details"]))
+        if "provenance" in data:
+            # Keep JSON's shared key strings within a block, while bounding
+            # transient encoded history to a small group of elements.
+            records = data["provenance"]
+            names = sorted(records)
+            with _member(archive, "provenance.jsonl") as entry:
+                for i in range(0, len(names), 64):
+                    entry.write(_compact({n: records[n] for n in names[i : i + 64]}) + b"\n")
+
+
+def _json_text(data, stream, *, compact=False):
+    if compact:
+        json.dump(data, stream, ensure_ascii=False, sort_keys=True, allow_nan=False, separators=(",", ":"))
+    else:
+        json.dump(data, stream, ensure_ascii=False, sort_keys=True, allow_nan=False, indent=2)
+    stream.write("\n")
+
+
+def _json_bytes(data, stream, *, compact=False):
+    text = io.TextIOWrapper(stream, encoding="utf-8", newline="\n")
+    try:
+        _json_text(data, text, compact=compact)
+    finally:
+        text.detach()
+
+
+def write_data(data, path, storage=None):
+    if storage is None:
+        storage = {".gz": "gzip", ".bstsnap": "packed"}.get(Path(path).suffix.lower(), "json")
+    if storage not in FORMATS:
+        raise ValueError(f"Unknown snapshot format: {storage}")
+    if path == "-" and storage == "json":
+        _json_text(data, sys.stdout)
+        return
+    if path == "-" and (sys.stdout.isatty() or not hasattr(sys.stdout, "buffer")):
+        raise ValueError("Redirect compressed snapshot output to a file or pipe")
+    with nullcontext(sys.stdout.buffer) if path == "-" else atomic_file(path) as stream:
+        if storage == "packed":
+            _pack(data, stream)
+        elif storage == "gzip":
+            with gzip.GzipFile(filename="", mode="wb", fileobj=stream, compresslevel=3, mtime=0) as encoded:
+                _json_bytes(data, encoded, compact=True)
+        else:
+            _json_bytes(data, stream)

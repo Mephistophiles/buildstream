@@ -17,6 +17,8 @@ import argparse
 import asyncio
 import json
 import shutil
+import subprocess
+import sys
 import tempfile
 from pathlib import Path
 from time import perf_counter
@@ -96,7 +98,11 @@ def main():
     if args.components < 1:
         parser.error("Supply a positive component count")
     with tempfile.TemporaryDirectory() as tmp:
-        asyncio.run(measure(list(snapshots(Path(tmp), args.components))))
+        pair = list(snapshots(Path(tmp), args.components))
+        script = Path(__file__).with_name("storage.py")
+        storage = subprocess.check_output([sys.executable, script, "--compare", *pair], text=True)
+        print("Live storage benchmark", storage.strip())
+        asyncio.run(measure(pair))
 
 
 if __name__ == "__main__":
