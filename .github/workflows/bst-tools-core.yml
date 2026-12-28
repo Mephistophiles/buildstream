@@ -51,7 +51,18 @@ jobs:
       - name: Install and update the tool suite
         run: |
           ./contrib/install-bst-tools.sh
-          ./contrib/install-bst-tools.sh --force
+          ./contrib/install-bst-tools.sh --force --trace
+      - name: Confirm the pipx recorder loads the pinned BuildStream without publishing bst
+        run: |
+          test ! -e "$PIPX_BIN_DIR/bst"
+          test ! -L "$PIPX_BIN_DIR/bst"
+          "$PIPX_HOME/venvs/bst-tools/bin/python" -I - <<'PYTHON'
+          from importlib.metadata import version
+          from bst_tools.tree.doctor_probe import runner_info
+          from bst_tools.tree.trace import LIVE_BST_VERSION
+          assert version("BuildStream") == LIVE_BST_VERSION
+          runner_info()
+          PYTHON
       - name: Check entry points and dependencies
         run: |
           test ! -e "$PIPX_BIN_DIR/bst-tree"

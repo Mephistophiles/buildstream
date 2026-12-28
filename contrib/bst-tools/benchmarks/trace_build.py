@@ -11,7 +11,7 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
-"""Linux experiment on a generated project. Run with BuildStream 2.8.0."""
+"""Linux experiment on a generated project. Run with BuildStream 2.8.2."""
 
 import hashlib
 import json

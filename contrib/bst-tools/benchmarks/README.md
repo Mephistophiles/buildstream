@@ -205,7 +205,7 @@ reads matter most for queries that can skip the provenance section.
 
 ## Build trace probe
 
-Use an isolated Linux test environment with BuildStream 2.8.0, BuildBox,
+Use an isolated Linux test environment with BuildStream 2.8.2, BuildBox,
 bubblewrap, Clang, LLD, Ninja and strace installed. The fixture copies
 distribution binaries from `/usr/bin` or `/bin` and their shared libraries.
 The Linux CI job installs these packages. GNU time adds peak RSS when

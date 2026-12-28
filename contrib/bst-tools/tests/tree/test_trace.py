@@ -23,7 +23,7 @@ from pathlib import Path
 import pytest
 
 from bst_tools.tree.model import read_snapshot
-from bst_tools.tree.trace import Journal, encode, replay
+from bst_tools.tree.trace import LIVE_BST_VERSION, Journal, encode, replay
 from bst_tools.tree.trace_backend import Attempt, channel, observation
 from bst_tools.tree.trace_cli import main
 
@@ -184,6 +184,15 @@ def test_replay_checks_limit_keys_and_options(tmp_path, capsys):
     assert output.read_bytes() == b"keep"
 
 
+def test_previous_version_is_replay_only(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr("bst_tools.tree.trace_cli.version", lambda _: "2.8.0")
+    output = tmp_path / "live.jsonl"
+    assert main(["app.bst", "-o", str(output)]) == 2
+    assert LIVE_BST_VERSION in capsys.readouterr().err and not output.exists()
+    assert main(["--replay", str(DATA / "trace.jsonl"), "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["bst_version"] == "2.8.0"
+
+
 def test_cli_preserves_exit_code_and_does_not_store_arguments(monkeypatch, tmp_path, capsys):
     class Worker:
         def __init__(self, argv, *, pass_fds, stdout):
@@ -200,7 +209,7 @@ def test_cli_preserves_exit_code_and_does_not_store_arguments(monkeypatch, tmp_p
         def wait(self):
             return 17
 
-    monkeypatch.setattr("bst_tools.tree.trace_cli.version", lambda _: "2.8.0")
+    monkeypatch.setattr("bst_tools.tree.trace_cli.version", lambda _: LIVE_BST_VERSION)
     monkeypatch.setattr(subprocess, "Popen", Worker)
     path = tmp_path / "failed.jsonl"
     assert main(["app.bst", "--option", "option", "PRIVATE", "-o", str(path), "--format", "json"]) == 17
@@ -230,7 +239,7 @@ def test_interrupt_keeps_closed_report(tmp_path, monkeypatch, capsys):
         def send_signal(self, sig):
             self.signaled = True
 
-    monkeypatch.setattr("bst_tools.tree.trace_cli.version", lambda _: "2.8.0")
+    monkeypatch.setattr("bst_tools.tree.trace_cli.version", lambda _: LIVE_BST_VERSION)
     monkeypatch.setattr(subprocess, "Popen", Interrupted)
     output = tmp_path / "interrupted.jsonl"
     assert main(["app.bst", "-o", str(output)]) == 130

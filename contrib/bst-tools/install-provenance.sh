@@ -25,7 +25,7 @@ fi
 if ! "$python" -I -m pip --version >/dev/null 2>&1; then
     "$python" -I -m ensurepip --upgrade
 fi
-"$python" -I -m pip install 'BuildStream==2.8.0' 'Cython>=3.1' setuptools \
+"$python" -I -m pip install 'BuildStream==2.8.2' 'Cython>=3.1' setuptools \
     'buildstream-plugins==2.7.0' 'buildstream-plugins-community==2.3.0' 'requests==2.33.1'
 overlay=$(mktemp -d "$runtime/overlay.XXXXXXXX")
 if ! "$python" -I "$source_dir/build_provenance.py" "$overlay" "$runtime/bst-provenance"; then

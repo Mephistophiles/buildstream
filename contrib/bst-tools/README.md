@@ -1316,7 +1316,7 @@ locations; the frontend does not guess origins by searching `.bst` files.
 
 The installer creates a private virtual environment under
 `${XDG_DATA_HOME:-$HOME/.local/share}/bst-tree/provenance`, installs
-BuildStream 2.8.0, and compiles the checkout's native history extension.
+BuildStream 2.8.2, and compiles the checkout's native history extension.
 It requires Python 3.10+, Python development headers and a C compiler.
 The private environment includes `buildstream-plugins==2.7.0`,
 `buildstream-plugins-community==2.3.0`, and `requests==2.33.1`.
@@ -1658,7 +1658,7 @@ project and summarizes the original journal without exporting raw paths.
 Omit `--trace run.jsonl` if no recording survived.
 
 `bst-trace` runs a real strict, non-interactive `bst build`. Live recording uses private
-BuildStream 2.8.0 hooks on Linux. Install the trace extra and any project
+BuildStream 2.8.2 hooks on Linux. Install the trace extra and any project
 plugins in the **same Python environment** as the command. From the
 repository root, use
 

@@ -110,7 +110,7 @@ input, unavailable and remote actions, redaction and interruption handling.
 ## First experiment
 
 The [Linux CI probe](../../.github/workflows/bst-tree.yml) builds a compose
-target and a manual element on BuildStream 2.8.0. It records actual stage
+target and a manual element on BuildStream 2.8.2. It records actual stage
 results, shell requests and BuildBox actions. For the manual element it
 instruments just the Ninja command inside the sandbox. Private hooks run in
 a separate fixture process. See the [reproduction guide](benchmarks/README.md#build-trace-probe).

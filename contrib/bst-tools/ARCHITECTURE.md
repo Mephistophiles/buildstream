@@ -136,7 +136,7 @@ The [SBOM guide](docs/sbom.md) gives expected answers and counterexamples.
 ### A11. Observation has no general output binding
 
 **Attribution and diagnostics, P26 and P30.** The private [worker](src/bst_tools/tree/trace_backend.py)
-is pinned to BuildStream 2.8.0 on Linux. It records staged paths, selected
+is pinned to BuildStream 2.8.2 on Linux. It records staged paths, selected
 successful operations, build status and available output tree identities.
 Requests can be batched. There is no general copy ledger or output byte
 history. [SBOM trace matching](src/bst_tools/tree/sbom.py) accepts one

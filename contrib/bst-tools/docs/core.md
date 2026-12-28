@@ -51,7 +51,7 @@ as needed, for example `python -m pip install './contrib/bst-tools[cas,elf]'`.
 | `cas` | protobuf for the local index and CAS consumers |
 | `elf` | pyelftools for ELF parsing |
 | `tui` | Textual and Rich for interactive commands |
-| `trace` | BuildStream 2.8.0 for the live Linux recorder |
+| `trace` | BuildStream 2.8.2 for the live Linux recorder |
 | `all` | All four runtime extras |
 | `test` | pytest, asyncio support and JSON Schema validation |
 

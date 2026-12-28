@@ -15,7 +15,7 @@ dependencies = ["ruamel.yaml>=0.18"]
 cas = ["protobuf>=4.25"]
 elf = ["pyelftools>=0.32,<1"]
 tui = ["textual>=8.2,<9", "rich>=14.2"]
-trace = ["BuildStream==2.8.0"]
+trace = ["BuildStream==2.8.2"]
 all = ["bst-tools[cas,elf,tui,trace]==0.2.0"]
 test = ["pytest>=8", "pytest-asyncio>=0.24", "jsonschema>=4.18,<5"]
 

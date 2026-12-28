@@ -22,7 +22,7 @@ from pathlib import PurePosixPath
 from bst_tools.core.json_input import Budget, records as json_records
 from bst_tools.core.ownership import Owner, PathOwners
 
-LIVE_BST_VERSION = "2.8.0"
+LIVE_BST_VERSION = "2.8.2"
 FILE_OPERATIONS = ("read", "pread64", "access", "faccessat", "newfstatat", "statx")
 DEFAULT_LIMIT = 64 * 1024 * 1024
 RECORD_LIMIT = 64 * 1024

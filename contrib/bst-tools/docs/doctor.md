@@ -48,7 +48,7 @@ To map the sample attempt numbers back to project elements locally, use
 
 | Signal | What to check next |
 | --- | --- |
-| `trace.adapter` blocked | Linux and BuildStream 2.8.0 in the recorder's Python environment. Check the trace extra and project plugins |
+| `trace.adapter` blocked | Linux and BuildStream 2.8.2 in the recorder's Python environment. Check the trace extra and project plugins |
 | `trace.runner` | Which buildbox-run the adapter chose. A PATH executable can shadow the bundled copy |
 | `trace.bind-mount` | The current runner's advertised capability. A successful capability query leaves runtime permissions untested |
 | `trace.missing-bind-mount` | The runner during that recorded action lacked the capability. Check which runner was selected on that worker |
