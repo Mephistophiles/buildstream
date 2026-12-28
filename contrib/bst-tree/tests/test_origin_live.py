@@ -25,7 +25,7 @@ pytestmark = pytest.mark.skipif(
 
 
 def test_native_provenance_includes_conditions_and_transitive_variables(tmp_path, monkeypatch, capsys):
-    from bst_tree.provenance import provenance_command
+    from bst_tree.adapter import provenance_command
 
     bst = provenance_command()[0]
     if os.environ.get("BST_TREE_TEST_PRIVATE") == "1":

@@ -28,9 +28,9 @@ from .input_diff import input_changes, location, render_inputs
 from .keygraph import members
 from .model import DETAIL_FIELDS
 from .result_table import compact_name
-from .semantic import LABELS, SCOPES, SemanticDiff
+from .semantic import LABELS, SemanticDiff
 from .semantic_tui import SemanticScreen
-from .traversal import path_to, walk
+from .traversal import SCOPES, path_to, walk
 
 
 class ReviewRoutes(SemanticScreen):

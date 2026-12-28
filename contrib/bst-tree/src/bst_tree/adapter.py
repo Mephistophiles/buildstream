@@ -14,20 +14,32 @@
 """Read the documented bst show interface, with framed multiline fields."""
 
 import json
+import os
 import re
 import subprocess
 import uuid
 from pathlib import Path
 
+from bst_tools_core.process import CliRunner
+from bst_tools_core.project import command_base, parse_records, report_template
 from ruamel.yaml import YAML
 from ruamel.yaml.error import YAMLError
 
-from .provenance import provenance_command
-from .model import DETAIL_FIELDS, Graph, same_value
-from bst_tools_core.project import command_base, parse_records, report_template
-from bst_tools_core.process import CliRunner
+from .json_values import same_value
+from .model import DETAIL_FIELDS, Graph
+from .provenance import validate_report
 
 FIELDS = ("name", "kind", "full-key", "source-info", "workspaced", "build-deps", "runtime-deps")
+
+
+def provenance_command(directory=None, options=()):
+    """Use the private launcher when installed, otherwise the existing bst."""
+    command = command_base(directory, options)
+    data_home = os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share"
+    executable = Path(data_home) / "bst-tree/provenance/bst-provenance"
+    if executable.is_file():
+        command[0] = str(executable)
+    return command
 
 
 def _project_name(directory):
@@ -151,8 +163,6 @@ def capture(
     if project:
         graph.metadata["project"] = project
     if provenance:
-        from .provenance import validate_report
-
         try:
             data = validate_report(
                 json.loads(

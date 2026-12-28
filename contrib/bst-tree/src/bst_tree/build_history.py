@@ -14,27 +14,11 @@
 """Portable timings for successful BuildStream scheduler jobs."""
 
 import json
-import sys
 from collections import defaultdict
 from datetime import timedelta
-from pathlib import Path
 from statistics import median
 
-from .build_log import events
-from .cli_common import command
-from .context import build_context, key_evidence, require_context
-from .model import read_snapshot, write_json
-
-
-def measurements(lines, graph=None):
-    for event in events(lines):
-        if event["action"] == "build" and event["status"] == "SUCCESS":
-            if graph is not None:
-                node = graph.nodes.get(event["element"])
-                evidence = key_evidence(node.get("key") if node else None, event["key"])
-                if evidence not in ("prefix", "full"):
-                    raise ValueError(f"{event['element']}: {evidence} key evidence for history snapshot")
-            yield {field: event[field] for field in ("element", "seconds", "resolution_seconds")}
+from .context import require_context
 
 
 def validate(data):
@@ -148,82 +132,3 @@ def estimate(elements, history, *, edges=None, graphs=()):
                 )
             result["critical_path_seconds"] = max(finish.values(), default=0)
     return result
-
-
-def render_estimate(result):
-    def duration(value):
-        return "unknown" if value is None else f"{value:g}s"
-
-    lines = [
-        (
-            f"Build history   {result['covered']}/{result['selected']} covered, "
-            f"{len(result['single_sample'])} with one sample"
-        ),
-        "Serial work     " + duration(result["serial_seconds"]),
-    ]
-    if result["covered"]:
-        lines.append(
-            f"Covered work    {duration(result['known_seconds'])} "
-            f"(sample range {duration(result['known_min_seconds'])} to {duration(result['known_max_seconds'])})"
-        )
-    if "critical_path_seconds" in result:
-        lines.append("Critical path   " + duration(result["critical_path_seconds"]))
-    if "scheduled_seconds" in result:
-        lines.append(f"With {result['jobs']} worker(s)   " + duration(result["scheduled_seconds"]))
-    if result["missing"]:
-        lines.append("No history      " + ", ".join(result["missing"]))
-    lines.append("Based on past job times. Cache hits, scheduling and work outside the selection are excluded.")
-    return "\n".join(lines)
-
-
-def configure(parser):
-    parser.description = "Collect successful build durations from BuildStream --log-file logs."
-    parser.add_argument("logs", nargs="+", metavar="LOG", help="Main log in default format (- reads stdin)")
-    parser.add_argument("--snapshot", metavar="FILE", help="Bind log timings to a strict snapshot (history v2)")
-    parser.add_argument("--merge", metavar="FILE", help="Include an existing history, using only new logs as inputs")
-    parser.add_argument("-o", "--output", default="-", metavar="FILE", help="Replace atomically (default: stdout)")
-
-
-def run(args):
-    if args.logs.count("-") > 1:
-        raise ValueError("Only one log may be read from stdin")
-    if args.snapshot == "-" and "-" in args.logs:
-        raise ValueError("Only one input may use stdin")
-    if args.snapshot and args.output != "-" and Path(args.snapshot).resolve() == Path(args.output).resolve():
-        raise ValueError("Output must differ from the history snapshot")
-    graph = read_snapshot(args.snapshot, level="graph") if args.snapshot else None
-    data = {"format_version": 2 if graph else 1, "measurements": []}
-    if graph:
-        data["context"] = build_context(graph.metadata)
-        require_context(data["context"], data["context"])
-    rows = data["measurements"]
-    if args.merge:
-        with open(args.merge, encoding="utf-8") as stream:
-            previous = json.load(stream)
-        validate(previous)
-        if previous["format_version"] != data["format_version"]:
-            raise ValueError("Cannot merge scoped and unscoped history")
-        if graph:
-            require_context(previous["context"], data["context"])
-        rows.extend(previous["measurements"])
-    for path in args.logs:
-        if path == "-":
-            new = list(measurements(sys.stdin, graph))
-        else:
-            if args.output != "-" and Path(path).resolve() == Path(args.output).resolve():
-                raise ValueError("Output must differ from the input log")
-            with open(path, encoding="utf-8") as stream:
-                new = list(measurements(stream, graph))
-        if not new:
-            print(f"bst-build-history: {path}: no successful build jobs recognized", file=sys.stderr)
-        rows.extend(new)
-    validate(data)
-    if args.output == "-":
-        print(json.dumps(data, ensure_ascii=False, sort_keys=True, indent=2))
-    else:
-        write_json(data, args.output)
-    return 0
-
-
-def main(argv=None):
-    return command("bst-build-history", configure, run, argv)

@@ -23,7 +23,8 @@ from textual.screen import Screen
 from textual.widgets import DataTable, Footer, Header, Input, RichLog, Select, Static, Tab, Tabs
 
 from .result_table import ResultTable, compact_name
-from .semantic import LABELS, NOTE, ROLES, declared_edge_label, role_label, role_summary, role_transition
+from .semantic import LABELS, NOTE, declared_edge_label, role_label, role_summary, role_transition
+from .traversal import ROLES
 
 
 class SemanticScreen(Screen):
@@ -176,7 +177,7 @@ class SemanticScreen(Screen):
         self.render_detail()
 
     def write_paths(self, log, record, *, full=False):
-        for role in ("build", "run"):
+        for role in ROLES:
             if role not in record["old"] and role not in record["new"]:
                 continue
             before, after = (self.model.path(side, self.target, record["name"], role) for side in (0, 1))

@@ -79,7 +79,8 @@ def test_live_buildstream(tmp_path, monkeypatch):
     # Import elements produce a real cached artifact without running a shell or
     # requiring a Linux build sandbox, so this also exercises macOS installations.
     (elements / "import.bst").write_text("kind: import\nsources:\n- kind: local\n  path: source\n")
-    from bst_tree.build_history import main as collect, read_history
+    from bst_tree.build_history import read_history
+    from bst_tree.build_history_cli import main as collect
     from bst_tree.build_log import compare_log, read_log
     from bst_tree.build_timing import analyze_runs
     from bst_tree.cache_audit import audit

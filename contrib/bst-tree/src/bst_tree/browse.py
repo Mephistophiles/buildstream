@@ -22,7 +22,7 @@ from .adapter import capture
 from .cli_common import command, option_argument, project_limits
 from .inspection import ProjectInspector
 from .model import read_snapshot
-from .semantic import SCOPES
+from .traversal import SCOPES
 
 
 def configure_browse(parser):

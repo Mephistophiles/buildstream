@@ -25,9 +25,9 @@ from .cli_common import command, project_arguments
 from .costs import Work, exclusive_costs, ordered_graph, rank, rebuild_costs
 from .impact import simulate
 from .input_diff import location
-from .lint import alternatives
 from .model import read_snapshot
 from .plan import plan
+from .traversal import ROLES, alternatives
 from .trends import trends
 
 
@@ -152,7 +152,7 @@ def optimize(
     for parent in sorted(order):
         if len(adjacency[parent]) < 2:
             continue
-        for role in ("build", "run"):
+        for role in ROLES:
             for path in alternatives(adjacency, parent, role, positions=positions):
                 redundant_count += 1
                 if suggest:

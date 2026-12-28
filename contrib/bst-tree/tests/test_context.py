@@ -21,9 +21,9 @@ import pytest
 from jsonschema import Draft202012Validator
 
 from bst_tree import api
-from bst_tree.build_history import main as collect
+from bst_tree.build_history_cli import main as collect
 from bst_tree.lint import main as lint
-from bst_tree.plan import main as plan_cli
+from bst_tree.plan_cli import main as plan_cli
 
 FIXTURES = Path(__file__).parent / "contracts"
 LOG = str(FIXTURES / "build.log")

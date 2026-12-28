@@ -19,7 +19,8 @@ from .build_history import estimate
 from .context import require_context, series_context
 from .costs import Work, dominated_work, ordered_graph, rank
 from .impact import simulate
-from .model import read_snapshot, same_value, snapshot_window
+from .json_values import same_value
+from .model import read_snapshot, snapshot_window
 from .traversal import walk
 
 

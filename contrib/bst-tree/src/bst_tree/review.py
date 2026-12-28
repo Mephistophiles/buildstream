@@ -21,11 +21,10 @@ from bst_tools_core.cli import positive_int
 from .build_history import check_history, read_history
 from .build_log import read_log
 from .cache_audit import audit
-from .cli_common import command
+from .cli_common import command, planning_arguments
 from .diff_cli import require_terminal, snapshots
 from .model import read_snapshot, snapshot_window
-from .plan import planning_arguments
-from .semantic import SCOPES
+from .traversal import SCOPES
 
 
 def configure(parser):

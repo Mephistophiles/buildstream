@@ -15,7 +15,8 @@
 
 import json
 
-from .model import DETAIL_FIELDS, same_value
+from .json_values import same_value
+from .model import DETAIL_FIELDS
 from .provenance import lookup, pointer
 
 

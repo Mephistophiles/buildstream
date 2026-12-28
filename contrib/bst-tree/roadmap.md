@@ -15,7 +15,7 @@ contain or require a given library.
 | P16 · local v1 | Observe a real `bst build` and measure coverage | Standalone collector and offline replay |
 | P17 · advisory v1 | Explain use of each staged dependency | P15 identity checks and P16 traces |
 | P18 · complete | Follow static and shared libraries into an image | P16 identities and P17 file attribution |
-| P19 · internal boundaries | Remove two import cycles | Independent, split out while touching affected modules |
+| P19 · complete | Separate planning, graph traversal and validation | Independent, split out while touching affected modules |
 | P20 · resource limits | Bound offline reads and reduce repeated graph work | Independent, apply reader limits before large trace imports |
 
 Keep [standalone commands](README.md#commands), [API v1](API.md), existing
@@ -112,14 +112,17 @@ from the image stays out of the shipped inventory.
 
 ## P19 — Separate CLI, graph operations and validation
 
-- [ ] Move planning CLI orchestration out of `plan` and extract shared JSON
-  equality from `model`. Move alternative paths and role constants to the
-  graph layer. Preserve the supported facade and installed command names.
-- [ ] Test the import graph including local imports. Keep CLI parsing,
-  rendering, optional UI and executor integration outside pure analyses.
+- [x] Move command handling to [plan_cli](src/bst_tree/plan_cli.py) and
+  [build_history_cli](src/bst_tree/build_history_cli.py). Share text rendering
+  outside the analyses and validate saved plans independently of command options.
+- [x] Extract typed JSON equality, keep full v3 provenance checks, and move
+  alternative paths, roles and scopes to [traversal](src/bst_tree/traversal.py).
+- [x] Check [static imports](tests/test_imports.py) inside functions and
+  optional branches. Guard analysis modules against transitive dependencies
+  on commands, rendering, UI and execution.
 
-**Done when** both [observed cycles](ARCHITECTURE.md#a4-two-dependency-cycles-cross-responsibilities--p19)
-are gone and headless wheel, CLI and Python contract tests still pass.
+**Verified** — the [two observed cycles](ARCHITECTURE.md#a4-two-dependency-cycles-cross-responsibilities--p19)
+are gone. The installed commands, Python API v1 and JSON contracts are unchanged.
 
 ## P20 — Bound memory and repeated work
 

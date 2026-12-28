@@ -31,8 +31,7 @@ from .context import compare_context, require_context
 from .input_diff import location
 from .lint_metrics import METRICS, compare_metrics, read_sizes, validate_budget
 from .model import read_snapshot
-from .semantic import SCOPES
-from .traversal import components, path_to, walk
+from .traversal import ROLES, SCOPES, alternatives, components, path_to, walk
 from .usage_review import streams
 
 TYPES = {
@@ -143,36 +142,6 @@ def cycles(adjacency, names, known=None):
                     queue.append(predecessor)
 
 
-def alternatives(adjacency, parent, role, *, positions=None):
-    """Find a path avoiding each direct edge, preserving its root-relative role."""
-    seeds = [n for n, kinds in adjacency[parent] if role in kinds and n != parent]
-    if len(seeds) < 2:
-        return
-    # On a DAG, no path beyond the last direct dependency can return to
-    # another seed. This avoids repeatedly scanning the rest of a deep graph.
-    last = max(positions[n] for n in seeds) if positions is not None else None
-    # Two distinct first hops suffice. At most one is the edge to exclude.
-    parents = {n: {n: None} for n in seeds}
-    pending = deque((n, n) for n in seeds)
-    while pending:
-        node, first = pending.popleft()
-        if positions is not None and positions[node] >= last:
-            continue
-        for child, kinds in adjacency[node]:
-            if child == parent or "run" not in kinds:
-                continue
-            ways = parents.setdefault(child, {})
-            if first in ways or len(ways) == 2:
-                continue
-            ways[first] = node
-            if child in ways and ways[child] is None:
-                path = [child]
-                while path[-1] != first:
-                    path.append(parents[path[-1]][first])
-                yield [parent, *reversed(path)]
-            pending.append((child, first))
-
-
 def _scan(graph, rules, roots, applied, *, cyclic=None, previous=None, unused=None):
     rules = [rule for rule in rules if rule["type"] not in METRICS]
     if not rules:
@@ -232,7 +201,7 @@ def _scan(graph, rules, roots, applied, *, cyclic=None, previous=None, unused=No
                 for parent in names:
                     if len(adjacency[parent]) < 2:
                         continue
-                    for role in ("build", "run"):
+                    for role in ROLES:
                         for path in alternatives(adjacency, parent, role):
                             if selected(path[-1]):
                                 emit(rule, root, role, path, access_path=path_to(parents, parent, "all"))

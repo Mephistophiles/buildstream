@@ -15,7 +15,7 @@
 
 import re
 
-from .model import same_value
+from .json_values import same_value
 
 
 def build_context(metadata):

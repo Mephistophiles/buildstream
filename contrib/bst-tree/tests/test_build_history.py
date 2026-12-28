@@ -18,7 +18,8 @@ import sys
 import pytest
 from test_rebuild import graph
 
-from bst_tree.build_history import estimate, main, read_history, validate
+from bst_tree.build_history import estimate, read_history, validate
+from bst_tree.build_history_cli import main
 from bst_tree.headless import main_rebuild
 from bst_tree.impact_cli import main as impact
 from bst_tree.model import write_snapshot

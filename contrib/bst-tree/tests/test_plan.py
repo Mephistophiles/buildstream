@@ -24,7 +24,8 @@ from bst_tree.diff import compare, has_changes
 from bst_tree.headless import subset
 from bst_tree.impact import simulate
 from bst_tree.model import Graph, write_snapshot
-from bst_tree.plan import main, plan
+from bst_tree.plan import plan
+from bst_tree.plan_cli import main
 from bst_tree.snapshot import main as snapshot
 
 
@@ -188,7 +189,7 @@ def test_live_options_snapshot_stdin_check_and_errors(tmp_path, monkeypatch, cap
         assert kwargs["cache_state"] and kwargs["timeout"] == 42
         return g
 
-    for command in ("snapshot", "plan"):
+    for command in ("snapshot", "plan_cli"):
         monkeypatch.setattr(f"bst_tree.{command}.capture", live)
     args = ["link.bst", "-C", "/p", "--option", "arch", "aarch64", "--timeout", "42"]
     assert snapshot(args + ["--cache-state"]) == 0

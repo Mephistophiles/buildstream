@@ -79,3 +79,19 @@ def command(prog, configure, handler, argv=None, *, intermixed=False):
         return 2
     except KeyboardInterrupt:
         return 130
+
+
+def planning_arguments(parser):
+    parser.add_argument("--actual", metavar="LOG", help="Compare a pre-build prediction with one bst --log-file log")
+    parser.add_argument(
+        "--deps",
+        "-d",
+        choices=("run", "build", "all", "none"),
+        help="Initial bst build dependency selection (default: run)",
+    )
+    parser.add_argument("--cold", action="store_true", help="Simulate an empty artifact cache")
+    parser.add_argument("--retry-failed", action="store_true", help="Count failed artifacts as retry candidates")
+    parser.add_argument("--build-history", metavar="FILE", help="Estimate work from successful job times")
+    parser.add_argument(
+        "--jobs", "-j", type=positive_int, help="Simulate N workers, or supply actual builder capacity with --run"
+    )

@@ -20,23 +20,11 @@ from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
 
+from .provenance import validate_snapshot_provenance
 from .storage import atomic_file, load_data, write_data
-from .traversal import path_to, walk
+from .traversal import ROLES, path_to, walk
 
 DETAIL_FIELDS = ("config", "vars", "env", "public")
-
-
-def same_value(left, right):
-    """Compare snapshot values recursively, preserving scalar types even inside lists."""
-    if left is right:
-        return True
-    if type(left) is not type(right):
-        return False
-    if isinstance(left, dict):
-        return left.keys() == right.keys() and all(same_value(v, right[k]) for k, v in left.items())
-    if isinstance(left, (list, tuple)):
-        return len(left) == len(right) and all(same_value(a, b) for a, b in zip(left, right))
-    return left == right
 
 
 def validate_details(details, nodes):
@@ -181,7 +169,7 @@ class Graph:
             parent, child, kinds = edge["from"], edge["to"], edge["types"]
             if not isinstance(parent, str) or not isinstance(child, str) or parent not in nodes or child not in nodes:
                 raise ValueError("Edge refers to missing node")
-            if not isinstance(kinds, list) or not kinds or any(k not in ("build", "run") for k in kinds):
+            if not isinstance(kinds, list) or not kinds or any(k not in ROLES for k in kinds):
                 raise ValueError("Invalid edge types")
             if (parent, child) in edges:
                 raise ValueError("Duplicate edge")
@@ -194,8 +182,6 @@ class Graph:
             raise ValueError("Snapshot details require format version 2")
         provenance = data.get("provenance")
         if data["format_version"] == 3:
-            from .provenance import validate_snapshot_provenance
-
             validate_snapshot_provenance(provenance, nodes, details, decoded=decoded)
         elif "provenance" in data:
             raise ValueError("Snapshot provenance requires format version 3")

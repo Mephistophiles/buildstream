@@ -21,7 +21,8 @@ from textual.containers import Container, Horizontal
 from textual.widgets import DataTable, Footer, Input, RichLog, Select, Static, Tab, Tabs
 
 from .result_table import ResultTable, compact_name
-from .semantic import CATEGORIES, LABELS, ROLES, role_label, role_summary, role_transition
+from .semantic import CATEGORIES, LABELS, role_label, role_summary, role_transition
+from .traversal import ROLES
 
 MARKS = {"added": "+", "removed": "-", "role_changed": "~", "retained": "=", "unchanged": "·"}
 COLORS = {"added": "green", "removed": "red", "role_changed": "yellow", "retained": "cyan", "unchanged": "dim"}

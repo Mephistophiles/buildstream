@@ -17,15 +17,13 @@ from functools import reduce
 from operator import or_
 
 from .keygraph import KeyGraph, members
-from .traversal import path_to, walk
+from .traversal import ROLES, SCOPES, path_to, walk
 
 CATEGORIES = ("removed", "role_changed", "added", "retained", "unchanged")
 LABELS = {
     "added": "Added", "removed": "Removed", "role_changed": "Role changed",
     "retained": "Still reachable", "unchanged": "Unchanged",
 }
-ROLES = ("build", "run")
-SCOPES = ("all", *ROLES)
 NOTE = "Declared element reachability; not artifact file contents or a prediction that a build will run."
 
 
@@ -173,7 +171,7 @@ class SemanticDiff:
     def roles(self, target, name, scope="all"):
         closures, _, _ = self._target(target)
         bit = 1 << self.index[name]
-        roles = ("build", "run") if scope == "all" else (scope,)
+        roles = ROLES if scope == "all" else (scope,)
         return tuple([role for role in roles if closures[role][side] & bit] for side in (0, 1))
 
     def changes(self, target, scope="all", *, show_all=False, limit=None):

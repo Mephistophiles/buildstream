@@ -15,6 +15,9 @@
 
 from collections import deque
 
+ROLES = ("build", "run")
+SCOPES = ("all", *ROLES)
+
 
 def next_phase(phase, kinds, *, reverse=False):
     """Return the next traversal phase or None for a disallowed edge.
@@ -43,7 +46,7 @@ def steps(adjacency, state, *, reverse=False):
 
 def walk(adjacency, roots, scope="all", *, reverse=False, edges=None, destination=None, direct=False):
     """BFS parents keyed by (element, phase). Optionally collect *all* traversed edges."""
-    if scope not in ("all", "build", "run"):
+    if scope not in SCOPES:
         raise ValueError("Unknown dependency scope: " + scope)
     phase = "run" if reverse and scope == "build" else scope
     parents = {(root, phase): None for root in roots if root in adjacency}
@@ -79,6 +82,36 @@ def path_to(parents, destination, scope):
         path.append(state[0])
         state = parents[state]
     return path[::-1]
+
+
+def alternatives(adjacency, parent, role, *, positions=None):
+    """Find a path avoiding each direct edge, preserving its root-relative role."""
+    seeds = [n for n, kinds in adjacency[parent] if role in kinds and n != parent]
+    if len(seeds) < 2:
+        return
+    # On a DAG, no path beyond the last direct dependency can return to
+    # another seed. This avoids repeatedly scanning the rest of a deep graph.
+    last = max(positions[n] for n in seeds) if positions is not None else None
+    # Two distinct first hops suffice. At most one is the edge to exclude.
+    parents = {n: {n: None} for n in seeds}
+    pending = deque((n, n) for n in seeds)
+    while pending:
+        node, first = pending.popleft()
+        if positions is not None and positions[node] >= last:
+            continue
+        for child, kinds in adjacency[node]:
+            if child == parent or "run" not in kinds:
+                continue
+            ways = parents.setdefault(child, {})
+            if first in ways or len(ways) == 2:
+                continue
+            ways[first] = node
+            if child in ways and ways[child] is None:
+                path = [child]
+                while path[-1] != first:
+                    path.append(parents[path[-1]][first])
+                yield [parent, *reversed(path)]
+            pending.append((child, first))
 
 
 def components(forward, reverse):

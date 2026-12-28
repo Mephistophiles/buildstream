@@ -56,7 +56,8 @@ def rebuild_report(graph, target, changed):
 
 def render_rebuild(report, args, graph):
     if args.build_history:
-        from .build_history import estimate, read_history, render_estimate
+        from .build_history import estimate, read_history
+        from .plan_render import render_estimate
 
         report["estimate"] = estimate(report["elements"], read_history(args.build_history), edges=report["edges"], graphs=(graph,))
         if args.format == "elements":

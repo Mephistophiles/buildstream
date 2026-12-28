@@ -191,20 +191,3 @@ def compare_log(report, log):
         "elements": rows,
         **groups,
     }
-
-
-def render_actual(actual):
-    lines = [f"Observed build ({actual['session']})   {len(actual['matched'])} as planned"]
-    if not actual["plan_complete"]:
-        lines.append("The prediction was incomplete. Some jobs could not be classified in advance.")
-    if actual["elapsed_seconds"] is not None:
-        lines.append(f"Session elapsed   {actual['elapsed_seconds']:g}s")
-    for group, label in LABELS.items():
-        if group != "matched":
-            lines.extend(f"  {label:<18} {name}" for name in actual[group])
-    for name, row in actual["elements"].items():
-        if row["build_count"] > 1:
-            lines.append(f"  Built {row['build_count']} times   {name}")
-    if actual["session"] != "success":
-        lines.append("Incomplete build evidence. Missing jobs cannot be inferred as skipped.")
-    return "\n".join(lines)

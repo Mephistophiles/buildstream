@@ -16,9 +16,12 @@
 import json
 import re
 import sys
+
 from bst_tools_core.process import CliRunner
+
+from .adapter import provenance_command
 from .cli_common import command, project_arguments
-from .provenance import provenance_command, validate_report
+from .provenance import validate_report
 
 
 def configure_parser(p):

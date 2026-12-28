@@ -24,7 +24,7 @@ optional CAS index for inventory. Keep the removed dispatcher out of this path.
 
 ### A1. A successful comparison can produce invalid JSON · P15
 
-[`saved_plan`](src/bst_tree/plan.py) checks action groups, membership and
+[`saved_plan`](src/bst_tree/plan_cli.py) checks action groups, membership and
 completeness. `run` attaches `actual` to that same input document. Required
 fields outside those checks can disappear from the output.
 I replayed [the fixture log](tests/contracts/build.log) against a generated
@@ -117,6 +117,27 @@ deduplicating source/destination pairs, resolving `from . import name`
 and comparing `Module.body` with `ast.walk`. Importing `bst_tree.api` in
 a fresh interpreter loaded 27 package submodules including the facade.
 This measures coupling. It does not measure startup latency.
+
+#### P19 follow-up
+
+[Planning](src/bst_tree/plan.py) computes the task graph and schedule.
+[Timing](src/bst_tree/build_timing.py) uses those calculations.
+[The CLI](src/bst_tree/plan_cli.py) selects live, saved or logged input,
+calls the [saved-plan validator](src/bst_tree/plan_validation.py) when
+needed and delegates text output to [plan_render](src/bst_tree/plan_render.py).
+History collection also has a [separate entry point](src/bst_tree/build_history_cli.py)
+so that estimating durations does not import the CLI or project adapter.
+
+The model calls the provenance validator on full v3 loads. Both provenance
+and comparison code use [typed JSON equality](src/bst_tree/json_values.py).
+Choosing a live provenance executable belongs to the project adapter.
+[Traversal](src/bst_tree/traversal.py) owns alternative paths, roles and scopes.
+
+The [import tests](tests/test_imports.py) walk the Python syntax tree,
+including local imports, and check the whole package for cycles. They also
+check transitive dependencies of the analysis modules. The P18 tree had two
+cycles across 64 modules. The P19 tree has none across 69 modules, counting
+the package initializer. Dynamic imports by string are outside this check.
 
 ### A5. Repeated graph work in review and optimization · P20
 

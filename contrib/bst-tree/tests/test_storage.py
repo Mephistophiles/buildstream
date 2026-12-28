@@ -22,7 +22,7 @@ import pytest
 from bst_tree.diff_cli import closure_main, explain_main, graph_main
 from bst_tree.headless import main_print
 from bst_tree.model import read_snapshot, write_snapshot
-from bst_tree.plan import main as plan
+from bst_tree.plan_cli import main as plan
 from bst_tree.snapshot import main as snapshot
 from bst_tree.trends import trends
 from bst_tree.why import main as why

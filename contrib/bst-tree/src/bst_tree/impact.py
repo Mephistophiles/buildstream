@@ -15,8 +15,7 @@
 
 from dataclasses import replace
 
-from .semantic import ROLES, SCOPES
-from .traversal import next_phase, path_to, walk
+from .traversal import ROLES, SCOPES, next_phase, path_to, walk
 
 
 def _scopes(scope):

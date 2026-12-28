@@ -24,7 +24,8 @@ from .build_log import compare_log, paired_runs
 from .cli_common import command
 from .context import key_evidence
 from .explain import build_inputs
-from .model import DETAIL_FIELDS, same_value, snapshot_window
+from .json_values import same_value
+from .model import DETAIL_FIELDS, snapshot_window
 from .plan import plan
 
 

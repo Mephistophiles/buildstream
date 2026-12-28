@@ -20,7 +20,7 @@ from .adapter import capture
 from .cli_common import command, project_arguments
 from .impact import compare_impact, consumers, has_impact, removal_impact
 from .model import read_snapshot
-from .semantic import SCOPES
+from .traversal import SCOPES
 
 
 def configure_parser(parser):
@@ -188,7 +188,7 @@ def render(report):
             lines.append(f"  Observed keys   {len(keys['changed'])} changed, {len(keys['unknown'])} unknown")
             lines.extend(f"    ~ {k['name']}  {k['old']} -> {k['new']}" for k in keys["changed"])
     if "estimate" in report:
-        from .build_history import render_estimate
+        from .plan_render import render_estimate
 
         label = "Avoided cold work across targets" if "usage" in report else "Observed key changes across targets"
         lines.extend(["\n" + label, render_estimate(report["estimate"])])

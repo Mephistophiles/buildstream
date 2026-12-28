@@ -20,8 +20,7 @@ from .adapter import capture
 from .cli_common import capture_limits, command, option_argument
 from .input_diff import location
 from .model import read_snapshot
-from .semantic import SCOPES
-from .traversal import path_to, walk
+from .traversal import ROLES, SCOPES, path_to, walk
 
 
 def _view(graph, adjacency, root, element, scope):
@@ -62,7 +61,7 @@ def explain_why(graph, element, *, targets=None, scope="all"):
                 "target": root,
                 "is_target": root == element,
                 "reachable": root == element or bool(views[scope]["path"]),
-                "roles": [role for role in ("build", "run") if role in views and views[role]["path"]],
+                "roles": [role for role in ROLES if role in views and views[role]["path"]],
                 "scopes": views,
             }
         )

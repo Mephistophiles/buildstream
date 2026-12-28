@@ -21,7 +21,8 @@ from test_plan import observed
 
 from bst_tree.build_log import compare_log, read_log
 from bst_tree.model import write_snapshot
-from bst_tree.plan import main, plan
+from bst_tree.plan import plan
+from bst_tree.plan_cli import main
 
 START = "[--:--:--][        ][    main:core activity                 ] START   Build\n"
 END = "[00:01:04][        ][    main:core activity                 ] SUCCESS Build\n"

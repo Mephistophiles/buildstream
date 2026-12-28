@@ -13,13 +13,14 @@
 #
 """Evidence-based change analysis; public show fields are not the complete key recipe."""
 
-from collections import Counter
 import difflib
 import json
+from collections import Counter
 
 from .diff import compare
-from .model import DETAIL_FIELDS, same_value
+from .json_values import same_value
 from .keygraph import KeyGraph, members
+from .model import DETAIL_FIELDS
 from .traversal import reachable
 
 LIMITATION = (

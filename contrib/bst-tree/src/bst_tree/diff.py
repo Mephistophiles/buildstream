@@ -13,11 +13,11 @@
 #
 """Structural comparison and text rendering for dependency graphs."""
 
-from collections import Counter, defaultdict
 import json
+from collections import Counter, defaultdict
 
 from .input_diff import changed_paths
-from .model import same_value
+from .json_values import same_value
 from .provenance import lookup
 from .traversal import walk
 

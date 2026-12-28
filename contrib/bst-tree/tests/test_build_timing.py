@@ -23,7 +23,7 @@ from test_plan import observed
 
 from bst_tree.build_timing import analyze_runs, critical_path
 from bst_tree.model import write_snapshot
-from bst_tree.plan import main
+from bst_tree.plan_cli import main
 
 
 def fixture():

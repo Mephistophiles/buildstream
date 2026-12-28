@@ -21,7 +21,8 @@ import sys
 import pytest
 from test_semantic import graph
 
-from bst_tree.lint import alternatives, check, main, policy
+from bst_tree.lint import check, main, policy
+from bst_tree.traversal import alternatives
 from bst_tree.model import write_snapshot
 from bst_tree.traversal import reachable
 
