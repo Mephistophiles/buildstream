@@ -80,6 +80,10 @@ A failed export leaves the destination unpublished. Choose a new directory
 for each release. The exporter validates a private sibling directory before
 renaming it into place.
 
+To [find nested archives](containment.md) in this example, run
+`bst-sbom --containment published --containers-of base`. The SDK encloses
+the base archive at `/vendor/base.tar`.
+
 ## Record rules
 
 - IDs are unique across builds, inputs and outputs in a manifest. Every

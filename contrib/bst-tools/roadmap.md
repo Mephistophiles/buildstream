@@ -113,18 +113,20 @@ binding. An old report without producer data remains inspectable.
 
 [Finding A10](ARCHITECTURE.md#a10-cross-image-lookup-stops-at-the-boundary-of-each-image)
 
-- [ ] Build an offline graph from supplied records. Start with explicit
+- [x] Build an offline graph from supplied records. Start with explicit
   parent inventories and child tar digests. Match regular members by type,
   digest and byte length. Preserve every destination path and multiple
   producers. Distinguish containment from equivalent extracted trees.
-- [ ] Provide forward and reverse queries through `bst-sbom` with a
+- [x] Provide forward and reverse queries through `bst-sbom` with a
   separate versioned result. Return each hop, evidence reference, competing
   origins, coverage and a reason for every stopped path. Keep `--report`
   semantics unchanged. Show the shortest witness first and bound alternatives.
-- [ ] Allow opt-in inspection of supported nested tar streams. Enforce shared
+- [x] Allow opt-in inspection of supported nested tar streams. Enforce shared
   limits on depth, expanded bytes, entries, time and output paths before
   descending. Never run embedded code, follow host links or fetch content.
   Mark missing, opaque, cyclic, truncated and unsupported branches.
+
+[Containment guide](docs/containment.md) · [Traversal tests](tests/tree/test_containment.py)
 
 **Exit test.** The [three-image fixture](docs/sbom.md#three-image-exercise)
 produces the two-hop archive path in both directions. The loose file is an

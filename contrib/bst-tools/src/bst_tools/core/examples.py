@@ -49,6 +49,8 @@ EXAMPLES = {
     "bst-sbom": [
         ("Publish a portable release", "--export-release producer.json release --artifact base image.tar"),
         ("Check saved inventories offline", "--validate-release release --json"),
+        ("Find archives that ship the base image", "--containment release --containers-of base"),
+        ("Trace the SDK back to base", "--containment release --contents-of sdk --to-output base --json"),
         ("Inventory a saved image and resolve ELF requirements", "--image image.tar --analyze-elf --json"),
         ("Explain a shipped executable offline", "--report release image.json --file /usr/bin/app"),
         ("Find a requirement in two releases", "--report old old.json --report new new.json --needed libcodec.so"),

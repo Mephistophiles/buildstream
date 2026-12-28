@@ -18,7 +18,7 @@ import sys
 from contextlib import ExitStack
 
 from bst_tools.core import cli
-from bst_tools.core.cli import positive_int
+from bst_tools.core.cli import positive_float, positive_int
 from bst_tools.core.json_input import Budget
 from bst_tools.elf.analysis import MAX_CONTEXTS, MAX_ELF_SIZE, load_profile
 
@@ -48,6 +48,28 @@ def configure(parser):
         help="Publish a new offline release directory from a producer JSON spec",
     )
     source.add_argument("--validate-release", metavar="DIR", help="Check a portable release and its native reports")
+    source.add_argument("--containment", metavar="DIR", help="Trace intact archive members in a release directory")
+    trace = parser.add_argument_group("Archive containment")
+    direction = trace.add_mutually_exclusive_group()
+    direction.add_argument("--contents-of", metavar="OUTPUT", help="Descend into embedded outputs")
+    direction.add_argument("--containers-of", metavar="OUTPUT", help="Find enclosing archives, nearest first")
+    trace.add_argument("--to-output", metavar="OUTPUT", help="Only show paths reaching this output's bytes")
+    trace.add_argument(
+        "--scan-nested", action="store_true", help="Inspect nested tar bytes from explicit --artifact files"
+    )
+    trace.add_argument("--max-depth", type=positive_int, metavar="N", help="Maximum hops (default 16, up to 64)")
+    trace.add_argument(
+        "--max-entries", type=positive_int, metavar="N", help="Shared file and header limit (default 100000)"
+    )
+    trace.add_argument(
+        "--max-expanded-bytes", type=positive_int, metavar="N", help="Shared scan byte limit (default 128 MiB)"
+    )
+    trace.add_argument(
+        "--max-paths", type=positive_int, metavar="N", help="Path and frontier limit (default 100, up to 1000)"
+    )
+    trace.add_argument(
+        "--timeout", type=positive_float, metavar="SECONDS", help="Containment traversal time (default 30)"
+    )
     release = parser.add_argument_group("Release bindings")
     release.add_argument(
         "--artifact",
@@ -326,6 +348,57 @@ def _inventories(args, budget):
         yield image, report
 
 
+_CONTAINMENT = {
+    "contents_of",
+    "containers_of",
+    "to_output",
+    "scan_nested",
+    "max_depth",
+    "max_entries",
+    "max_expanded_bytes",
+    "max_paths",
+    "timeout",
+}
+
+
+def _only(args, allowed):
+    if args.format == "spdx-json" or any(
+        v is not None and v is not False and v != [] for k, v in vars(args).items() if k not in allowed
+    ):
+        raise ValueError("Incompatible options for this release query")
+
+
+def _containment(args):
+    from .containment import Limits, query, render as render_paths
+
+    _only(args, _CONTAINMENT | {"containment", "artifact", "expect_manifest", "format", "hints"})
+    if args.contents_of is None and args.containers_of is None:
+        raise ValueError("--containment requires --contents-of or --containers-of")
+    if args.scan_nested != bool(args.artifact):
+        raise ValueError("Nested scanning requires both --scan-nested and --artifact OUTPUT TAR")
+    if (args.max_depth or 0) > 64 or (args.max_paths or 0) > 1000:
+        raise ValueError("Containment limits are at most 64 hops and 1000 paths")
+    limits = Limits(
+        **{
+            key.removeprefix("max_"): value
+            for key, value in vars(args).items()
+            if key in _CONTAINMENT and (key.startswith("max_") or key == "timeout") and value is not None
+        }
+    )
+    reverse = args.containers_of is not None
+    result = query(
+        args.containment,
+        args.containers_of if reverse else args.contents_of,
+        reverse=reverse,
+        target=args.to_output,
+        artifacts=args.artifact,
+        expected=args.expect_manifest,
+        limits=limits,
+    )
+    print(json.dumps(result, indent=2, sort_keys=True) if args.format == "json" else render_paths(result))
+    return 0
+
+
 def _release(args):
     from .release import encode_record, export_release, validate_release
 
@@ -339,10 +412,7 @@ def _release(args):
         "format",
         "hints",
     }
-    if args.format == "spdx-json" or any(
-        v is not None and v is not False and v != [] for k, v in vars(args).items() if k not in allowed
-    ):
-        raise ValueError("Release commands only accept release bindings and text or JSON output")
+    _only(args, allowed)
     options = dict(artifacts=args.artifact, attachments=args.attach_report, inputs=args.verify_input)
     if args.export_release:
         if args.expect_manifest is not None:
@@ -384,6 +454,10 @@ def _release(args):
 
 
 def run(args):
+    if args.containment is not None:
+        return _containment(args)
+    if any(getattr(args, k) is not None and getattr(args, k) is not False for k in _CONTAINMENT):
+        raise ValueError("Containment options require --containment DIR")
     if args.export_release or args.validate_release is not None:
         return _release(args)
     if args.artifact or args.attach_report or args.verify_input or args.expect_manifest is not None:

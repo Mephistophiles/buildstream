@@ -23,6 +23,7 @@ after checkout can change what users receive. Label the stage you captured.
 | Which static members contributed? | `bst-sbom --image image1.tar --link player player.map --archive /usr/lib/libcodec.a libcodec.a --json` | Map evidence bound to supplied inputs. Preserve matching outputs, maps and transforms. |
 | Which roots require a shared library? | `bst-sbom --image image1.tar --analyze-elf --needed libcodec.so.1` | Modeled resolution per ELF root and loader profile, including failures |
 | Which images have these bytes or a link witness? | `bst-sbom --report base base.json --report sdk sdk.json --provider "$sha"` | Independent matches and possible paths in the named inventories |
+| Which images enclose this output? | [Archive containment](containment.md) with `bst-sbom --containment images --containers-of image1` | Direct and transitive paths supported by exact archive bytes |
 | Which builds published the same archive? | [Portable release manifests](releases.md) and `bst-sbom --validate-release published --json` | Compare transport digests while preserving distinct producers |
 | Which repository imported that particular release? | Release record plus a consumer's resolved input record | Requires evidence outside the current image report |
 
@@ -128,10 +129,10 @@ loose payload in image3 could come from a different copy. Matching bytes
 alone cannot identify who produced it. Neither route establishes that the
 device runs the enclosed software.
 
-P24 can verify this particular chain with an explicit join. Run this in
-the same directory, using the actual tar files for the two intermediate
-identities. Compare regular file bytes and lengths, rather than graph labels
-or the presence of a generic `--provider` match.
+Continue with [archive containment](containment.md#try-both-directions)
+to find this chain in either direction and inspect a missing intermediate.
+For an independent check, run this explicit join in the same directory.
+It compares regular file bytes and lengths at each hop.
 
 ```sh
 python3 - <<'PY'
@@ -162,8 +163,9 @@ the assembly operation.
 ## Proposed tracking model
 
 [Release manifests](releases.md) preserve producer records, file and tar
-identities, and explicit input checks. Repository discovery, recursive
-package scanning and cross-report traversal remain planned work.
+identities, and explicit input checks. [Archive queries](containment.md)
+follow intact tar files within a release. Multi-repository discovery and
+assembly tracking for unpacked layouts remain planned work.
 
 ### What each producer should keep
 

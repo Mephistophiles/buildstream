@@ -109,6 +109,10 @@ with tempfile.TemporaryDirectory() as temporary:
     verified = run_tool("bst-sbom", "--validate-release", str(bundle), "--json")
     assert verified.returncode == 0 and verified.stdout == published.stdout, verified
     assert json.loads(verified.stdout)["query"] == "sbom-release"
+    nested = run_tool("bst-sbom", "--containment", str(bundle), "--contents-of", "base",
+                      "--scan-nested", "--artifact", "base", archives[0], "--json")
+    assert nested.returncode == 0, nested.stderr
+    assert json.loads(nested.stdout)["result"] == "no-match-in-scope"
     direct = run_tool("bst-sbom", "--image", archives[0], "--analyze-elf")
     assert direct.returncode == 2 and "bst-tools[elf]" in direct.stderr, direct
     assert artifact_diff([*archives, "--archives", "--format", "json", "--check"]) == 1

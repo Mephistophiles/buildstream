@@ -1047,7 +1047,99 @@
       }
     },
     "bst-sbom-v1": {
-      "oneOf": [{"$ref": "#/$defs/sbomInventory"}, {"$ref": "#/$defs/sbomSearch"}, {"$ref": "#/$defs/sbomRelease"}]
+      "oneOf": [{"$ref": "#/$defs/sbomInventory"}, {"$ref": "#/$defs/sbomSearch"}, {"$ref": "#/$defs/sbomRelease"}, {"$ref": "#/$defs/sbomContainment"}]
+    },
+    "archiveKey": {"type": "string", "pattern": "^[a-f0-9]{64}:[0-9]+$"},
+    "archiveNode": {
+      "type": "object",
+      "required": ["transport", "outputs", "inventory_sha256", "report_sha256", "source"],
+      "properties": {
+        "transport": {"$ref": "#/$defs/releaseBytes"},
+        "outputs": {"type": "array", "items": {"$ref": "#/$defs/releaseToken"}, "uniqueItems": true},
+        "inventory_sha256": {"anyOf": [{"type": "null"}, {"$ref": "#/$defs/sha256"}]},
+        "report_sha256": {"anyOf": [{"type": "null"}, {"$ref": "#/$defs/sha256"}]},
+        "source": {"enum": ["report", "scan", "missing"]}
+      }
+    },
+    "archiveHop": {
+      "type": "object", "required": ["parent", "child", "path", "evidence"],
+      "properties": {
+        "parent": {"$ref": "#/$defs/archiveKey"},
+        "child": {"$ref": "#/$defs/archiveKey"},
+        "path": {"type": "string", "pattern": "^/"},
+        "evidence": {
+          "type": "object", "required": ["kind", "sha256", "index"],
+          "properties": {
+            "kind": {"enum": ["report", "scan"]},
+            "sha256": {"$ref": "#/$defs/sha256"},
+            "index": {"type": "integer", "minimum": 0}
+          }
+        }
+      }
+    },
+    "sbomContainment": {
+      "type": "object",
+      "required": ["format_version", "query", "manifest_sha256", "release", "provenance", "producers", "direction", "start", "target", "nodes", "same_inventory", "paths", "result", "coverage"],
+      "properties": {
+        "format_version": {"const": 1},
+        "query": {"const": "sbom-containment"},
+        "manifest_sha256": {"$ref": "#/$defs/sha256"},
+        "release": {"$ref": "#/$defs/releaseToken"},
+        "provenance": {"const": "manual"},
+        "producers": {
+          "type": "object", "propertyNames": {"$ref": "#/$defs/releaseToken"},
+          "additionalProperties": {
+            "type": "object", "required": ["build", "slot", "repository", "revision", "architecture"],
+            "properties": {
+              "build": {"$ref": "#/$defs/releaseToken"},
+              "slot": {"$ref": "#/$defs/releaseToken"},
+              "repository": {"$ref": "#/$defs/releasePath"},
+              "revision": {"$ref": "#/$defs/releaseRevision"},
+              "architecture": {"$ref": "#/$defs/releaseToken"}
+            }
+          }
+        },
+        "direction": {"enum": ["contents", "containers"]},
+        "start": {"$ref": "#/$defs/releaseToken"},
+        "target": {"anyOf": [{"type": "null"}, {"$ref": "#/$defs/releaseToken"}]},
+        "result": {"enum": ["found", "no-match-in-scope", "unknown"]},
+        "nodes": {"type": "object", "propertyNames": {"$ref": "#/$defs/archiveKey"}, "additionalProperties": {"$ref": "#/$defs/archiveNode"}},
+        "same_inventory": {"type": "array", "items": {"type": "array", "minItems": 2, "items": {"$ref": "#/$defs/archiveKey"}}},
+        "paths": {
+          "type": "array", "maxItems": 1000,
+          "items": {
+            "type": "object", "required": ["end", "hops", "stop"],
+            "properties": {
+              "end": {"$ref": "#/$defs/archiveKey"},
+              "stop": {"enum": ["target", "continues", "leaf", "no-known-parent", "depth-limit", "partial"]},
+              "hops": {"type": "array", "minItems": 1, "maxItems": 64, "items": {"$ref": "#/$defs/archiveHop"}}
+            }
+          }
+        },
+        "coverage": {
+          "type": "object", "required": ["complete", "stops", "omitted", "entries", "expanded_bytes", "scan_nested"],
+          "properties": {
+            "complete": {"type": "boolean"},
+            "omitted": {"type": "integer", "minimum": 0},
+            "entries": {"type": "integer", "minimum": 0},
+            "expanded_bytes": {"type": "integer", "minimum": 0},
+            "scan_nested": {"type": "boolean"},
+            "stops": {
+              "type": "array", "maxItems": 1000,
+              "items": {
+                "type": "object", "required": ["node", "reason", "path"],
+                "properties": {
+                  "node": {"$ref": "#/$defs/archiveKey"},
+                  "path": {"type": ["string", "null"]},
+                  "reason": {"enum": ["missing-report", "opaque", "unsupported", "truncated", "cycle", "time-limit", "depth-limit", "path-limit", "entry-limit", "expansion-limit"]}
+                }
+              }
+            }
+          }
+        }
+      },
+      "if": {"properties": {"result": {"const": "no-match-in-scope"}}},
+      "then": {"properties": {"coverage": {"properties": {"complete": {"const": true}}}, "paths": {"maxItems": 0}}}
     },
     "releaseToken": {"type": "string", "pattern": "^[a-zA-Z0-9_][a-zA-Z0-9_.+-]{0,127}$"},
     "releasePath": {

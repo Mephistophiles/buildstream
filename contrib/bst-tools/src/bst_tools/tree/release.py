@@ -152,10 +152,10 @@ def _check_report(raw, ref):
             require(isinstance(device, list) and len(device) == 2 and all(type(n) is int for n in device), "device")
         fields(entry, keys)
     require(encode_record(report) == raw, "noncanonical release report")
-    return report["transport"], report["inventory_sha256"]
+    return report
 
 
-def _check_directory(fd, budget, expected):
+def _check_directory(fd, budget, expected, *, on_report, allow_missing):
     with _open("manifest.json", fd) as stream:
         raw = bounded(stream, budget)
     digest = hashlib.sha256(raw).hexdigest()
@@ -170,9 +170,20 @@ def _check_directory(fd, budget, expected):
         ref = output["report"]
         name = ref["sha256"] + ".json"
         if name not in verified:
-            with _open(name, fd) as stream:
+            try:
+                stream = _open(name, fd)
+            except FileNotFoundError:
+                if not allow_missing:
+                    raise
+                verified[name] = ref["size"], (output["transport"], output["inventory_sha256"])
+                continue
+            with stream:
                 raw = bounded(stream, budget)
-            verified[name] = len(raw), _check_report(raw, ref)
+            report = _check_report(raw, ref)
+            verified[name] = len(raw), (report["transport"], report["inventory_sha256"])
+            if on_report is not None:
+                on_report(ref["sha256"], report)
+            del report
         size, binding = verified[name]
         require(
             size == ref["size"] and binding == (output["transport"], output["inventory_sha256"]),
@@ -185,13 +196,18 @@ def _check_directory(fd, budget, expected):
     return manifest, digest
 
 
-def validate_release(directory, *, artifacts=(), attachments=(), inputs=(), expected=None):
-    budget = Budget()
+def read_release(directory, budget, expected, *, on_report=None, allow_missing=False):
+    """Stream distinct inventories through the same checks as standalone validation."""
     fd = os.open(directory, os.O_DIRECTORY | os.O_RDONLY | os.O_NOFOLLOW)
     try:
-        manifest, digest = _check_directory(fd, budget, expected)
+        return _check_directory(fd, budget, expected, on_report=on_report, allow_missing=allow_missing)
     finally:
         os.close(fd)
+
+
+def validate_release(directory, *, artifacts=(), attachments=(), inputs=(), expected=None):
+    budget = Budget()
+    manifest, digest = read_release(directory, budget, expected)
     outputs = manifest["outputs"]
     archives = _paths(artifacts, outputs, "artifact")
     reports = _paths(attachments, outputs, "attachment")

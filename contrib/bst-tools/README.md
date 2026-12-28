@@ -1853,6 +1853,8 @@ For release CI, [publish a portable manifest](docs/releases.md) with
 `bst-sbom --export-release producer.json published --artifact base image.tar`.
 Check it offline using `bst-sbom --validate-release published`. The catalog
 preserves each producer and output even when archive bytes match.
+Use `bst-sbom --containment published --containers-of base` to
+[trace intact archive paths](docs/containment.md) through enclosing images.
 
 `bst-sbom` builds an offline evidence report for **one final image**. Supply
 a tar checkout with the bytes you intend to ship. The command scans the
