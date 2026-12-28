@@ -1,0 +1,329 @@
+#
+#  Licensed under the Apache License, Version 2.0 (the "License");
+#  you may not use this file except in compliance with the License.
+#  You may obtain a copy of the License at
+#
+#      http://www.apache.org/licenses/LICENSE-2.0
+#
+#  Unless required by applicable law or agreed to in writing, software
+#  distributed under the License is distributed on an "AS IS" BASIS,
+#  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+#  See the License for the specific language governing permissions and
+#  limitations under the License.
+#
+"""Private BuildStream 2.8 hooks, installed only in the child running bst build."""
+
+import itertools
+import os
+import re
+import select
+import sys
+import tempfile
+import threading
+from contextlib import contextmanager
+from pathlib import Path
+
+from bst_tools.tree.trace import FILE_OPERATIONS, Journal, sandbox_path
+
+# strace -xx encodes every path byte. Parse only the first pathname and result.
+_PREFIX = rb"^(?:\[pid\s+\d+\]\s+|\d+\s+)?"
+_CALL = re.compile(
+    _PREFIX + rb'(execve|openat|access|faccessat|newfstatat|statx)\((?:[^",]+, )?"((?:\\x[0-9a-f]{2})+)"'
+)
+_READ = re.compile(_PREFIX + rb"(read|pread64)\(\d+<([^>]+)>, ")
+_SUCCESS = re.compile(rb" = (\d+)(?:<[^>]*>)?\s*$")
+
+
+def observation(line):
+    success = _SUCCESS.search(line)
+    if not success:
+        return None
+    match = _CALL.match(line)
+    if not match:
+        match = _READ.match(line)
+        if not match or success[1] == b"0":
+            return None
+    raw = match[2]
+    try:
+        if raw.startswith(b"\\x"):
+            raw = bytes.fromhex(raw.replace(b"\\x", b"").decode())
+        return match[1].decode(), sandbox_path(raw.decode())
+    except ValueError:
+        return None
+
+
+class Attempt:
+    def __init__(self, journal, index):
+        self.journal = journal
+        self.index = index
+        self.paths = set()
+        self.action = 0
+        self.mode = "hooks"
+        self.pipe = None
+
+    def emit(self, kind, **fields):
+        return self.journal.emit(kind, self.index, **fields)
+
+    def stage(self, provider, artifact, destination, members):
+        chunk = []
+        for member in members:
+            try:
+                path = sandbox_path(destination.rstrip("/") + "/" + member.lstrip("/"))
+            except ValueError:
+                self.emit("gap", reason="invalid-stage-path")
+                continue
+            chunk.append(path)
+            if len(chunk) == 128:
+                if self.emit("stage", provider=provider, artifact=artifact, paths=chunk):
+                    self.paths.update(chunk)
+                chunk = []
+        if chunk and self.emit("stage", provider=provider, artifact=artifact, paths=chunk):
+            self.paths.update(chunk)
+
+
+def drain(fd, stop, attempt):
+    """Bound memory, discard argument strings and keep only staged absolute paths."""
+    seen = set()
+    buf = b""
+    skip = False
+    missed = 0
+    poll = select.poll()
+    poll.register(fd, select.POLLIN)
+    while True:
+        if not poll.poll(50):
+            # Check once more after observing completion of the action.
+            if stop.is_set() and not poll.poll(0):
+                break
+            continue
+        buf += os.read(fd, 65536)
+        *lines, buf = buf.split(b"\n")
+        for line in lines:
+            if skip:
+                skip = False
+                continue
+            if len(line) > 32768:
+                missed += 1
+                continue
+            event = observation(line)
+            if event is None:
+                missed += 1
+            elif (
+                event[1] in attempt.paths
+                and event not in seen
+                and attempt.emit("input", action=attempt.action, operation=event[0], path=event[1])
+            ):
+                seen.add(event)
+        if len(buf) > 32768:
+            buf = b""
+            skip = True
+            missed += 1
+    if not seen:
+        attempt.emit("gap", reason="no-matched-syscalls")
+    if missed or buf:
+        attempt.emit("gap", reason="unresolved-syscalls", count=missed + int(bool(buf)))
+
+
+@contextmanager
+def channel(attempt):
+    # Only the FIFO is mounted. No trace file is created inside a build or artifact.
+    with tempfile.TemporaryDirectory(prefix="bst-trace-") as directory:
+        fifo = Path(directory) / "events"
+        os.mkfifo(fifo, 0o600)
+        fd = os.open(fifo, os.O_RDWR | os.O_NONBLOCK)
+        stop = threading.Event()
+        reader = threading.Thread(target=drain, args=(fd, stop, attempt), daemon=True)
+        try:
+            reader.start()
+            attempt.pipe = (fifo, "/tmp/" + Path(directory).name)
+            yield attempt.pipe[1]
+        finally:
+            attempt.pipe = None
+            stop.set()
+            reader.join()
+            os.close(fd)
+
+
+def install(journal, syscalls, file_access=False):
+    from buildstream import Element
+    from buildstream._scheduler.queues import QueueStatus
+    from buildstream._scheduler.queues.buildqueue import BuildQueue
+    from buildstream._scheduler.queues.pullqueue import PullQueue
+    from buildstream.sandbox import Sandbox
+    from buildstream.sandbox._sandboxbuildboxrun import SandboxBuildBoxRun
+    from buildstream.sandbox._sandboxremote import SandboxRemote
+
+    assemble = Element._assemble
+    assembled = Element._assemble_done
+    pending = {}
+    stage = Element._stage_artifact
+    integrate = Element.integrate
+    status = BuildQueue.status
+    pull = PullQueue._pull_or_skip
+    request = Sandbox.run
+    local_run = SandboxBuildBoxRun._run
+    launch = SandboxBuildBoxRun._run_buildbox
+    current = threading.local()
+    sequence = itertools.count(1)
+    skipped = set()
+
+    def files_digest(element):
+        proto = element._get_artifact()._get_proto()
+        digest = proto.files if proto else None
+        return f"{digest.hash}/{digest.size_bytes}" if digest and digest.hash else None
+
+    def begin(element, state):
+        name = element._get_full_name()
+        index = next(sequence)
+        journal.emit(
+            "attempt",
+            index,
+            element=name,
+            key=element._get_cache_key(),
+            status=state,
+            digest=files_digest(element) if state in ("cached", "pulled") else None,
+        )
+        return Attempt(journal, index)
+
+    def queue_status(self, element):
+        result = status(self, element)
+        if result == QueueStatus.SKIP and element not in skipped:
+            skipped.add(element)
+            begin(element, "cached")
+        return result
+
+    def pulled(element):
+        result = pull(element)
+        skipped.add(element)
+        begin(element, "pulled")
+        return result
+
+    def build(self):
+        attempt = current.attempt = begin(self, "started")
+        try:
+            result = assemble(self)
+        except BaseException:
+            attempt.emit("finish", status="failed")
+            raise
+        else:
+            # The scheduler loads the new artifact proto only after the worker
+            # returns. Release its staged paths before waiting for that callback.
+            pending[self] = attempt.index
+            return result
+        finally:
+            current.attempt = None
+
+    def done(self, successful):
+        result = assembled(self, successful)
+        index = pending.pop(self, None)
+        if index is not None:
+            journal.emit(
+                "finish",
+                index,
+                status="success" if successful else "failed",
+                digest=files_digest(self) if successful else None,
+            )
+        return result
+
+    def staged(self, sandbox, **kwargs):
+        result = stage(self, sandbox, **kwargs)
+        attempt = getattr(current, "attempt", None)
+        if attempt:
+            attempt.stage(
+                self._get_full_name(), self.get_artifact_name(), kwargs.get("path") or "/", result.files_written
+            )
+        return result
+
+    def integrating(self, sandbox):
+        previous = getattr(current, "integration", None)
+        current.integration = self._get_full_name()
+        try:
+            return integrate(self, sandbox)
+        finally:
+            current.integration = previous
+
+    def requested(self, command, **kwargs):
+        attempt = getattr(current, "attempt", None)
+        if attempt:
+            # Drop labels, shell fragments, host paths and arbitrary arguments.
+            executable = os.path.basename(command[0])
+            if executable not in ("sh", "bash", "make", "ninja", "cmake", "meson", "clang", "ld.lld"):
+                executable = "other"
+            attempt.emit("request", executable=executable, integration=getattr(current, "integration", None))
+        return request(self, command, **kwargs)
+
+    def local(self, command, *, flags, cwd, env):
+        attempt = getattr(current, "attempt", None)
+        if not attempt or not syscalls:
+            return local_run(self, command, flags=flags, cwd=cwd, env=env)
+        if self.re_remote or "bind-mount" not in self._capabilities or not self._has_command("strace", env):
+            attempt.mode = "unavailable"
+            attempt.emit("gap", reason="remote-cache" if self.re_remote else "missing-strace-or-bind-mount")
+            return local_run(self, command, flags=flags, cwd=cwd, env=env)
+        attempt.mode = "syscalls"
+        with channel(attempt) as output:
+            calls = ["execve", "openat"]
+            if file_access:
+                calls.extend(FILE_OPERATIONS)
+            wrapped = [
+                "strace",
+                "-f",
+                "-z",
+                "-qq",
+                "-xx",
+                "-s",
+                "0" if file_access else "1",
+                *(["-y"] if file_access else []),
+                "-e",
+                "trace=" + ",".join(calls),
+                "-o",
+                output,
+                "--",
+                *command,
+            ]
+            return local_run(self, wrapped, flags=flags, cwd=cwd, env=env)
+
+    def buildbox(self, argv, *args, **kwargs):
+        attempt = getattr(current, "attempt", None)
+        if attempt and attempt.pipe:
+            source, dest = attempt.pipe
+            argv = [*argv, f"--bind-mount={source}:{dest}"]
+        return launch(self, argv, *args, **kwargs)
+
+    def wrap_execute(execute, remote):
+        def execute_action(self, action, flags):
+            attempt = getattr(current, "attempt", None)
+            if attempt:
+                attempt.action += 1
+                attempt.emit(
+                    "action",
+                    action=attempt.action,
+                    mode="remote" if remote else attempt.mode,
+                    command_digest=action.command_digest.hash,
+                )
+            return execute(self, action, flags)
+
+        return execute_action
+
+    Element._assemble = build
+    Element._assemble_done = done
+    Element._stage_artifact = staged
+    Element.integrate = integrating
+    BuildQueue.status = queue_status
+    PullQueue._pull_or_skip = staticmethod(pulled)
+    Sandbox.run = requested
+    SandboxBuildBoxRun._run = local
+    SandboxBuildBoxRun._run_buildbox = buildbox
+    for backend in (SandboxBuildBoxRun, SandboxRemote):
+        backend._execute_action = wrap_execute(backend._execute_action, backend is SandboxRemote)
+
+
+if __name__ == "__main__":
+    from buildstream._frontend import cli
+
+    with os.fdopen(int(sys.argv[1]), "wb", buffering=0) as stream:
+        writer = Journal(stream, int(sys.argv[2]))
+        install(writer, sys.argv[3] != "hooks", sys.argv[3] == "file-access")
+        try:
+            cli.main(args=sys.argv[4:], prog_name="bst")
+        finally:
+            writer.finish()

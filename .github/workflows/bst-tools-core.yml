@@ -1,9 +1,9 @@
 name: bst-tools-core
 on:
   push:
-    paths: ['contrib/install-bst-tools.sh', 'contrib/bst-tools-core/**', 'contrib/bst-tree/**', 'contrib/bst-diff/**', 'contrib/bst-elf/**', 'contrib/bst-blame/**', 'contrib/bst-grep/**', 'contrib/bst-cas/**', '.github/workflows/bst-tools-core.yml']
+    paths: ['contrib/bst-tools/**', 'contrib/install-bst-tools.sh', '.github/workflows/bst-tools-core.yml']
   pull_request:
-    paths: ['contrib/install-bst-tools.sh', 'contrib/bst-tools-core/**', 'contrib/bst-tree/**', 'contrib/bst-diff/**', 'contrib/bst-elf/**', 'contrib/bst-blame/**', 'contrib/bst-grep/**', 'contrib/bst-cas/**', '.github/workflows/bst-tools-core.yml']
+    paths: ['contrib/bst-tools/**', 'contrib/install-bst-tools.sh', '.github/workflows/bst-tools-core.yml']
 permissions:
   contents: read
 jobs:
@@ -18,8 +18,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '${{ matrix.python }}'
-      - run: python -m pip install './contrib/bst-tools-core[test]'
-      - run: python -m pytest -c contrib/bst-tools-core/pyproject.toml contrib/bst-tools-core/tests
+      - run: python -m pip install './contrib/bst-tools[test]'
+      - run: python -m pytest -c contrib/bst-tools/pyproject.toml contrib/bst-tools/tests/core
   headless:
     runs-on: ubuntu-latest
     strategy:
@@ -31,10 +31,10 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '${{ matrix.python }}'
-      - name: Install base packages without TUI dependencies
-        run: python -m pip install ./contrib/bst-tools-core ./contrib/bst-tree ./contrib/bst-diff
+      - name: Install only the base wheel
+        run: python -m pip install ./contrib/bst-tools
       - name: Exercise offline file diff, graph diff, graph queries and archive sizes
-        run: python contrib/bst-tools-core/tests/headless_smoke.py
+        run: python contrib/bst-tools/tests/core/headless_smoke.py
   pipx-install:
     runs-on: ubuntu-latest
     steps:
@@ -62,4 +62,25 @@ jobs:
               bst-inputs bst-source-files bst-artifact-files bst-origin bst-du; do
             "$PIPX_BIN_DIR/$tool" --help >/dev/null
           done
-          pipx runpip bst-cas check
+          pipx runpip bst-tools check
+
+      - name: Check out the last seven-package suite
+        uses: actions/checkout@v7
+        with:
+          ref: a6c1616afd62b88287376f8aae71dff241e51258
+          path: legacy
+          persist-credentials: false
+      - name: Migrate a real bst-cas environment and verify rollback
+        run: |
+          export PIPX_HOME="$RUNNER_TEMP/legacy-home" PIPX_BIN_DIR="$RUNNER_TEMP/legacy-bin"
+          ./legacy/contrib/install-bst-tools.sh --headless
+          test "$PIPX_BIN_DIR/bst-print" -ef "$PIPX_HOME/venvs/bst-cas/bin/bst-print"
+          if ./contrib/install-bst-tools.sh --force; then exit 1; fi
+          ./contrib/install-bst-tools.sh --migrate --headless
+          for command in "$PIPX_HOME"/venvs/bst-cas/bin/bst-*; do
+            name=$(basename "$command")
+            test "$PIPX_BIN_DIR/$name" -ef "$PIPX_HOME/venvs/bst-tools/bin/$name"
+          done
+          ./contrib/install-bst-tools.sh --rollback
+          test "$PIPX_BIN_DIR/bst-print" -ef "$PIPX_HOME/venvs/bst-cas/bin/bst-print"
+          "$PIPX_BIN_DIR/bst-print" --help

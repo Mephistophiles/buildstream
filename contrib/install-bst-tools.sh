@@ -1,67 +1,59 @@
 #!/usr/bin/env bash
-# Install the checkout's standalone tools into one pipx-managed environment.
+# Install the checkout as one pipx package. Never uninstall an existing suite.
 set -euo pipefail
 
 usage() {
     cat <<'HELP'
-Usage: install-bst-tools.sh [--headless] [--provenance] [--force]
+Usage: install-bst-tools.sh [--headless] [--trace] [--provenance] [--force] [--migrate]
+       install-bst-tools.sh --rollback
 
-Install bst-cas, bst-tree, bst-diff, bst-elf, bst-blame and bst-grep from
-this checkout. The bst-tree package also installs standalone graph tools.
-All packages share the bst-cas pipx environment.
+  --headless    Install CAS and ELF support without the TUI on a fresh install.
+  --trace       Include the pinned BuildStream live trace backend.
+  --provenance  Also install the separate private YAML history backend.
+  --force       Update bst-tools from this checkout.
+  --migrate     Switch links from the legacy bst-cas environment, keeping it for rollback.
+  --rollback    Switch links back to a retained complete bst-cas installation.
 
-  --headless  Omit optional Textual/Rich dependencies on a fresh installation.
-  --provenance  Install bst-tree's private history/provenance backend.
-  --force     Reinstall packages from this checkout and replace app links.
-  -h, --help  Show this help.
-
-Requires pipx and Python 3.10+ (select Python with PIPX_DEFAULT_PYTHON).
-BuildStream, its project plugins and external analyzers are installed separately.
-After git pull, rerun with --force to update the installed checkout packages.
-Use pipx uninstall bst-cas to remove the suite.
+Requires pipx and Python 3.10+ (select with PIPX_DEFAULT_PYTHON).
+Run pipx uninstall bst-tools to remove the new environment.
 HELP
 }
 
+suite=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/bst-tools" && pwd)
+mode=install
+extras=cas,elf
+tui=,tui
+trace=''
 provenance=false
-tui='[tui]'
 force=()
 for arg in "$@"; do
     case "$arg" in
         --headless) tui='' ;;
+        --trace) trace=,trace ;;
         --provenance) provenance=true ;;
         --force) force=(--force) ;;
+        --migrate) mode=migrate; force=(--force) ;;
+        --rollback) [[ $# == 1 ]] || { usage >&2; exit 2; }; mode=rollback ;;
         -h|--help) usage; exit 0 ;;
         *) printf 'Unknown option: %s\n' "$arg" >&2; usage >&2; exit 2 ;;
     esac
 done
-command -v pipx >/dev/null || { echo 'pipx is required; install it first.' >&2; exit 1; }
-contrib_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
-
-# Constrain dependency resolution to the local core without installing a second
-# top-level package during old pipx's temporary package-name discovery.
-# Environment variables are intentionally used instead of --pip-args: pipx
-# persists pip arguments, but this temporary constraint must not be persisted.
-command -v python3 >/dev/null || { echo 'python3 is required.' >&2; exit 1; }
-constraints=$(mktemp)
-trap 'rm -f -- "$constraints"' EXIT
-python3 - "$contrib_dir/bst-tools-core" > "$constraints" <<'PYTHON'
-import sys
-from pathlib import Path
-print("bst-tools-core @ " + Path(sys.argv[1]).resolve().as_uri())
-PYTHON
-
-# bst-cas has an entry point and no dependency on unpublished sibling packages.
-pipx install "${force[@]}" "$contrib_dir/bst-cas"
-# Install the unpublished library before resolving any consumers.
-pipx inject "${force[@]}" bst-cas "$contrib_dir/bst-tools-core"
-for package in bst-tree bst-diff bst-elf bst-blame bst-grep; do
-    extras=''
-    case "$package" in bst-tree|bst-diff) extras=$tui ;; esac
-    PIP_CONSTRAINT="$constraints${PIP_CONSTRAINT:+ $PIP_CONSTRAINT}" \
-    UV_CONSTRAINT="$constraints${UV_CONSTRAINT:+ $UV_CONSTRAINT}" \
-        pipx inject "${force[@]}" --include-apps bst-cas "$contrib_dir/$package$extras"
-done
-if "$provenance"; then
-    "$contrib_dir/bst-tree/install-provenance.sh"
+command -v pipx >/dev/null || { echo 'pipx is required.' >&2; exit 1; }
+venvs=$(pipx environment --value PIPX_LOCAL_VENVS)
+bin=$(pipx environment --value PIPX_BIN_DIR)
+if [[ $mode == install && -L "$bin/bst-cas" && "$bin/bst-cas" -ef "$venvs/bst-cas/bin/bst-cas" ]]; then
+    echo 'Found the legacy bst-cas environment. Use --migrate to retain it and switch links.' >&2
+    exit 2
 fi
-pipx list --include-injected
+if [[ $mode != rollback ]]; then
+    # Ask pipx to stage its links privately. Even --force must not take over
+    # unrelated commands, or expose a half-installed suite during migration.
+    stage=$(mktemp -d)
+    trap 'rm -rf -- "$stage"' EXIT
+    PIPX_BIN_DIR="$stage" pipx install "${force[@]}" "$suite[$extras$tui$trace]"
+    pipx runpip bst-tools check
+fi
+"$venvs/bst-tools/bin/python" -I "$suite/pipx_links.py" "$venvs" "$bin" "$mode"
+if "$provenance"; then
+    "$suite/install-provenance.sh"
+fi

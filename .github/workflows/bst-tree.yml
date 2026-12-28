@@ -1,9 +1,9 @@
 name: bst-tree
 on:
   push:
-    paths: ['contrib/bst-tools-core/**', 'contrib/bst-tree/**', '.github/workflows/bst-tree.yml']
+    paths: ['contrib/bst-tools/**', '.github/workflows/bst-tree.yml']
   pull_request:
-    paths: ['contrib/bst-tools-core/**', 'contrib/bst-tree/**', '.github/workflows/bst-tree.yml']
+    paths: ['contrib/bst-tools/**', '.github/workflows/bst-tree.yml']
 permissions:
   contents: read
 jobs:
@@ -27,8 +27,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '${{ matrix.python }}'
-      - run: python -m pip install './contrib/bst-tools-core' './contrib/bst-tree[test,tui]' 'BuildStream==2.8.0'
-      - run: python -m pytest -c contrib/bst-tree/pyproject.toml contrib/bst-tree/tests
+      - run: python -m pip install './contrib/bst-tools[test,tui,trace]'
+      - run: python -m pytest -c contrib/bst-tools/pyproject.toml contrib/bst-tools/tests/tree
         env:
           BST_TREE_TEST_LIVE: "1"
 
@@ -41,16 +41,16 @@ jobs:
         with:
           python-version: '3.10'
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends bubblewrap clang g++ lld llvm ninja-build strace
-      - run: python -m pip install ./contrib/bst-tools-core ./contrib/bst-elf './contrib/bst-tree[trace]'
+      - run: python -m pip install './contrib/bst-tools[trace,elf]'
       - name: Probe artifact staging
-        run: python contrib/bst-tree/benchmarks/trace_build.py --stage-only
+        run: python contrib/bst-tools/benchmarks/trace_build.py --stage-only
       - name: Observe nested build commands
-        run: python contrib/bst-tree/benchmarks/trace_build.py
+        run: python contrib/bst-tools/benchmarks/trace_build.py
 
       - name: Record and replay installed bst-trace
-        run: python contrib/bst-tree/benchmarks/trace_live.py
+        run: python contrib/bst-tools/benchmarks/trace_live.py
       - run: python -m pip install 'spdx-tools>=0.8.3,<0.9'
       - name: Verify link evidence, SPDX 2.3 and the missing-provider CI check
-        run: python contrib/bst-tree/benchmarks/sbom_live.py
+        run: python contrib/bst-tools/benchmarks/sbom_live.py
       - name: Check optimized links, image search and ambiguous origins
-        run: python contrib/bst-tree/benchmarks/sbom_lto.py
+        run: python contrib/bst-tools/benchmarks/sbom_lto.py

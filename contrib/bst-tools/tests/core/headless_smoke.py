@@ -1,0 +1,258 @@
+#
+#  Licensed under the Apache License, Version 2.0 (the "License");
+#  you may not use this file except in compliance with the License.
+#  You may obtain a copy of the License at
+#
+#      http://www.apache.org/licenses/LICENSE-2.0
+#
+#  Unless required by applicable law or agreed to in writing, software
+#  distributed under the License is distributed on an "AS IS" BASIS,
+#  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+#  See the License for the specific language governing permissions and
+#  limitations under the License.
+#
+"""Run in a fresh environment with only the base wheel installed."""
+
+from importlib.metadata import distribution
+from importlib.util import find_spec
+import io
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tarfile
+import tempfile
+
+for optional in ("textual", "rich", "elftools", "buildstream"):
+    assert find_spec(optional) is None, f"Unexpected optional package {optional}"
+
+from bst_tools.diff.cli import main as artifact_diff
+from bst_tree.api import API_VERSION, Graph, read_snapshot, report_schema, write_snapshot
+
+assert API_VERSION == 1
+assert report_schema("bst-snapshot", 3)["$ref"] == "#/$defs/bst-snapshot-v3"
+assert "jsonschema" not in sys.modules
+
+scripts = {ep.name for ep in distribution("bst-tools").entry_points if ep.group == "console_scripts"}
+assert len(scripts) == 32 and "bst-tree" not in scripts
+assert not (Path(sys.executable).parent / "bst-tree").exists()
+
+for removed in ("bst_tools.tree.cli", "bst_tools.tree.artifacts", "bst_tools.tree.artifact_cli", "bst_tools.tree.artifact_tui", "bst_tools.tree.artifact_process"):
+    assert find_spec(removed) is None, f"Removed module leaked into the wheel: {removed}"
+
+
+def run_tool(name, *args, input=None):
+    executable = Path(sys.executable).parent / name
+    return subprocess.run([executable, *args], input=input, text=True, capture_output=True)
+
+
+for command in sorted(scripts):
+    help_result = run_tool(command, "--help")
+    assert help_result.returncode == 0, (command, help_result.stderr)
+
+for argv, extra in [
+    (["bst-cas", "stats", "--json"], "cas"),
+    (["bst-elf", "--archive", "image.bst", "image.tar", "--json"], "elf"),
+]:
+    result = run_tool(*argv)
+    assert result.returncode == 2, result
+    assert f"bst-tools[{extra}]" in json.loads(result.stdout)["error"], result
+
+with tempfile.TemporaryDirectory() as temporary:
+    root = Path(temporary)
+    trace = Path(__file__).resolve().parents[1] / "tree/contracts/trace.jsonl"
+    observed = run_tool("bst-trace", "--replay", "-", "--format", "json", input=trace.read_text())
+    assert observed.returncode == 0, observed.stderr
+    assert json.loads(observed.stdout)["attempts"][0]["inputs"][0]["provider"] == "lib.bst"
+    usage = run_tool("bst-usage", "-", "--format", "json", input=trace.read_text())
+    assert usage.returncode == 0, usage.stderr
+    assert json.loads(usage.stdout)["attempts"][0]["dependencies"][0]["status"] == "observed"
+    archives = []
+    for name in ("before", "after"):
+        path = root / (name + ".tar")
+        data = (name + "\n").encode()
+        with tarfile.open(path, "w") as archive:
+            member = tarfile.TarInfo("config")
+            member.size = len(data)
+            archive.addfile(member, io.BytesIO(data))
+        archives.append(str(path))
+    inventory = run_tool("bst-sbom", "--image", archives[0], "--format", "json")
+    assert inventory.returncode == 0, inventory.stderr
+    assert json.loads(inventory.stdout)["files"][0]["path"] == "/config"
+    assert artifact_diff([*archives, "--archives", "--format", "json", "--check"]) == 1
+    assert artifact_diff([archives[0], archives[0], "--archives", "--check"]) == 0
+    graph = Graph(
+        ["app.bst"], {"app.bst": {"kind": "import", "key": None, "source_info": None, "workspace": False}}, {}, {}
+    )
+    snapshot = root / "graph.json"
+    write_snapshot(graph, snapshot)
+    assert run_tool("bst-print", "--snapshot", str(snapshot), "--format", "json").returncode == 0
+    assert run_tool("bst-graph-diff", str(snapshot), str(snapshot), "--check").returncode == 0
+    app, library = "app.bst", "lib.bst"
+    graph.nodes[library] = dict(graph.nodes[app])
+    graph.edges[app, library] = frozenset({"run"})
+    write_snapshot(graph, snapshot)
+    graph.edges[app, library] = frozenset({"build"})
+    updated = root / "updated.json"
+    write_snapshot(graph, updated)
+    packed = root / "updated.bstsnap"
+    convert = run_tool("bst-snapshot", "--from-snapshot", str(updated), "-o", str(packed))
+    assert convert.returncode == 0, convert.stderr
+    assert read_snapshot(packed).as_dict() == graph.as_dict()
+    equivalent = run_tool("bst-graph-diff", str(packed), str(updated), "--check")
+    assert equivalent.returncode == 0, equivalent.stderr
+
+    graph_delta = run_tool(
+        "bst-graph-diff", str(snapshot), "-", "--format", "json", "--check", input=updated.read_text()
+    )
+    assert graph_delta.returncode == 1, graph_delta.stderr
+    assert json.loads(graph_delta.stdout)["edges"][0]["new"] == ["build"]
+
+    closure_delta = run_tool(
+        "bst-closure-diff", str(snapshot), str(updated), "--scope", "run", "--format", "json", "--check"
+    )
+    assert closure_delta.returncode == 1, closure_delta.stderr
+    assert json.loads(closure_delta.stdout)["targets"][0]["changes"] == [
+        {"name": library, "change": "removed", "old": ["run"], "new": []}
+    ]
+
+    impact = run_tool(
+        "bst-impact", app, "--snapshot", "-", "--remove-edge", app, library,
+        "--scope", "run", "--format", "json", "--check", input=snapshot.read_text()
+    )
+    assert impact.returncode == 1, impact.stderr
+    assert json.loads(impact.stdout)["targets"][0]["scopes"]["run"]["removed"] == [library]
+
+    explanation = run_tool("bst-key-explain", str(snapshot), str(updated), "--format", "json")
+    assert explanation.returncode == 0, explanation.stderr
+    assert json.loads(explanation.stdout)["records"][0]["evidence"] == ["dependencies"]
+
+    printed = run_tool("bst-print", "--snapshot", "-", "--format", "json", input=snapshot.read_text())
+    assert printed.returncode == 0, printed.stderr
+    assert json.loads(printed.stdout)["graph"] == json.loads(snapshot.read_text())
+    browse = run_tool("bst-browse", "--help")
+    assert browse.returncode == 0 and "bst-browse" in browse.stdout, browse.stderr
+
+    review = run_tool("bst-review", "--help")
+    assert review.returncode == 0 and "bst-review" in review.stdout, review.stderr
+    policy = root / "lint.yml"
+    policy.write_text("version: 1\nrules: [{id: block, type: runtime-tool, match: [lib.bst]}]\n")
+    lint = run_tool("bst-lint", "--config", str(policy), "--snapshot", "-", "--format", "json", input=snapshot.read_text())
+    assert lint.returncode == 1, lint.stderr
+    assert json.loads(lint.stdout)["findings"][0]["path"] == [app, library]
+    assert run_tool("bst-lint", "--config", str(policy), "--snapshot", str(updated)).returncode == 0
+
+    compare = ["--config", str(policy), "--snapshot", str(snapshot), "--format", "json", "--baseline"]
+    retained = run_tool("bst-lint", *compare, str(snapshot))
+    assert retained.returncode == 0, retained.stderr
+    assert len(json.loads(retained.stdout)["baseline"]["existing"]) == 1
+    added = run_tool("bst-lint", *compare, "-", input=updated.read_text())
+    assert added.returncode == 1, added.stderr
+    assert json.loads(added.stdout)["findings"][0]["changed_edge"]["previous_types"] == ["build"]
+
+    why = run_tool("bst-why", app, library, "--snapshot", str(snapshot), "--scope", "run", "--format", "json")
+    assert why.returncode == 0, why.stderr
+    assert json.loads(why.stdout)["targets"][0]["scopes"]["run"]["path"] == [app, library]
+
+    grouped = run_tool("bst-key-explain", str(snapshot), str(updated), "--group-by", "cause", "--format", "json")
+    assert grouped.returncode == 0, grouped.stderr
+    assert json.loads(grouped.stdout)["groups"][0]["evidence"]["kind"] == "edge"
+
+    chains = run_tool("bst-chains", app, library, "--snapshot", "-", input=updated.read_text())
+    assert chains.returncode == 0, chains.stderr
+    assert chains.stdout == f"{app} -> {library}\n"
+
+    rebuild = run_tool("bst-rebuild-select", app, library, "--snapshot", str(updated))
+    assert rebuild.returncode == 0, rebuild.stderr
+    assert rebuild.stdout == f"{library} {app}\n"
+
+    history = root / "history.json"
+    collect = run_tool(
+        "bst-build-history", "-", "-o", str(history),
+        input=f"[00:00:12][abcdef01][   build:{library}   ] SUCCESS project/lib/abcdef01-build.20260601-123456.log\n",
+    )
+    assert collect.returncode == 0, collect.stderr
+    timed = run_tool(
+        "bst-rebuild-select", app, library, "--snapshot", str(updated), "--build-history", str(history), "--format", "json"
+    )
+    assert timed.returncode == 0, timed.stderr
+    estimate = json.loads(timed.stdout)["estimate"]
+    assert estimate["known_seconds"] == 12 and estimate["missing"] == [app] and estimate["serial_seconds"] is None
+
+    observed = json.loads(updated.read_text())
+    observed["cache_state"] = {app: "cached", library: "buildable"}
+    warm = run_tool("bst-plan", "--snapshot", "-", "--check", "--format", "json", input=json.dumps(observed))
+    assert warm.returncode == 0, warm.stderr
+    assert json.loads(warm.stdout)["cached"] == [app]
+    cold = run_tool("bst-plan", "--snapshot", str(updated), "--cold", "--check", "--format", "json")
+    assert cold.returncode == 1, cold.stderr
+    assert json.loads(cold.stdout)["build"] == [library, app]
+
+    saved = root / "plan.json"
+    saved.write_text(cold.stdout)
+    audit = run_tool(
+        "bst-plan", "--from-plan", str(saved), "--actual", "-", "--check", "--format", "json",
+        input=(
+            "[--:--:--][        ][    main:core activity ] START   Build\n"
+            f"[00:00:02][abcdef01][    pull:{library} ] SUCCESS demo/abcdef01-pull.20261201-080000.log\n"
+            f"[00:00:03][abcdef02][   build:{app} ] SUCCESS demo/abcdef02-build.20261201-080002.log\n"
+            "[00:00:05][        ][    main:core activity ] SUCCESS Build\n"
+        ),
+    )
+    assert audit.returncode == 1, audit.stderr
+    actual = json.loads(audit.stdout)["actual"]
+    assert actual["pulled"] == [library] and actual["matched"] == [app] and not actual["skipped"]
+
+    optimized = run_tool(
+        "bst-optimize", "--snapshot", "-", "--build-history", str(history), "--explain", library,
+        "--remove-edge", app, library, "--format", "json", input=updated.read_text()
+    )
+    assert optimized.returncode == 0, optimized.stderr
+    result = json.loads(optimized.stdout)
+    assert result["scenario"]["avoided"]["serial_seconds"] == 12
+    assert result["explanation"]["elements"] == sorted([app, library])
+    assert result["explanation"]["serial_seconds"] is None
+
+    graph.metadata["strict"] = True
+    for path, key in ((snapshot, "a"), (updated, "b")):
+        for node in graph.nodes.values():
+            node["key"] = key * 64
+        write_snapshot(graph, path)
+    series = run_tool(
+        "bst-optimize", "--series", str(snapshot), str(updated), "--explain", library,
+        "--build-history", str(history), "--format", "json"
+    )
+    assert series.returncode == 0, series.stderr
+    result = json.loads(series.stdout)
+    assert result["rebuilds"][0]["known_seconds"] == 12
+    assert result["intervals"][0]["explanation"]["elements"] == sorted([app, library])
+
+    profile = run_tool(
+        "bst-plan", "--run", str(updated), "-", "--cold", "--format", "json", "--check",
+        input=(
+            "[--:--:--][        ][    main:core activity ] START   Build\n"
+            f"[00:00:07][bbbbbbbb][   build:{library} ] SUCCESS demo/bbbbbbbb-build.20261201-080000.log\n"
+            f"[00:00:03][bbbbbbbb][   build:{app} ] SUCCESS demo/bbbbbbbb-build.20261201-080007.log\n"
+            "[00:00:11][        ][    main:core activity ] SUCCESS Build\n"
+        ),
+    )
+    assert profile.returncode == 0, profile.stderr
+    timed = json.loads(profile.stdout)["runs"][0]
+    assert timed["observed"]["seconds"] == 10 and timed["observed"]["path"] == [library, app]
+    assert timed["timeline"] is None
+
+    repeated = run_tool(
+        "bst-cache-audit", "--run", str(updated), "-", "--format", "json", "--check",
+        input=(
+            "[--:--:--][        ][    main:core activity ] START   Build\n"
+            + f"[00:00:07][bbbbbbbb][   build:{library} ] SUCCESS demo/bbbbbbbb-build.20261201-080000.log\n" * 2
+            + "[00:00:14][        ][    main:core activity ] SUCCESS Build\n"
+        ),
+    )
+    assert repeated.returncode == 1, repeated.stderr
+    assert json.loads(repeated.stdout)["summary"]["prefix_repeat_seconds"] == 7
+
+    size = run_tool("bst-du", "--archive", app, archives[0], "--format", "json")
+    assert size.returncode == 0, size.stderr
+    assert json.loads(size.stdout)["total"]["file_bytes"] == len(b"before\n")
+assert not any(name == "textual" or name.startswith("textual.") for name in sys.modules)

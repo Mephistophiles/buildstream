@@ -1,0 +1,65 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "bst-tools"
+version = "0.2.0"
+description = "BuildStream dependency, artifact, cache and build analysis tools"
+readme = "README.md"
+requires-python = ">=3.10"
+license = "Apache-2.0"
+dependencies = ["ruamel.yaml>=0.18"]
+
+[project.optional-dependencies]
+cas = ["protobuf>=4.25"]
+elf = ["pyelftools>=0.32,<1"]
+tui = ["textual>=8.2,<9", "rich>=14.2"]
+trace = ["BuildStream==2.8.0"]
+all = ["bst-tools[cas,elf,tui,trace]==0.2.0"]
+test = ["pytest>=8", "pytest-asyncio>=0.24", "jsonschema>=4.18,<5"]
+
+[project.scripts]
+bst-print = "bst_tools.tree.headless:main_print"
+bst-browse = "bst_tools.tree.browse:main"
+bst-snapshot = "bst_tools.tree.snapshot:main"
+bst-graph-diff = "bst_tools.tree.diff_cli:graph_main"
+bst-closure-diff = "bst_tools.tree.diff_cli:closure_main"
+bst-key-explain = "bst_tools.tree.diff_cli:explain_main"
+bst-rdeps = "bst_tools.tree.headless:main_rdeps"
+bst-path = "bst_tools.tree.headless:main_path"
+bst-paths = "bst_tools.tree.headless:main_paths"
+bst-chains = "bst_tools.tree.headless:main_chains"
+bst-rebuild-select = "bst_tools.tree.headless:main_rebuild"
+bst-plan = "bst_tools.tree.plan_cli:main"
+bst-trace = "bst_tools.tree.trace_cli:main"
+bst-usage = "bst_tools.tree.usage_cli:main"
+bst-sbom = "bst_tools.tree.sbom_cli:main"
+bst-cache-audit = "bst_tools.tree.cache_audit:main"
+bst-optimize = "bst_tools.tree.optimize:main"
+bst-build-history = "bst_tools.tree.build_history_cli:main"
+bst-impact = "bst_tools.tree.impact_cli:main"
+bst-review = "bst_tools.tree.review:main"
+bst-lint = "bst_tools.tree.lint:main"
+bst-why = "bst_tools.tree.why:main"
+bst-inputs = "bst_tools.tree.headless_inspection:main_inputs"
+bst-source-files = "bst_tools.tree.headless_inspection:main_source_files"
+bst-artifact-files = "bst_tools.tree.headless_inspection:main_artifact_files"
+bst-origin = "bst_tools.tree.origin:main"
+bst-du = "bst_tools.tree.size:main"
+bst-cas = "bst_tools.cas.cli:main"
+bst-elf = "bst_tools.elf.cli:main"
+bst-diff = "bst_tools.diff.cli:main"
+bst-blame = "bst_tools.blame.cli:main"
+bst-grep = "bst_tools.grep.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+namespaces = false
+
+[tool.setuptools.package-data]
+"bst_tools.tree" = ["report-schemas.json"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
