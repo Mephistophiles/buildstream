@@ -181,3 +181,24 @@ series analysis. Both operations still traverse the graph. A separate
 per-element index would require maintaining another copy or invalidating a
 cache after updates. Revisit it if workloads need random access to individual
 histories. These measurements are observations, not CI timing thresholds.
+
+### Live project and larger graph
+
+A [Python 3.14 CI run](https://github.com/Mephistophiles/buildstream/actions/runs/52259057135/job/161608174115)
+captured a pair of 203-element snapshots from the example project with
+BuildStream and full YAML history. A second local run used the synthetic
+generator with `--size 10000 --count 2`. Each row is one observation.
+The same **milliseconds / peak MiB** convention applies.
+
+| Workload | Storage | Total bytes | Full pair | One path | One interval |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Live | JSON | 35,872,282 | 428.3 / 121.9 | 244.1 / 71.9 | 488.5 / 90.4 |
+| Live | gzip JSON | 1,667,366 | 424.0 / 108.5 | 230.3 / 65.2 | 454.7 / 76.9 |
+| Live | Packed | 1,325,787 | 511.6 / 100.5 | 3.0 / 22.4 | 27.8 / 25.9 |
+| Generated | JSON | 131,850,128 | 2,255.9 / 376.8 | 1,191.0 / 230.7 | 2,574.3 / 251.6 |
+| Generated | gzip JSON | 1,609,406 | 2,010.2 / 377.6 | 1,234.1 / 199.6 | 2,442.6 / 252.2 |
+| Generated | Packed | 1,335,091 | 2,064.6 / 327.2 | 45.1 / 31.7 | 331.0 / 71.3 |
+
+On the live pair, processing every history block in the packed files took
+longer than reading plain JSON. The lower peak memory and faster selective
+reads matter most for queries that can skip the provenance section.

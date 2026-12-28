@@ -80,7 +80,7 @@ def run_snapshot(args):
             provenance=args.provenance,
             output_limit=args.output_limit,
             history=args.history,
-            **({"timeout": args.timeout} if args.timeout is not None else {}),
+            timeout=args.timeout if args.timeout is not None else 300,
         )
     write_snapshot(graph, args.output, storage=args.format)
     return 0
