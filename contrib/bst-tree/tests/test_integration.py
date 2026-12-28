@@ -404,3 +404,12 @@ def test_live_point_to_point_path(tmp_path, monkeypatch, capsys):
     policy.write_text("version: 1\nrules: [{id: example, type: forbidden-dependency, match: [lib.bst]}]\n")
     assert lint(["app.bst", "-C", str(tmp_path), "--config", str(policy), "--format", "json"]) == 1
     assert json.loads(capsys.readouterr().out)["findings"][0]["path"] == ["app.bst", "mid.bst", "lib.bst"]
+
+    baseline = tmp_path / "baseline.json"
+    write_snapshot(capture(["app.bst"], tmp_path), baseline)
+    args = ["app.bst", "-C", str(tmp_path), "--config", str(policy), "--baseline", str(baseline), "--format", "json"]
+    assert lint(args) == 0
+    assert len(json.loads(capsys.readouterr().out)["baseline"]["existing"]) == 1
+    (elements / "mid.bst").write_text("kind: manual\n")
+    assert lint(args) == 0
+    assert len(json.loads(capsys.readouterr().out)["baseline"]["resolved"]) == 1

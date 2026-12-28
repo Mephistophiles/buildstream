@@ -78,6 +78,15 @@ class Graph:
     def format_version(self):
         return 3 if self.provenance is not None else 2 if self.details is not None else 1
 
+    def edge_evidence(self, parent, child):
+        origins = (self.provenance or {}).get(parent, {}).get("dependency_origins", {})
+        return {
+            "from": parent,
+            "to": child,
+            "types": sorted(self.edges[parent, child]),
+            "origin": origins.get(child),
+        }
+
     def adjacency(self, reverse=False):
         result = {name: [] for name in self.nodes}
         for (parent, child), kinds in sorted(self.edges.items()):

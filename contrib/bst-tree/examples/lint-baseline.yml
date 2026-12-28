@@ -1,0 +1,39 @@
+version: 1
+rules:
+  - id: no-cycles
+    type: cycle
+
+  - id: review-redundant-edges
+    type: redundant-dependency
+    severity: warning
+
+  - id: no-runtime-compilers
+    type: runtime-tool
+    match: ["clang.bst", "*/clang.bst", "gcc.bst", "*/gcc.bst"]
+
+  # Flag each added runtime dependency, even if a different one disappeared.
+  - id: review-runtime-additions
+    type: forbidden-dependency
+    scope: run
+    match: ["*"]
+    severity: warning
+
+  - id: runtime-count
+    type: runtime-growth
+    max-increase: 0
+
+  - id: toolchain-fanout
+    type: rebuild-growth
+    match: ["*llvm*.bst", "*clang*.bst"]
+    max-increase: 5
+
+  # Enable with --baseline-size before.du.json --size after.du.json
+  # - id: image-bytes
+  #   type: size-growth
+  #   max-percent: 5
+
+  # Enable with --build-history timings.json
+  # - id: critical-path
+  #   type: critical-path-growth
+  #   max-increase: 60
+  #   severity: warning

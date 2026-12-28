@@ -109,6 +109,14 @@ with tempfile.TemporaryDirectory() as temporary:
     assert json.loads(lint.stdout)["findings"][0]["path"] == [app, library]
     assert run_tool("bst-lint", "--config", str(policy), "--snapshot", str(updated)).returncode == 0
 
+    compare = ["--config", str(policy), "--snapshot", str(snapshot), "--format", "json", "--baseline"]
+    retained = run_tool("bst-lint", *compare, str(snapshot))
+    assert retained.returncode == 0, retained.stderr
+    assert len(json.loads(retained.stdout)["baseline"]["existing"]) == 1
+    added = run_tool("bst-lint", *compare, "-", input=updated.read_text())
+    assert added.returncode == 1, added.stderr
+    assert json.loads(added.stdout)["findings"][0]["changed_edge"]["previous_types"] == ["build"]
+
     why = run_tool("bst-why", app, library, "--snapshot", str(snapshot), "--scope", "run", "--format", "json")
     assert why.returncode == 0, why.stderr
     assert json.loads(why.stdout)["targets"][0]["scopes"]["run"]["path"] == [app, library]

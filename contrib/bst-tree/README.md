@@ -635,6 +635,97 @@ optional YAML origin. For cycles and review candidates, `access_path` connects
 the target to the loop or declaring consumer. An unmatched rule has an empty
 root list. No project files or snapshots are rewritten.
 
+### Checking regressions against a baseline
+
+Pass a graph snapshot to `--baseline`. Use the same policy for both sides.
+For example, save `before.json` on the base revision, then run the comparison
+on the proposed revision with the same project options.
+
+```sh
+bst-snapshot image.bst -o before.json
+
+# After switching revisions
+bst-snapshot image.bst -o after.json
+bst-lint --baseline before.json --snapshot after.json \
+    --config contrib/bst-tree/examples/lint-baseline.yml --format json
+
+# Alternatively, check a live project against the saved baseline
+bst-lint image.bst -C /project --baseline before.json --config rules.yml
+```
+
+Either snapshot can come from stdin using `-`. The current snapshot's roots
+or the live project's resolved targets select the comparison. Use `--target`
+to narrow it. Every selected target must exist in both graphs. Additional
+baseline roots are ignored. Use comparable configurations, including the
+same architecture, unless you intend to check an option change.
+
+Only **new findings** and **exceeded budgets** count toward `--fail-on`.
+The baseline text report shows up to 20 rows per rule and target, with
+exceeded budgets first. Use `--limit N` to change this. Counts, exit status
+and JSON include all rows. Without `--baseline` the existing single-graph
+checks are unchanged.
+
+- For forbidden dependencies and runtime tools, identity consists of the
+  rule, selected target, scope and dependency. Moving a declaration or
+  finding a shorter path leaves the original finding in place.
+- Redundancy also tracks the declaring consumer and the specific role.
+  Changing the alternative route alone does not count as a regression.
+- Cycles are checked per target. A newly cyclic directed edge triggers one
+  finding for its component even if another loop was already present.
+  A component is resolved when none of its old edges remain cyclic.
+- JSON `findings` and `summary` cover new issues only. `baseline.new` is their
+  count. `baseline.existing` and `baseline.resolved` list retained and fixed
+  graph findings. `changed_edge` highlights a newly traversable edge on the
+  witness, with previous and current roles and optional YAML origin. Use
+  `bst-snapshot --provenance` to capture locations. Other changed edges
+  can also contribute.
+
+The [baseline policy](examples/lint-baseline.yml) runs with two snapshots.
+It uses `forbidden-dependency` with `scope: run` and `match: ["*"]` to report
+each added runtime dependency as a warning, even for one-for-one replacements.
+It separately treats a net increase in the runtime package count as an error.
+Adjust the example limits to your project.
+
+#### Growth budgets
+
+Each growth rule needs `--baseline` and exactly one nonnegative limit.
+`max-increase` uses the rule's units (whole numbers except for seconds).
+`max-percent` allows a relative increase over the old value. Equality passes.
+Any increase from zero exceeds a percentage limit. All comparisons appear
+in JSON `metrics` with `before`, `after`, `delta`, `unit`, `limit`, `relative`
+and `exceeded`. Budget findings contain those measurements instead of a
+graph path.
+
+| Type | Per-target measurement | Additional inputs |
+| --- | --- | --- |
+| `runtime-growth` | Count distinct runtime dependencies excluding the root. Includes added and removed names. | None |
+| `rebuild-growth` | For each dependency selected by required `match` and optional `exclude`, count strict rebuild candidates if its key changes, including itself. Uses the `bst-optimize` model. An absent dependency counts as zero. | Acyclic graphs |
+| `size-growth` | Sum logical artifact file bytes for the root and its runtime closure, counting each element once. The result excludes integration effects and compression. | `--baseline-size` and `--size` |
+| `critical-path-growth` | Estimate cold build critical path in seconds with the `bst-plan` scheduler and the same median job times on both sides. | `--build-history` covering both cold plans |
+
+The rebuild and timing budgets model graph changes. Actual builds also
+depend on the cache and scheduler. Use `bst-plan --actual` to check job logs.
+For size and timing budgets, enable the commented rules in a copy of the
+example policy and collect the following inputs.
+
+```sh
+# Run bst-du alongside bst-snapshot on each corresponding revision
+bst-du image.bst --scope run --format json > before.du.json
+bst-du image.bst --scope run --format json > after.du.json
+bst-build-history before.log after.log -o timings.json
+
+bst-lint --baseline before.json --snapshot after.json --config rules.yml \
+    --baseline-size before.du.json --size after.du.json \
+    --build-history timings.json
+```
+
+Generate both reports with a `bst-du` version that includes `kind` and
+`key` in each element row. Lint verifies both fields against the snapshot
+and recomputes the selected closure from the graph. For offline archives
+the caller supplies the artifact-to-element association. Missing targets,
+incomplete reports, mismatched keys, blocked cold plans and missing timings
+exit **2**, even with `--fail-on never`.
+
 ## Interactive change analysis
 
 Capture resolved inputs **before and after** the change:

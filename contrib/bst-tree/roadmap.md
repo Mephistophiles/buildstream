@@ -15,7 +15,7 @@ They share the `bst_tree` Python package and snapshot formats. See the
 | Capture a graph and input provenance | `bst-snapshot`, `bst-origin` | Available. |
 | Compare closure membership and declared edge changes | `bst-closure-diff` | Standalone TUI, text and JSON available. Tested at 80×24 on generated graphs up to 50k elements. |
 | Review changes and artifacts | [`bst-review`](README.md#unified-review) | Keyboard navigation, target context, input history, attached archive or report pairs and [cache history](README.md#reviewing-cache-history). |
-| Apply dependency policy in CI | [`bst-lint`](README.md#dependency-policies-for-ci) | Configurable rules, exit thresholds and JSON witnesses. |
+| Apply dependency policy in CI | [`bst-lint`](README.md#dependency-policies-for-ci) | Configurable rules, [baseline comparisons](README.md#checking-regressions-against-a-baseline), growth budgets and JSON witnesses. |
 | Compare graph structure and explain key changes | `bst-graph-diff`, `bst-key-explain` | [Group changes by cause](README.md#group-changes-by-candidate-cause) in text, JSON and the diff inspector. |
 | Explain dependency membership | [`bst-why`](README.md#why-a-dependency-is-present) | Per-target roles, shortest paths, introducing edges and optional YAML locations. |
 | Analyze consumers and simulate removals | [`bst-impact`](README.md#impact-analysis-and-removal-simulation) | Live and offline queries, in-memory edits, snapshot comparisons, text and JSON available. |
@@ -153,3 +153,44 @@ They share the `bst_tree` Python package and snapshot formats. See the
   pair and bind the ending log. Preserve the audit cursor and filters.
 - [x] Check navigation at 80×24 and 140×36, changing roots, stale input
   files and searches beyond the first 200 rows.
+
+## P10 — CI regression checks
+
+- [x] Compare the same dependency policy against a baseline snapshot and a
+  current snapshot or live project. Gate only new findings and report
+  existing and resolved issues separately in [`bst-lint`](README.md#checking-regressions-against-a-baseline).
+- [x] Detect new runtime members and tools, newly cyclic edges and redundant
+  roles. Keep identity independent of the witness path and YAML line.
+  Show a changed edge with its source location when available.
+- [x] Add per-target [growth budgets](README.md#growth-budgets) for runtime
+  dependency counts, logical artifact bytes, cold critical path and strict
+  rebuild candidates. Reject incomplete evidence for enabled budgets.
+- [x] Cover threshold boundaries, role changes, alternate routes, overlapping
+  roots, live edits, headless CI and randomized cycle checks.
+
+## P11 — Build time analysis
+
+- [ ] Compare estimated and observed critical paths across repeated builds.
+- [ ] Separate dependency delays, worker contention and cache transfers where
+  the scheduler log provides enough evidence. Report unknown intervals.
+- [ ] Rank potential time savings and validate recommendations against reruns.
+
+## P12 — Snapshot storage and memory
+
+- [ ] Measure load time, peak memory and disk usage on detailed project
+  snapshots with input histories and on long snapshot series.
+- [ ] Evaluate compression, lazy loading and persistent indexes against these
+  measurements. Verify equivalent reports across storage formats.
+
+## P13 — Dependency simplification
+
+- [ ] Suggest candidate role changes and removals with paths, source locations
+  and a comparison of estimated savings against the original graph.
+- [ ] Validate combined recommendations through in-memory simulations and
+  controlled project edits. Keep automatic YAML changes out of the analysis.
+
+## P14 — Public API and JSON stability
+
+- [ ] Define the supported Python interfaces and document versioned report
+  schemas, exit statuses and conventions for unknown measurements.
+- [ ] Add contract fixtures for independent tools and their CI consumers.

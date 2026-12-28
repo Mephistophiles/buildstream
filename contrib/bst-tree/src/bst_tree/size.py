@@ -103,6 +103,8 @@ def size_report(graph, manifests, errors=()):
     rows = [
         {
             "element": name,
+            "kind": graph.nodes[name]["kind"],
+            "key": graph.nodes[name]["key"],
             "own": metrics([name]),
             "closure": metrics(closures[name] if name in closures else closure(name)),
         }
@@ -111,6 +113,7 @@ def size_report(graph, manifests, errors=()):
     return {
         "format_version": 1,
         "query": "size",
+        "scope": graph.scope,
         "total": metrics(graph.nodes),
         "roots": roots,
         "elements": rows,
@@ -245,7 +248,6 @@ def _run_size(args, cas):
                         if not args.archive:
                             path.unlink(missing_ok=True)
         report = size_report(graph, manifests, errors)
-        report["scope"] = args.scope
         if cas is not None:
             report["coverage"]["cas_index"] = cas.stats()
         print(

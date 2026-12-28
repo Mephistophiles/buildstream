@@ -25,24 +25,14 @@ from .semantic import SCOPES
 from .traversal import path_to, walk
 
 
-def _edge(graph, parent, child):
-    origins = (graph.provenance or {}).get(parent, {}).get("dependency_origins", {})
-    return {
-        "from": parent,
-        "to": child,
-        "types": sorted(graph.edges[parent, child]),
-        "origin": origins.get(child),
-    }
-
-
 def _view(graph, adjacency, root, element, scope):
     edges = {}
     parents = walk(adjacency, [root], scope, edges=edges)
     path = path_to(parents, element, scope)
     return {
         "path": path,
-        "edges": [_edge(graph, a, b) for a, b in pairwise(path)] if path else [],
-        "introducers": [_edge(graph, a, element) for a in sorted(a for a, b in edges if b == element)],
+        "edges": [graph.edge_evidence(a, b) for a, b in pairwise(path)] if path else [],
+        "introducers": [graph.edge_evidence(a, element) for a in sorted(a for a, b in edges if b == element)],
     }
 
 
