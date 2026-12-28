@@ -50,7 +50,13 @@ def build(work, arch):
         target = subprocess.check_output(["gcc", "-dumpmachine"], text=True).strip()
         env["CPPFLAGS"] = f"-idirafter /usr/include/{target} -idirafter /usr/include"
     configure = [
-        "./configure", "--disable-dependency-tracking", "--disable-gcc-Werror", "--enable-mpers=no",
+        "./configure",
+        # Newer host UAPI definitions (e.g. io_uring on Ubuntu 26.04)
+        # can disagree with the fixed layouts in this version's decoders.
+        "--enable-bundled=yes",
+        "--disable-dependency-tracking",
+        "--disable-gcc-Werror",
+        "--enable-mpers=no",
         "--without-libdw", "--without-libunwind", "--without-libiberty", "--without-libselinux",
     ]
     for cmd in (configure, ["make", "-s", "-C", "src", f"-j{min(os.cpu_count() or 1, 8)}"]):
