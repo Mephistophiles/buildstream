@@ -15,11 +15,12 @@
 
 import json
 import sys
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
+from pathlib import Path
 
 from bst_tools.core import cli
 from bst_tools.core.cli import positive_float, positive_int
-from bst_tools.core.json_input import Budget
+from bst_tools.core.json_input import BATCH_LIMIT, DOCUMENT_LIMIT, Budget
 from bst_tools.elf.analysis import MAX_CONTEXTS, MAX_ELF_SIZE, load_profile
 
 from . import hints, sbom_hints
@@ -51,6 +52,10 @@ def configure(parser):
     source.add_argument("--containment", metavar="DIR", help="Trace intact archive members in a release directory")
     source.add_argument("--make-scope", action="store_true", help="Print portable JSON pins for the supplied bundles")
     source.add_argument("--release-scope", metavar="JSON", help="Search a pinned cross-repository collection offline")
+    parser.add_argument(
+        "--index", metavar="DB", help="Reuse verified local postings with --report, --containment or --release-scope"
+    )
+    parser.add_argument("--index-stats", action="store_true", help="Print index counters as JSON on stderr")
     scope = parser.add_argument_group("Release search")
     scope.add_argument(
         "--bundle", nargs=2, action="append", metavar=("ID", "DIR"), help="Local release directory (repeatable)"
@@ -346,10 +351,13 @@ def render(report):
     return "\n".join(lines)
 
 
-def _inventories(args, budget):
+def _inventories(args, budget, index_db=None):
     if args.report:
         for name, path in args.report:
-            yield name, read_report(path, budget)
+            if index_db:
+                yield name, index_db.native(name, path, budget, args.provider, args.file)
+            else:
+                yield name, read_report(path, budget)
         return
     if args.elf and len(args.elf) != len(args.image):
         raise ValueError("Supply one --elf per --image in the same order, or omit all ELF reports")
@@ -413,22 +421,26 @@ def _containment(args):
     from .containment import query
     from .containment import render as render_paths
 
-    _only(args, _CONTAINMENT | {"containment", "artifact", "expect_manifest", "format", "hints"})
+    _only(
+        args, _CONTAINMENT | {"index", "index_stats", "containment", "artifact", "expect_manifest", "format", "hints"}
+    )
     if args.contents_of is None and args.containers_of is None:
         raise ValueError("--containment requires --contents-of or --containers-of")
     if args.scan_nested != bool(args.artifact):
         raise ValueError("Nested scanning requires both --scan-nested and --artifact OUTPUT TAR")
     limits = _limits(args)
     reverse = args.containers_of is not None
-    result = query(
-        args.containment,
-        args.containers_of if reverse else args.contents_of,
-        reverse=reverse,
-        target=args.to_output,
-        artifacts=args.artifact,
-        expected=args.expect_manifest,
-        limits=limits,
-    )
+    with _index(args) as index:
+        result = query(
+            args.containment,
+            args.containers_of if reverse else args.contents_of,
+            reverse=reverse,
+            target=args.to_output,
+            artifacts=args.artifact,
+            expected=args.expect_manifest,
+            limits=limits,
+            index=index,
+        )
     print(json.dumps(result, indent=2, sort_keys=True) if args.format == "json" else render_paths(result))
     return 0
 
@@ -479,32 +491,44 @@ def _scope(args):
         args,
         allowed
         | _SCOPE
-        | {"release_scope", "attach_report", "input_trace", "max_entries", "max_depth", "max_paths", "timeout"},
+        | {
+            "index",
+            "index_stats",
+            "release_scope",
+            "attach_report",
+            "input_trace",
+            "max_entries",
+            "max_depth",
+            "max_paths",
+            "timeout",
+        },
     )
     if not any(
         v is not None
         for v in (args.from_release, args.output, args.source_revision, args.element, args.digest, args.destination)
     ):
         raise ValueError("Select --from-release, --output, --source-revision, --element, --digest or --destination")
-    result = query(
-        args.release_scope,
-        args.bundle or (),
-        from_release=args.from_release,
-        assembly=args.assembly,
-        source_path=args.source_path,
-        member=args.member,
-        attachments=args.attach_report,
-        traces=args.input_trace,
-        controls=args.control_artifact or (),
-        output=args.output,
-        source_revision=args.source_revision,
-        element=args.element,
-        digest=args.digest,
-        destination=args.destination,
-        upstream=args.upstream,
-        relation=args.relation,
-        limits=_limits(args),
-    )
+    with _index(args) as index:
+        result = query(
+            args.release_scope,
+            args.bundle or (),
+            from_release=args.from_release,
+            assembly=args.assembly,
+            source_path=args.source_path,
+            member=args.member,
+            attachments=args.attach_report,
+            traces=args.input_trace,
+            controls=args.control_artifact or (),
+            output=args.output,
+            source_revision=args.source_revision,
+            element=args.element,
+            digest=args.digest,
+            destination=args.destination,
+            upstream=args.upstream,
+            relation=args.relation,
+            limits=_limits(args),
+            index=index,
+        )
     print(json.dumps(result, indent=2, sort_keys=True) if args.format == "json" else render_search(result))
     return 0
 
@@ -569,7 +593,31 @@ def _release(args):
     return 0
 
 
+@contextmanager
+def _index(args):
+    if args.index is None:
+        yield None
+        return
+    from .sbom_index import open_index
+
+    target = Path(args.index).resolve()
+    roots = [directory for _, directory in args.bundle or ()]
+    if args.containment:
+        roots.append(args.containment)
+    if any(target.is_relative_to(Path(root).resolve()) for root in roots):
+        raise ValueError("Keep the local index outside release directories")
+    kind = "native" if args.report else "release"
+    with open_index(args.index, kind) as index:
+        yield index
+    if args.index_stats:
+        print(json.dumps(index.stats, sort_keys=True), file=sys.stderr)
+
+
 def run(args):
+    if args.index_stats and args.index is None:
+        raise ValueError("--index-stats requires --index DB")
+    if args.index is not None and not (args.report or args.release_scope or args.containment):
+        raise ValueError("--index requires --report, --release-scope or --containment")
     if args.make_scope or args.release_scope is not None:
         return _scope(args)
     if any(getattr(args, k) is not None and getattr(args, k) is not False for k in _SCOPE):
@@ -615,14 +663,17 @@ def run(args):
     if args.baseline:
         with open(args.baseline, "rb") as stream:
             baseline = read_baseline(stream, budget)
-    reports = _inventories(args, budget)
-    notes = []
-    if hints.enabled(args):
-        reports = sbom_hints.collect(args, reports, notes)
-    if multi or args.needed is not None:
-        report = search(reports, provider=args.provider, filename=args.file, needed=args.needed)
-    else:
-        _, report = next(reports)
+    with _index(args) as index:
+        reports = _inventories(args, budget, index)
+        notes = []
+        if hints.enabled(args):
+            reports = sbom_hints.collect(args, reports, notes)
+        if multi or args.needed is not None:
+            report = search(reports, provider=args.provider, filename=args.file, needed=args.needed)
+        else:
+            _, report = next(reports)
+        if args.report:
+            report["limits"] = {"document_bytes": DOCUMENT_LIMIT, "aggregate_bytes": BATCH_LIMIT}
     status = 0
     if args.baseline:
         diff = report["comparison"] = compare(baseline, report)

@@ -195,8 +195,9 @@ def query(
     controls=(),
     source_path=None,
     member=None,
+    index=None,
 ):
-    scope = Collection(limits or Limits()).load(path, bundles)
+    scope = Collection(limits or Limits(), index).load(path, bundles)
     starts = _select(scope, output, source_revision, element, digest, from_release)
     if assembly is None:
         require(
@@ -209,6 +210,8 @@ def query(
     if destination is not None:
         destination = normalize_path(destination)
         upstream = True
+    if index:
+        index.project(scope.graph, destination=destination, full=assembly is not None)
     if assembly is not None:
         from .assembly import Assembly
 

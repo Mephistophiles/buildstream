@@ -2,7 +2,8 @@
 
 Start with a [portable release](releases.md). Give `bst-sbom` the output ID
 from the manifest. Both directions work on the base wheel without source trees,
-BuildStream, network access or the original archives.
+BuildStream, network access or the original archives. Use the optional
+[local index](sbom-index.md) to reuse inventory evidence between queries.
 
 - `--containers-of image1` starts with image1 and finds every enclosing archive.
 - `--contents-of image3` starts with image3 and follows embedded archives inward.

@@ -114,9 +114,15 @@ class StaleReport(ValueError):
     """The supplied inventory differs from the release reference."""
 
 
-def _check_report(raw, ref):
+def _check_report(raw, ref, index):
     if _identity(raw) != {"sha256": ref["sha256"], "size": ref["size"]}:
         raise StaleReport("Invalid release: native report digest or size mismatch")
+    if index is not None:
+        return index.release_report(ref["sha256"], raw)
+    return _decode_report(raw)
+
+
+def _decode_report(raw):
     report = read_baseline(io.BytesIO(raw))
     # Only the inventory captured from the published tar is distributable.
     # Rich loader metadata and arbitrary extensions stay in external reports.
@@ -161,7 +167,7 @@ def _check_report(raw, ref):
     return report
 
 
-def _check_directory(fd, budget, expected, *, on_report, allow_missing):
+def _check_directory(fd, budget, expected, *, on_report, allow_missing, index):
     with _open("manifest.json", fd) as stream:
         raw = bounded(stream, budget)
     digest = hashlib.sha256(raw).hexdigest()
@@ -185,7 +191,7 @@ def _check_directory(fd, budget, expected, *, on_report, allow_missing):
                 continue
             with stream:
                 raw = bounded(stream, budget)
-            report = _check_report(raw, ref)
+            report = _check_report(raw, ref, index)
             verified[name] = len(raw), (report["transport"], report["inventory_sha256"])
             if on_report is not None:
                 on_report(ref["sha256"], report)
@@ -202,11 +208,11 @@ def _check_directory(fd, budget, expected, *, on_report, allow_missing):
     return manifest, digest
 
 
-def read_release(directory, budget, expected, *, on_report=None, allow_missing=False):
+def read_release(directory, budget, expected, *, on_report=None, allow_missing=False, index=None):
     """Stream distinct inventories through the same checks as standalone validation."""
     fd = os.open(directory, os.O_DIRECTORY | os.O_RDONLY | os.O_NOFOLLOW)
     try:
-        return _check_directory(fd, budget, expected, on_report=on_report, allow_missing=allow_missing)
+        return _check_directory(fd, budget, expected, on_report=on_report, allow_missing=allow_missing, index=index)
     finally:
         os.close(fd)
 

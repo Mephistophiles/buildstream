@@ -1126,6 +1126,16 @@
         }
       }
     },
+    "searchLimits": {
+      "type": "object", "required": ["entries", "paths", "depth", "timeout", "expanded_bytes"],
+      "properties": {
+        "depth": {"type": "integer", "minimum": 0},
+        "entries": {"type": "integer", "minimum": 0},
+        "paths": {"type": "integer", "minimum": 0},
+        "timeout": {"type": "number", "minimum": 0},
+        "expanded_bytes": {"type": "integer", "minimum": 0}
+      }
+    },
     "sbomContainment": {
       "type": "object",
       "required": ["format_version", "query", "manifest_sha256", "release", "provenance", "producers", "direction", "start", "target", "nodes", "same_inventory", "paths", "result", "coverage"],
@@ -1173,6 +1183,7 @@
             "entries": {"type": "integer", "minimum": 0},
             "expanded_bytes": {"type": "integer", "minimum": 0},
             "scan_nested": {"type": "boolean"},
+            "limits": {"$ref": "#/$defs/searchLimits"},
             "stops": {
               "type": "array", "maxItems": 1000,
               "items": {
@@ -1462,6 +1473,7 @@
           "type": "object", "required": ["complete", "counts", "expected", "gaps", "omitted", "entries"],
           "properties": {
             "complete": {"type": "boolean"}, "counts": {"type": "object", "additionalProperties": {"type": "integer", "minimum": 0}},
+            "limits": {"$ref": "#/$defs/searchLimits"}, "expanded_bytes": {"type": "integer", "minimum": 0},
             "expected": {"type": "integer", "minimum": 1}, "omitted": {"type": "integer", "minimum": 0},
             "entries": {"type": "integer", "minimum": 0},
             "gaps": {"type": "array", "items": {
@@ -1491,6 +1503,8 @@
       "properties": {
         "format_version": {"const": 1},
         "query": {"const": "sbom-search"},
+        "limits": {"type": "object", "required": ["document_bytes", "aggregate_bytes"],
+                   "properties": {"document_bytes": {"type": "integer"}, "aggregate_bytes": {"type": "integer"}}},
         "provider": {"anyOf": [{"type": "null"}, {"$ref": "#/$defs/sha256"}]},
         "file": {"type": ["string", "null"]},
         "needed": {"type": ["string", "null"]},

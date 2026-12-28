@@ -13,8 +13,8 @@
 #
 """Offline byte containment. Occurrences and possible producers are separate from transport identity."""
 
-from collections import defaultdict, deque
 import heapq
+from collections import defaultdict, deque
 
 from bst_tools.core.json_input import Budget
 
@@ -48,6 +48,23 @@ class Graph:
             self.stops.append({"reason": reason, "node": ref(key), "path": path})
         else:
             self.omitted += 1
+
+    def indexed_inventory(self, digest, report):
+        # Charge all entries, including symlinks, in the same order as the
+        # reference scan. Index.project replaces the cutoff with actual rows.
+        key = identity(report["transport"])
+        count = report["entries"]
+        cutoff = min(count, self.limits.entries - self.limits.used_entries)
+        try:
+            if count:
+                self.limits.check()
+            self.limits.used_entries += cutoff
+            if count > cutoff:
+                self.stop("entry-limit", key)
+        except Stop as exc:
+            self.stop(str(exc), key)
+            cutoff = 0
+        self.members[key] = (digest, cutoff)
 
     def inventory(self, digest, report):
         key = identity(report["transport"])
@@ -245,13 +262,22 @@ class Graph:
         return paths
 
 
-def query(directory, start, *, reverse=False, target=None, artifacts=(), expected=None, limits=None):
+def query(directory, start, *, reverse=False, target=None, artifacts=(), expected=None, limits=None, index=None):
     limits = limits or Limits()
     graph = Graph(limits)
-    manifest, digest = read_release(directory, Budget(), expected, on_report=graph.inventory, allow_missing=True)
+    manifest, digest = read_release(
+        directory,
+        Budget(),
+        expected,
+        on_report=graph.indexed_inventory if index else graph.inventory,
+        allow_missing=True,
+        index=index,
+    )
     graph.bind(manifest["outputs"])
     if start not in graph.outputs or (target is not None and target not in graph.outputs):
         raise ValueError("Unknown release output ID")
+    if index:
+        index.project(graph, full=bool(artifacts))
     graph.scan(_paths(artifacts, manifest["outputs"], "artifact"))
     paths = graph.walk(graph.outputs[start], reverse, graph.outputs.get(target))
     groups = defaultdict(list)
@@ -289,6 +315,7 @@ def query(directory, start, *, reverse=False, target=None, artifacts=(), expecte
             "stops": graph.stops,
             "omitted": graph.omitted,
             "entries": limits.used_entries,
+            "limits": limits.describe(),
             "expanded_bytes": limits.used_bytes,
             "scan_nested": bool(artifacts),
         },

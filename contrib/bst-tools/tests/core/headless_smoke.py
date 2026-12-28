@@ -126,6 +126,11 @@ with tempfile.TemporaryDirectory() as temporary:
                          "--output", "demo:base", "--json")
     assert consumers.returncode == 0, consumers.stderr
     assert json.loads(consumers.stdout)["result"] == "unknown"
+    for hits in (0, 1):
+        indexed = run_tool("bst-sbom", "--release-scope", str(scope), "--bundle", "demo", str(bundle),
+                           "--output", "demo:base", "--json", "--index", str(root / "sbom.db"), "--index-stats")
+        assert indexed.returncode == 0 and indexed.stdout == consumers.stdout, indexed
+        assert json.loads(indexed.stderr)["reused"] == hits
     direct = run_tool("bst-sbom", "--image", archives[0], "--analyze-elf")
     assert direct.returncode == 2 and "bst-tools[elf]" in direct.stderr, direct
     assert artifact_diff([*archives, "--archives", "--format", "json", "--check"]) == 1

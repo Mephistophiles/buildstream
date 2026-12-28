@@ -101,7 +101,8 @@ def _mismatch(expected, actual):
 
 
 class Collection:
-    def __init__(self, limits):
+    def __init__(self, limits, index=None):
+        self.index = index
         self.graph = Graph(limits)
         self.outputs = {}
         self.inputs = {}
@@ -143,7 +144,14 @@ class Collection:
         local = Graph(self.graph.limits)
         name = entry["id"]
         try:
-            manifest, digest = read_release(directory, budget, None, on_report=local.inventory, allow_missing=True)
+            manifest, digest = read_release(
+                directory,
+                budget,
+                None,
+                on_report=local.indexed_inventory if self.index else local.inventory,
+                allow_missing=True,
+                index=self.index,
+            )
         except FileNotFoundError:
             entry.update(reason="missing-bundle")
             return
@@ -267,4 +275,6 @@ class Collection:
             "gaps": self.gaps,
             "omitted": self.omitted,
             "entries": self.graph.limits.used_entries,
+            "expanded_bytes": self.graph.limits.used_bytes,
+            "limits": self.graph.limits.describe(),
         }

@@ -192,14 +192,17 @@ image's SONAME cannot supply a confirmed delivery path.
 
 [Finding A12](ARCHITECTURE.md#a12-repeated-searches-redo-work-and-expanded-archives-need-budgets)
 
-- [ ] Measure direct search on small, shared and disjoint inventories.
+- [x] Measure direct search on small, shared and disjoint inventories.
   Record cold import, warm query, peak memory, expanded bytes, postings
   visited, time to first result and index size. Include 1, 10 and 100 images.
-- [ ] Build a disposable local reverse index over report digests and reader
+- [x] Build a disposable local reverse index over report digests and reader
   versions, with separate occurrence and evidence records. Reuse unchanged
   reports. Update atomically, support cancellation and remove stale links.
-- [ ] Expose coverage and limits in both direct and indexed queries.
+- [x] Expose coverage and limits in both direct and indexed queries.
   Retain a direct reference implementation for differential testing.
+
+[Index guide](docs/sbom-index.md) · [Benchmark results](benchmarks/sbom-index.md) ·
+[Differential and cancellation tests](tests/tree/test_sbom_index.py)
 
 **Exit test.** Indexed and direct results agree on all fixtures, including
 ties, incomplete data and cycles. A repeated unchanged query reads no tar

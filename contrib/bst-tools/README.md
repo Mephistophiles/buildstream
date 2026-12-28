@@ -1973,6 +1973,8 @@ to distinguish an embedded tar, a loose copy and a repacked image.
 Use `--report NAME JSON` to search saved native inventories without reopening
 tar files, maps or build inputs. Give each image a unique label. Supply one
 query per invocation. Both old and new v1 reports are accepted.
+For repeated searches add [`--index sbom.db`](docs/sbom-index.md) to reuse
+verified reports. Add `--index-stats` for separate counters on stderr.
 
 ```sh
 # Which shipped files can we trace back to this archive?

@@ -288,3 +288,7 @@ case has 1,000 edges and one distinct file per element. Branched graphs,
 multiple roots and build scope use general closure traversal. Missing-element
 lists and the report itself can still grow quadratically. Regression tests
 check work counts and report equality independently of wall time.
+
+## Saved SBOM reports
+
+[Direct, cold and warm queries](sbom-index.md) for 1, 10 and 100 images.

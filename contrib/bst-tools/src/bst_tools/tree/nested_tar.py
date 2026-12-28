@@ -40,8 +40,18 @@ class Limits:
         self.entries = entries
         self.expanded_bytes = expanded_bytes
         self.paths = paths
+        self.timeout = timeout
         self.deadline = time.monotonic() + timeout
         self.used_entries = self.used_bytes = 0
+
+    def describe(self):
+        return {
+            "depth": self.depth,
+            "entries": self.entries,
+            "paths": self.paths,
+            "timeout": self.timeout,
+            "expanded_bytes": self.expanded_bytes,
+        }
 
     def check(self):
         if time.monotonic() >= self.deadline:

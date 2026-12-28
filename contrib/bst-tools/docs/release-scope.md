@@ -5,7 +5,8 @@ consumer's CI job record the resolved inputs and check the bytes actually
 received. A release coordinator collects those directories and freezes
 their identities. The analysis reads only local files explicitly supplied
 by the caller. It never resolves a branch, checks out code or contacts a
-registry. The base wheel is sufficient.
+registry. The base wheel is sufficient. For repeated searches add
+[`--index scope.db`](sbom-index.md) outside the release directories.
 
 ## Publish the three images separately
 
