@@ -28,8 +28,8 @@ from .link_map import bounded, contributions, digest
 from .trace import replay
 
 
-def inventory(image):
-    archive = Archive(image, threading.Event()).scan()
+def inventory(image, *, include_sha1=False):
+    archive = Archive(image, threading.Event()).scan(include_sha1=include_sha1)
     files = {}
     for name, entry in sorted(archive.entries.items()):
         if entry["type"] == "directory":
@@ -281,8 +281,30 @@ def _trace(stream, consumer, members):
     }
 
 
+def inventory_entry(row):
+    """Only properties of shipped bytes and paths contribute to the inventory."""
+    return {k: v for k, v in row.items() if k not in ("metadata", "owner", "sha1")}
+
+
+def inventory_digest(entries):
+    manifest = hashlib.sha256()
+    for entry in entries:
+        manifest.update(json.dumps(inventory_entry(entry), sort_keys=True, separators=(",", ":")).encode() + b"\n")
+    return manifest.hexdigest()
+
+
 def analyze(
-    image, *, elf=None, links=(), archives=(), transforms=(), provider=None, filename=None, trace=None, consumer=None
+    image,
+    *,
+    elf=None,
+    links=(),
+    archives=(),
+    transforms=(),
+    provider=None,
+    filename=None,
+    trace=None,
+    consumer=None,
+    include_sha1=False,
 ):
     if (trace is not None) != bool(consumer) or (trace is not None and len(links) != 1):
         raise ValueError("Trace witnesses require --trace, --consumer and exactly one --link")
@@ -290,11 +312,7 @@ def analyze(
         raise ValueError("Supply one lowercase SHA-256 digest or one image path")
     if filename is not None:
         filename = normalize_path(filename)
-    files = inventory(image)
-    # Exclude annotations and tar ordering/timestamps from inventory identity.
-    manifest = hashlib.sha256()
-    for entry in files.values():
-        manifest.update(json.dumps(entry, sort_keys=True, separators=(",", ":")).encode() + b"\n")
+    files = inventory(image, include_sha1=include_sha1)
     requirements, roots, profile, coverage = [], set(), None, None
     if elf is not None:
         try:
@@ -308,7 +326,7 @@ def analyze(
     result = {
         "format_version": 1,
         "query": "sbom",
-        "inventory_sha256": manifest.hexdigest(),
+        "inventory_sha256": inventory_digest(files.values()),
         "files": list(files.values()),
         "profile": profile,
         "requirements": requirements,

@@ -56,7 +56,7 @@ Installing the `bst-tree` package puts these executables on PATH.
 | [`bst-optimize`](#finding-expensive-dependencies) | Rank rebuild costs for one graph or a [snapshot series](#recurring-rebuild-costs) and simulate dependency edits |
 | [`bst-trace`](#tracing-local-builds) | Record build attempts, staged providers and optional local syscall observations, or replay a saved trace |
 | [`bst-usage`](#reviewing-build-dependency-usage) | Find unobserved build inputs and trace files to providers and consumers |
-| [`bst-sbom`](#following-libraries-into-an-image) | Inspect shipped files, linker maps, transformations and ELF provider paths |
+| [`bst-sbom`](#following-libraries-into-an-image) | Inspect shipped files and link evidence, export SPDX and check images for new unresolved providers |
 | [`bst-plan`](#planning-local-builds) | Estimate pending work and [analyze build time across runs](#analyzing-build-time-across-runs) |
 | [`bst-cache-audit`](#auditing-cache-efficiency) | Measure pre-build availability, successful pulls and repeated builds across runs |
 | [`bst-build-history`](#estimating-rebuild-time) | Collect successful job timings for rebuild and impact estimates |
@@ -1807,7 +1807,7 @@ bst-sbom --image image.tar --elf elf.json \
   context. The command never infers a requirement from a basename or
   command-line option. Plugins remain visible without assuming `dlopen`.
 
-JSON always retains the inventory and evidence tables. `inventory_sha256`
+The native JSON report retains the inventory and evidence tables. `inventory_sha256`
 identifies the sorted non-directory entries, including contents, link
 targets, modes and ownership. It excludes tar order, timestamps and
 optional provenance annotations. `selection.matches`
@@ -1821,8 +1821,55 @@ zero matches. Review coverage before using negative results.
 
 Each map and ELF report is limited to 64 MiB. The inventory is held in
 memory. Use trusted archive sizes. See the [link evidence design](BUILD_TRACE.md#p18-where-did-the-library-go)
-and the [Linux fixture](benchmarks/sbom_live.py). The current output is
-an evidence report. SPDX export and cross-image comparisons remain planned.
+and the [Linux fixture](benchmarks/sbom_live.py).
+
+### Exporting SPDX and checking image regressions
+
+Keep a reviewed native report from the reference image. Use the same
+loader profile for both audits and leave `bst-elf --path` unset to cover
+every regular ELF root.
+
+```sh
+# Once, on the reference revision
+bst-elf --archive image.bst reference.tar --json > reference.elf.json
+bst-sbom --image reference.tar --elf reference.elf.json --format json > baseline.json
+
+# In CI, on the candidate revision
+bst-elf --archive image.bst image.tar --json > elf.json
+bst-sbom --image image.tar --elf elf.json --format spdx-json > image.spdx.json
+bst-sbom --image image.tar --elf elf.json --baseline baseline.json --check --format json > comparison.json
+```
+
+Omit `--format json` on the last line for a text summary. The JSON
+`comparison` lists added, removed and modified paths. Its `requirements`
+distinguishes newly unresolved providers, persistent findings, repairs,
+removed requirements and resolved providers whose path or digest changed.
+The key includes the ELF root, consumer path, inherited RPATH, requirement
+kind and name. Rebuilding the consumer alone does not reset a finding.
+
+| Exit with `--baseline FILE --check` | Meaning |
+| --- | --- |
+| 0 | No newly unresolved requirement |
+| 1 | At least one new unresolved requirement, including a formerly resolved one |
+| 2 | Invalid input, incomplete ELF audit or a different loader profile |
+
+Without `--check`, a valid comparison exits 0. For incomparable audits
+the file diff remains available, `comparison.gaps` lists the reasons and
+`comparison.requirements` is null. A baseline is a trusted `bst-sbom` v1
+JSON report up to 64 MiB. Keep it separate from the candidate output.
+SPDX lacks the loader contexts used for the check.
+
+The SPDX 2.3 export describes the image as one package. It includes
+regular files and hardlinks with SHA-1 and SHA-256, path-based IDs,
+a package verification code for nonempty file sets and `DEPENDS_ON`
+relationships from audited ELF roots to resolved providers. Comments
+reference rows in the matching native report. Keep that report for
+symlinks, special files, static archive evidence and unresolved candidates.
+Supplier and license fields use `NOASSERTION`. No version is inferred.
+Set `SOURCE_DATE_EPOCH` to reproduce the creation timestamp and namespace.
+Install the matching `bst-tools-core` from this checkout for the extra
+checksum. The Linux probe validates the export using
+`pyspdxtools -i image.spdx.json` from the optional `spdx-tools` package.
 
 ## Planning local builds
 

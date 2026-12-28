@@ -14,7 +14,7 @@ contain or require a given library.
 | P15 · complete | Trust saved reports and detect incompatible CI evidence | Existing v1 contracts |
 | P16 · local v1 | Observe a real `bst build` and measure coverage | Standalone collector and offline replay |
 | P17 · advisory v1 | Explain use of each staged dependency | P15 identity checks and P16 traces |
-| P18 · link evidence v1 | Follow static and shared libraries into an image | P16 identities and P17 file attribution |
+| P18 · link evidence and SPDX | Follow static and shared libraries into an image | P16 identities and P17 file attribution |
 | P19 · internal boundaries | Remove two import cycles | Independent, split out while touching affected modules |
 | P20 · resource limits | Bound offline reads and reduce repeated graph work | Independent, apply reader limits before large trace imports |
 
@@ -98,8 +98,9 @@ clean rebuild and tests. A second architecture that uses it stays protected.
   a shipped file within one image. Exercise the [Linux fixture](benchmarks/sbom_live.py).
 - [ ] Search across images and extend the [link evidence](BUILD_TRACE.md#p18-where-did-the-library-go)
   to cover LTO, linker scripts and ambiguous transformations.
-- [ ] Export and validate SPDX 2.3 JSON alongside the evidence report.
-  Compare images and surface newly unresolved providers with coverage.
+- [x] Export and validate [SPDX 2.3 JSON](README.md#exporting-spdx-and-checking-image-regressions)
+  alongside the evidence report. Compare images and surface newly unresolved
+  providers with coverage using `bst-sbom --baseline FILE --check`.
 
 **Done when** a fixture traces an archive member through a shared library
 to a shipped executable. Tests cover a stripped copy, a discarded member,

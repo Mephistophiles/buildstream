@@ -987,12 +987,72 @@
       }
     },
     "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "sbomOutcome": {
+      "type": ["object", "null"],
+      "required": ["status"],
+      "properties": {
+        "status": {"enum": ["resolved", "ambiguous", "missing", "unsupported", "incompatible", "context-dependent"]},
+        "path": {"type": "string"},
+        "sha256": {"$ref": "#/$defs/sha256"}
+      }
+    },
+    "sbomChanges": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["root", "consumer", "kind", "needed", "inherited_rpath", "before", "after"],
+        "properties": {
+          "root": {"type": "string"},
+          "consumer": {"type": "string"},
+          "kind": {"enum": ["needed", "interpreter"]},
+          "needed": {"type": "string"},
+          "inherited_rpath": {"$ref": "#/$defs/names"},
+          "before": {"$ref": "#/$defs/sbomOutcome"},
+          "after": {"$ref": "#/$defs/sbomOutcome"}
+        }
+      }
+    },
+    "sbomComparison": {
+      "type": "object",
+      "required": ["baseline_sha256", "baseline_coverage", "added", "removed", "modified", "gaps", "requirements"],
+      "properties": {
+        "baseline_sha256": {"$ref": "#/$defs/sha256"},
+        "baseline_coverage": {"$ref": "#/$defs/bst-sbom-v1/properties/coverage"},
+        "added": {"$ref": "#/$defs/names"},
+        "removed": {"$ref": "#/$defs/names"},
+        "modified": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["path", "before", "after"],
+            "properties": {
+              "path": {"type": "string"},
+              "before": {"$ref": "#/$defs/bst-sbom-v1/properties/files/items"},
+              "after": {"$ref": "#/$defs/bst-sbom-v1/properties/files/items"}
+            }
+          }
+        },
+        "gaps": {"$ref": "#/$defs/names"},
+        "requirements": {
+          "type": ["object", "null"],
+          "required": ["new_unresolved", "persistent_unresolved", "resolved", "removed_unresolved", "changed_providers"],
+          "properties": {
+            "new_unresolved": {"$ref": "#/$defs/sbomChanges"},
+            "persistent_unresolved": {"type": "integer", "minimum": 0},
+            "resolved": {"$ref": "#/$defs/sbomChanges"},
+            "removed_unresolved": {"$ref": "#/$defs/sbomChanges"},
+            "changed_providers": {"$ref": "#/$defs/sbomChanges"}
+          }
+        }
+      }
+    },
     "bst-sbom-v1": {
       "type": "object",
       "required": ["format_version", "query", "inventory_sha256", "files", "profile", "requirements", "members", "transforms", "coverage"],
       "properties": {
         "format_version": {"const": 1},
         "query": {"const": "sbom"},
+        "comparison": {"$ref": "#/$defs/sbomComparison"},
         "inventory_sha256": {"$ref": "#/$defs/sha256"},
         "profile": {"type": ["object", "null"]},
         "files": {

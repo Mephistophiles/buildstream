@@ -19,6 +19,8 @@ from contextlib import ExitStack
 
 from .cli_common import command
 from .sbom import analyze
+from .sbom_diff import compare, read_baseline
+from .sbom_spdx import export_spdx
 
 
 def configure(parser):
@@ -54,7 +56,31 @@ def configure(parser):
     query = parser.add_mutually_exclusive_group()
     query.add_argument("--provider", metavar="SHA256", help="Find shipped consumers of a file digest")
     query.add_argument("--file", metavar="PATH", help="Explain origins of an image file")
-    parser.add_argument("--format", choices=("text", "json"), default="text")
+    query.add_argument("--baseline", metavar="JSON", help="Compare against a saved bst-sbom JSON report")
+    parser.add_argument("--check", action="store_true", help="With --baseline, exit 1 for new unresolved requirements")
+    parser.add_argument("--format", choices=("text", "json", "spdx-json"), default="text")
+
+
+def render_comparison(diff):
+    lines = [f"Baseline SHA-256   {diff['baseline_sha256']}"]
+    for field in ("added", "removed", "modified"):
+        for item in diff[field]:
+            path = item["path"] if field == "modified" else item
+            lines.append(f"  {field}   {path!r}")
+    changes = diff["requirements"]
+    if changes is None:
+        lines.append("ELF comparison unavailable — " + ", ".join(diff["gaps"]))
+    else:
+        lines.append(
+            f"New unresolved   {len(changes['new_unresolved'])}   persistent   {changes['persistent_unresolved']}"
+        )
+        for field in ("new_unresolved", "resolved", "removed_unresolved", "changed_providers"):
+            for row in changes[field]:
+                lines.append(
+                    f"  {field}   root {row['root']!r}   {row['consumer']!r}   {row['kind']} {row['needed']!r}"
+                    f"   inherited {row['inherited_rpath']!r}   {row['before']!r} -> {row['after']!r}"
+                )
+    return lines
 
 
 def render(report):
@@ -70,6 +96,8 @@ def render(report):
     ]
     if coverage["elf"] is not None and not coverage["elf"]["complete"]:
         lines.append("Incomplete bst-elf coverage")
+    if "comparison" in report:
+        return "\n".join(lines + render_comparison(report["comparison"]))
     selection = report.get("selection")
     if not selection:
         for row in files:
@@ -117,6 +145,14 @@ def render(report):
 def run(args):
     if args.archive and not args.link:
         raise ValueError("--archive requires --link")
+    if args.check and not args.baseline:
+        raise ValueError("--check requires --baseline")
+    spdx = args.format == "spdx-json"
+    if spdx and (args.file or args.provider or args.baseline):
+        raise ValueError("SPDX exports the full image. Use text or json for queries and comparisons")
+    if args.baseline:
+        with open(args.baseline, "rb") as stream:
+            baseline = read_baseline(stream)
     with ExitStack() as stack:
         stream = None
         if args.elf:
@@ -131,9 +167,17 @@ def run(args):
             transforms=args.transform,
             filename=args.file,
             provider=args.provider,
+            include_sha1=spdx,
         )
-    print(json.dumps(report, indent=2, sort_keys=True) if args.format == "json" else render(report))
-    return 0
+    status = 0
+    if args.baseline:
+        diff = report["comparison"] = compare(baseline, report)
+        if args.check:
+            status = 2 if diff["gaps"] else int(bool(diff["requirements"]["new_unresolved"]))
+    if spdx:
+        report = export_spdx(report)
+    print(render(report) if args.format == "text" else json.dumps(report, indent=2, sort_keys=True))
+    return status
 
 
 def main(argv=None):

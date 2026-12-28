@@ -17,6 +17,7 @@ import hashlib
 import json
 import os
 import subprocess
+import tarfile
 import tempfile
 from pathlib import Path
 
@@ -130,6 +131,28 @@ config:
     }
     reverse = json.loads(run(*flags, "--file", "/usr/bin/player"))
     assert any(edge["from"] == sha for edge in reverse["selection"]["matches"][0]["edges"])
+    # Validate the installed exporter with the independent SPDX parser and validator.
+    write(project / "image.spdx.json", run(*flags[:-2], "--format", "spdx-json"))
+    run("pyspdxtools", "-i", "image.spdx.json")
+    with tarfile.open(project / "complete.tar", "w") as tar:
+        tar.add(project / "image/usr", arcname="usr")
+        tar.add(project / "libmissing.so", arcname="usr/lib/libmissing.so")
+    write(project / "complete.elf.json", run("bst-elf", "--archive", "image.bst", "complete.tar", "--json"))
+    complete = ("bst-sbom", "--image", "complete.tar", "--elf", "complete.elf.json", "--format", "json")
+    write(project / "baseline.json", run(*complete))
+    gate = ("--baseline", "baseline.json", "--check")
+    run(*complete, *gate)
+    regression = subprocess.run(
+        (*flags, *gate), check=False, cwd=project, env=env, text=True, stdout=subprocess.PIPE, timeout=180
+    )
+    assert regression.returncode == 1
+    diff = json.loads(regression.stdout)["comparison"]
+    assert diff["removed"] == ["/usr/lib/libmissing.so"]
+    (finding,) = diff["requirements"]["new_unresolved"]
+    assert finding["needed"] == "libmissing.so" and finding["consumer"] == "/usr/bin/player"
+    write(project / "known.json", regression.stdout)
+    run(*flags, "--baseline", "known.json", "--check")
+    print("Validated SPDX 2.3 and detected only the newly missing provider", finding)
     print("Verified archive member, strip, dynamic requirement, --as-needed, missing library and plugin.")
 
 

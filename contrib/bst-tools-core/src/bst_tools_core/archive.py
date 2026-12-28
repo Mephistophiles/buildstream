@@ -55,7 +55,8 @@ class Archive:
         self.written = {}
         self.fingerprint = None
 
-    def scan(self):
+    def scan(self, *, include_sha1=False):
+        """Optionally compute the extra file checksum required by SPDX 2.3 in the same pass."""
         before = fingerprint(self.path)
         try:
             with tarfile.open(self.path, "r:*") as bundle:
@@ -96,12 +97,17 @@ class Archive:
                         entry["device"] = [member.devmajor, member.devminor]
                     if kind == "file":
                         digest, prefix = hashlib.sha256(), b""
+                        sha1 = hashlib.sha1(usedforsecurity=False) if include_sha1 else None
                         with bundle.extractfile(member) as stream:
                             while chunk := stream.read(CHUNK):
                                 check_cancelled(self.cancelled)
                                 digest.update(chunk)
+                                if sha1 is not None:
+                                    sha1.update(chunk)
                                 prefix = (prefix + chunk[:4])[:4]
                         entry.update(size=member.size, sha256=digest.hexdigest(), elf=prefix == b"\x7fELF")
+                        if sha1 is not None:
+                            entry["sha1"] = sha1.hexdigest()
                         self.resolved[name] = name
                     self.entries[name] = entry
                     self.members[name] = member
@@ -125,6 +131,8 @@ class Archive:
             target = self.resolved[current]
             for link in chain:
                 self.resolved[link] = target
+                if include_sha1:
+                    self.entries[link]["sha1"] = self.entries[target]["sha1"]
                 self.entries[link].update({k: self.entries[target][k] for k in ("size", "sha256", "elf")})
         if before != fingerprint(self.path):
             raise ValueError("Artifact archive changed while reading; retry with a stable copy")

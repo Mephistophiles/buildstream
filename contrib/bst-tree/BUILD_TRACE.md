@@ -3,7 +3,7 @@
 [bst-trace](README.md#tracing-local-builds) records and replays local
 builds. The [Linux experiment](benchmarks/trace_build.py) is the original
 prototype on a generated project. [bst-usage](README.md#reviewing-build-dependency-usage)
-reviews the recorded inputs. Further checks and SBOM export are tracked
+reviews the recorded inputs. Link evidence and SBOM export are tracked
 in [P17–P18](roadmap.md).
 
 The first question is whether a dependency supplied anything a particular
@@ -242,9 +242,9 @@ Include plugins copied into the image without inferring `dlopen` behavior.
 Keep unresolved SONAMEs, link scripts, discarded sections, LTO and ambiguous
 copies explicit. Never infer linkage solely from `-lfoo` or a matching basename.
 
-Start with a deterministic file and component inventory plus an evidence
-report. Export SPDX 2.3 JSON with stable document-local IDs, checksums,
-supported relationships and references back to evidence. Keep unknown
-supplier, version or license fields explicit where the format allows.
-Validate the export and diff two images by component, digest, consumer and
-path. Keep build-only tools out of the shipped inventory unless present.
+The [SPDX 2.3 export and CI check](README.md#exporting-spdx-and-checking-image-regressions)
+use the same image inventory. SPDX references native evidence rows for
+each shipped file and resolved root-to-provider relationship. Retain the
+native report to compare loader contexts. The Linux fixture validates
+the SPDX document, removes a provider from a second image and checks
+that the regression fails CI exactly once when the baseline is updated.
