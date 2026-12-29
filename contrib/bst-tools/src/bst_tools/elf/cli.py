@@ -137,11 +137,12 @@ def collect(args, runner, cas=None, *, profile=None):
             coverage["errors"].append({"owner": owner, "message": result.error})
             continue
         records, errors = inspect(result.artifact, max_elf_size=args.max_elf_size)
-        if graph:
+        if graph and records:
             provider = result.artifact.provider
+            dependency_paths = graph.paths(owner)
             for record in records:
                 record.update(artifact_key=provider.key, artifact_digest=provider.tree,
-                              dependency_paths=graph.paths(owner))
+                              dependency_paths=dependency_paths)
         entries.extend(records)
         coverage["errors"].extend(errors)
         coverage["inspected"] += 1

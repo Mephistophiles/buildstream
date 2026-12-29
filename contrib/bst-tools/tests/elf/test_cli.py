@@ -271,3 +271,24 @@ def test_sbom_multi_image_direct_and_replay(tmp_path, capsys):
     assert direct == json.loads(capsys.readouterr().out)
     statuses = {row["name"]: row["matches"][0]["status"] for row in direct["images"]}
     assert statuses == {str(images[0]): "missing", str(images[1]): "resolved"}
+
+
+def test_live_paths_once_per_nonempty_provider(monkeypatch):
+    from unittest.mock import Mock
+
+    from bst_tools.elf import cli
+
+    graph = Mock(selected={"app", "empty"})
+    graph.nodes = {name: {"kind": "manual", "state": "cached", "full-key": name} for name in graph.selected}
+    graph.paths.return_value = [["app"]]
+    project = Mock()
+    project.graph.return_value = graph
+    monkeypatch.setattr(cli, "Project", Mock(return_value=project))
+    results = [cli.artifacts.ReadResult(name, Mock()) for name in ("app", "empty")]
+    monkeypatch.setattr(cli.artifacts, "read_many", Mock(return_value=results))
+    inspect = Mock(side_effect=[([{}, {}], []), ([], [])])
+    monkeypatch.setattr(cli, "inspector", lambda: inspect)
+    entries, coverage = cli.collect(cli.parser().parse_args(["app"]), Mock())
+    assert coverage["complete"] and len(entries) == 2
+    assert all(record["dependency_paths"] == [["app"]] for record in entries)
+    graph.paths.assert_called_once_with("app")

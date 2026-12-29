@@ -191,3 +191,18 @@ def test_closed_output_stops_search_instead_of_becoming_an_element_failure(proje
     args.before_context = args.after_context = 0
     with pytest.raises(BrokenPipeError):
         cli.run(args, ClosedConsumer())
+
+
+def test_why_skips_unmatched_paths_but_checks_reachability(project, capsys, monkeypatch):
+    def unexpected(*_):
+        pytest.fail("A search without hits should not render any dependency paths")
+
+    monkeypatch.setattr(Paths, "to", unexpected)
+    monkeypatch.setattr(cli, "search", lambda *_: (item for item in ()))
+    args = ["--json", "--why", "missing", "app.bst"]
+    assert cli.main(args) == 1
+    assert json.loads(capsys.readouterr().out.splitlines()[-1])["searched"] == 2
+
+    monkeypatch.setattr(project, "paths", lambda *_: Paths({"app.bst": []}, ["app.bst"]))
+    assert cli.main(args) == 2
+    assert "Dependency graph changed" in capsys.readouterr().out

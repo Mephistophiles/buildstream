@@ -137,11 +137,13 @@ def collect(project, graph, pattern, glob=False, *, cas=None, archives=None, com
 
     def record(name, entries, artifact=None):
         inspected.add(name)
-        dependency_paths = graph.paths(name) if graph else []
+        dependency_paths = None
         for entry in entries:
             path = entry["path"]
             if not (fnmatch.fnmatchcase(path, pattern) if glob else path == pattern):
                 continue
+            if dependency_paths is None:
+                dependency_paths = graph.paths(name) if graph else []
             owner = {key: value for key, value in entry.items() if key != "path"}
             owner.update(
                 element=name,

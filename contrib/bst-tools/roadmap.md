@@ -1,8 +1,8 @@
 # BuildStream tools roadmap
 
 The [P37 architecture audit](ARCHITECTURE.md) covers the 33 commands and
-explains the [next seven stages](#next-stages).
-P25–P43 are complete. The tools now show **which repositories and releases consume an
+explains the [seven stages after P37](#next-stages).
+P25–P44 are complete. The tools now show **which repositories and releases consume an
 output, where its bytes survive, and what evidence supports each hop**.
 Start with the [three-image exercise](docs/sbom.md#three-image-exercise).
 Continue with the [cross-repository release exercise](docs/release-scope.md)
@@ -12,9 +12,10 @@ and [compare two releases](docs/release-review.md).
 
 ## Priorities after the P37 audit
 
-**Next milestone.** P44 will bound memory use for live path queries and
-align scope rules with saved snapshots. P43 now shows declared compiler
-and snapshot changes along release routes even for identical files.
+**P38–P44 complete.** The [live path benchmark](benchmarks/README.md#live-dependency-paths)
+shows the cost of the first query, a repeat and a different destination.
+The release workflow now reports tool and snapshot changes alongside
+independent checks of required product paths.
 
 | Phase | Deliverable | Depends on | Status |
 | --- | --- | --- | --- |
@@ -24,11 +25,10 @@ and snapshot changes along release routes even for identical files.
 | [P41](#p41) | Recoverable pipx updates and offline installation | P40 | Complete |
 | [P42](#p42) | Independent checks for required release destinations | P37 | Complete |
 | [P43](#p43) | Compiler and snapshot changes in release reviews | P37 | Complete |
-| [P44](#p44) | Shared scope rules and bounded live path queries | P35, P36 | Next |
+| [P44](#p44) | Shared scope rules and bounded live path queries | P35, P36 | Complete |
 
-The order above is the suggested delivery order. The dependency column
-allows the release work to proceed independently. Preserve the base
-wheel, API v1 readers and deterministic offline operation throughout.
+These stages preserve the base wheel, API v1 readers and deterministic
+offline operation.
 
 <a id="p38"></a>
 
@@ -177,20 +177,21 @@ side, an unrelated build and a warm index against direct replay.
 
 [Finding A20](ARCHITECTURE.md#a20-live-paths-retain-a-full-predecessor-map-per-root)
 
-- [ ] Share pure scope transitions below both adapters. Preserve the
+- [x] Share [pure scope transitions](src/bst_tools/core/scope.py) below both adapters. Preserve the
   distinction between a build root and a runtime revisit, deterministic
   tie breaking, existing result shapes and the acyclic import graph.
-- [ ] Defer witness construction until requested. Bound retained traversal
+- [x] Defer [witness construction](src/bst_tools/core/dependency_paths.py) until requested. Bound retained traversal
   state independently of the number of roots for a single destination,
   excluding input and emitted results. Measure repeated queries separately.
-- [ ] Compare live and saved answers on generated DAGs, diamonds, multiple
+- [x] [Compare live and saved answers](tests/tree/test_dependency_paths.py) on generated DAGs, diamonds, multiple
   roots and synthetic cycles in every scope. Track peak memory, visits,
   retained entries and output size on shared and disjoint closures.
 
-**Exit test.** The 1,000-root A20 case returns the same 1,000 shortest
-paths without retaining 1,001,000 predecessor entries. Demonstrate linear
-retained state as that fixture doubles. The cycle case agrees across both
-adapters and P36 usage benchmarks still pass.
+**Exit test.** The [1,000-root A20 case](benchmarks/README.md#live-dependency-paths)
+returns 1,000 shortest paths with 1,999 indexed edges and 1,001 route
+entries. Doubling the fixture gives 3,999 edges and 2,001 entries. Both
+adapters recover `A → B → A → C` in build scope. The [P36 benchmark](benchmarks/usage.py)
+retains its visit and output counts.
 
 ## Priorities after the P33 audit
 

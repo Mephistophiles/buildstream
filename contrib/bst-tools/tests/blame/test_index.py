@@ -121,3 +121,26 @@ def test_same_named_junction_elements_have_distinct_owners():
     index, coverage = collect(Project(), graph, "/usr/lib/a")
     assert [o["element"] for o in index["/usr/lib/a"]] == names
     assert coverage["complete"] is True
+
+
+def test_paths_only_for_matching_owners():
+    names = ["a.bst", "b.bst"]
+    graph = Graph({name: node() for name in names}, names, set(names), "all")
+    calls = []
+
+    class Project:
+        def listings(self, selected):
+            entries = {
+                "a.bst": [("usr/lib/a", "reg", 4, None), ("usr/lib/b", "reg", 5, None)],
+                "b.bst": [("etc/conf", "reg", 6, None)],
+            }
+            return listing(selected, entries), listing(selected, entries, long=True)
+
+    def paths(name):
+        calls.append(name)
+        return [[name]]
+
+    graph.paths = paths
+    index, _ = collect(Project(), graph, "/usr/lib/*", True)
+    assert len(index) == 2
+    assert calls == ["a.bst"]

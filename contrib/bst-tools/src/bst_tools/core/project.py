@@ -13,13 +13,13 @@
 #
 """Public bst CLI framing, scoped graph paths and source/configuration access."""
 
-from collections import deque
 from contextlib import contextmanager
 from pathlib import Path
 import tempfile
 import uuid
 from ruamel.yaml import YAML
 from ruamel.yaml.error import YAMLError
+from .dependency_paths import Paths
 from .process import execute
 from .runtime import resolve_bst
 
@@ -222,47 +222,6 @@ class Graph:
 
     def paths(self, name):
         return self._paths.to(name)
-
-
-class Paths:
-    @classmethod
-    def for_scope(cls, nodes, roots, scope):
-        adjacency = {
-            name: sorted(set(node["build-deps"] + node["runtime-deps"])) if scope == "all" else node["runtime-deps"]
-            for name, node in nodes.items()
-        }
-        root_edges = (
-            {root: nodes[root]["build-deps"] if scope == "build" else [] for root in roots}
-            if scope in ("none", "build")
-            else None
-        )
-        return cls(adjacency, roots, root_edges)
-
-    def __init__(self, adjacency, roots, root_edges=None):
-        self.predecessors = []
-        for root in roots:
-            parents = {root: None}
-            queue = deque([root])
-            while queue:
-                parent = queue.popleft()
-                children = root_edges[root] if root_edges is not None and parent == root else adjacency[parent]
-                for child in children:
-                    if child not in parents:
-                        parents[child] = parent
-                        queue.append(child)
-            self.predecessors.append(parents)
-
-    def to(self, name):
-        paths = []
-        for parents in self.predecessors:
-            if name not in parents:
-                continue
-            path, current = [], name
-            while current is not None:
-                path.append(current)
-                current = parents[current]
-            paths.append(list(reversed(path)))
-        return paths
 
 
 def checkout_root(directory, name):

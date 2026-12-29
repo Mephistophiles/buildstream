@@ -355,3 +355,77 @@ Memory still depends on attempt IDs, active path ownership, retained
 actions and evidence. The [regression tests](../tests/tree/test_usage_scaling.py)
 check that hidden observations can be released before an attempt ends
 and compare filtered replay with the full report and validation errors.
+
+## Live dependency paths
+
+From the repository root run the same [driver](dependency_paths.py) against
+the base installation of each revision. It uses synthetic dependency
+lists and needs no running BuildStream project.
+
+```sh
+python3 contrib/bst-tools/benchmarks/dependency_paths.py
+```
+
+The [A20 fixture](../ARCHITECTURE.md#a20-live-paths-retain-a-full-predecessor-map-per-root)
+has N targets with build edges to the first of N libraries in a runtime
+chain. The disjoint fixture gives each target its own library and no
+runtime edges. The first query asks for library zero, the repeat asks for
+it again and the third query switches to library one. The driver checks
+every returned path and prints one JSON record per query.
+
+### First query
+
+These are CPython 3.12.16 measurements on Linux with
+[19c69f6](https://github.com/Mephistophiles/buildstream/commit/19c69f60a9f3bab114f0852a15d3ffffa70f13c0)
+as the baseline. Peaks count traced Python allocations from construction
+through the first response, including the result, excluding fixture
+generation and validation. Setup and query timings are separate in the
+JSON output. Wall time varies with machine load.
+
+| Shape | Roots | Old predecessor entries | New index edges | New route entries | Peak bytes before | Peak bytes after |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Shared | 250 | 62,750 | 499 | 251 | 1,670,968 | 152,600 |
+| Shared | 500 | 250,500 | 999 | 501 | 6,579,704 | 303,016 |
+| Shared | 1,000 | 1,001,000 | 1,999 | 1,001 | 26,133,720 | 605,144 |
+| Shared | 2,000 | 4,002,000 | 3,999 | 2,001 | 104,135,832 | 1,205,424 |
+| Disjoint | 250 | 500 | 250 | 2 | 70,344 | 66,448 |
+| Disjoint | 500 | 1,000 | 500 | 2 | 137,832 | 129,624 |
+| Disjoint | 1,000 | 2,000 | 1,000 | 2 | 273,368 | 256,032 |
+| Disjoint | 2,000 | 4,000 | 2,000 | 2 | 542,496 | 508,840 |
+
+The old forward BFS expanded one state per predecessor entry during
+construction. The new implementation visits 2N forward states on the
+first query in both fixtures. It indexes incoming edges once per reachable
+phase, then searches backwards from the destination. Each reverse visit
+produces one next-hop entry, including the terminal state. Edge ranks
+preserve forward BFS tie breaking. A target revisited through a runtime
+edge has its own state in build scope.
+
+### Repeated queries
+
+For 1,000 roots the new implementation produced these counts. Each
+subsequent peak starts with the retained index and the last query's
+next-hop map. The previous response has already been released.
+
+| Shape | Query | Forward visits | Reverse visits | Paths | Names in paths | Peak bytes |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Shared | First | 2,000 | 1,001 | 1,000 | 2,000 | 605,144 |
+| Shared | Repeat | 0 | 0 | 1,000 | 2,000 | 606,433 |
+| Shared | Different | 0 | 1,002 | 1,000 | 3,000 | 662,756 |
+| Disjoint | First | 2,000 | 2 | 1 | 2 | 256,032 |
+| Disjoint | Repeat | 0 | 0 | 1 | 2 | 256,211 |
+| Disjoint | Different | 0 | 2 | 1 | 2 | 257,255 |
+
+For multiple roots, the index and one cached destination take O(V + E)
+space for V reachable states and E scoped edges. Each different destination
+can require another O(V + E) reverse search. Returning paths also scans the
+roots and copies the requested names. A query for the last shared library
+can still emit quadratic output. Short disjoint searches can take longer
+than eager per-root lookup and keep more memory between calls. For
+example, the old disjoint repeat peaked at 195,435 bytes for 1,000 roots.
+For a single root the first lookup builds one forward tree shared by all
+destinations. Construction alone performs no live graph traversal.
+
+[Regression tests](../tests/tree/test_dependency_paths.py) compare live
+queries, saved snapshots and an independent search on generated graphs.
+They check visit and storage counts without timing thresholds.

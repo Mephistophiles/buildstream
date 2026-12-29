@@ -211,15 +211,17 @@ def _run(args, output, cas):
             contents = project.sources(name, workspace) if args.area == "sources" else project.configuration(name)
         try:
             with contents as (root, origin):
-                dependency_paths = paths.to(name) if paths is not None else None
-                if dependency_paths == []:
+                dependency_paths = None
+                if paths is not None and name not in paths:
                     raise ValueError("Dependency graph changed while loading; retry the search")
                 # Stop rg before the checkout context removes its files, even
                 # when the output consumer closes the pipe or the user interrupts.
                 with closing(search(root, command)) as records:
                     for record in records:
                         record.update(element=name, area=args.area, origin=origin)
-                        if dependency_paths is not None:
+                        if paths is not None:
+                            if dependency_paths is None:
+                                dependency_paths = paths.to(name)
                             record["dependency_paths"] = dependency_paths
                         if record["type"] == "match":
                             matched_lines += 1
