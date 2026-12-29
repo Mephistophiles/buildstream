@@ -74,6 +74,27 @@ a comparison. When evidence is incomplete, one-sided paths are marked
 `missing-evidence`. A previously observed consumer missing from the
 collection cannot count as a removal, even if its pin was dropped.
 
+### Partial packaging plans
+
+For assembled comparisons, each destination on a selected route is checked
+against the other side's regular-file inventory and final writes. Suppose a
+plan copies `/a` to `/x` and `/b` to `/y` in the SDK. Dropping the first step
+while both files remain leaves `/x` unexplained. The comparison reports
+`missing-evidence` even if the new plan still describes `/y`. The same
+check on the baseline prevents a false new inclusion.
+
+Look for `unmapped-destination` in the comparison's `coverage.gaps`.
+The `side` names the incomplete plan, `record` identifies its consumer
+output and `path` identifies the file. Use `--destination` with that
+side's scope and plan to inspect the file. A verified final write by
+another provider can explain a replacement. A confirmed absence from
+the inventory can explain a removal. Equal bytes alone cannot explain
+a file left at the old path of an apparent move.
+
+These checks cover destinations reached on at least one side. Operations
+omitted from both plans are outside this comparison. Preserve the full
+packaging records alongside the inventories.
+
 ## CI policies
 
 | Option | Condition |

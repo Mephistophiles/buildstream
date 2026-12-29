@@ -88,7 +88,7 @@ The supported Python interface remains `bst_tree.api` v1. The old `bst-tree`
 dispatcher stays removed. See the [migration guide](MIGRATION.md).
 
 See the [suite architecture review](ARCHITECTURE.md) and
-[completed roadmap](roadmap.md#release-tracking-and-shared-analysis). The [SBOM guide](docs/sbom.md)
+[roadmap](roadmap.md#next-stages). The [SBOM guide](docs/sbom.md)
 shows how to track three nested images today and which records are needed
 to attribute them to repositories. See the [Linux tracing experiment](BUILD_TRACE.md)
 for the limits of build observations.

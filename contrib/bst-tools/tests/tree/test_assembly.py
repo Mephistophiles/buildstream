@@ -269,6 +269,7 @@ def test_observation_binds_published_attempt_and_control(tmp_path):
         ("attempt-pulled", [header, dict(attempt, status="pulled"), stats, end]),
         ("attempt-failed", [*rows[:6], dict(finish, status="failed"), *retry, stats, end]),
         ("ambiguous-owner", [*rows[:3], dict(stage, provider="other.bst"), *rows[3:]]),
+        ("output-tree-missing", [*rows[:6], dict(finish, digest=None), stats, end]),
         ("output-tree-mismatch", [*rows[:6], dict(finish, digest="stale"), stats, end]),
         ("action-remote", [*rows[:4], dict(action, mode="remote"), finish, stats, end]),
         ("event-loss", [*rows[:7], dict(stats, dropped=1), end]),

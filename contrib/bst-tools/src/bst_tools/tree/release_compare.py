@@ -103,6 +103,39 @@ def _pairs(old, new):
                 yield None, name
 
 
+def _destinations(report):
+    """Include intermediate hops even when a member filter hides their own matches."""
+    history = report["assembly"]["history"]
+    return {
+        (hop["consumer"], history[hop["record"]]["to"]["path"])
+        for match in report["matches"]
+        for route in match["paths"]
+        for hop in route
+    }
+
+
+def _destination_gaps(before, after, inventories):
+    # A different, verified final writer can legitimately displace the selected
+    # provider. An unrelated write to the same output cannot explain this file.
+    for side, report, other in (("after", after, before), ("before", before, after)):
+        delivered = {
+            (row["consumer"], row["to"]["path"])
+            for row in report["assembly"]["history"]
+            if row["status"] == "delivered"
+        }
+        for key, path in sorted(_destinations(other) - delivered):
+            if key not in report["outputs"]:
+                continue
+            paths = inventories[side].get(key) if inventories is not None else None
+            if paths is None or path in paths:
+                yield {
+                    "reason": "unmapped-destination" if paths is not None else "missing-inventory",
+                    "side": side,
+                    "record": key,
+                    "path": path,
+                }
+
+
 def _coverage(before, after):
     gaps = []
     for side, report in (("before", before), ("after", after)):
@@ -127,13 +160,15 @@ def _coverage(before, after):
     return gaps
 
 
-def compare(before, after, *, selector, fail_on_new=False, forbidden=(), require_complete=False):
+def compare(before, after, *, selector, inventories=None, fail_on_new=False, forbidden=(), require_complete=False):
     """A missing witness cannot resolve a policy violation."""
     forbidden = sorted(set(forbidden))
     for repo in forbidden:
         relative(repo, "forbidden provider")
     previous, current = _paths(before), _paths(after)
     gaps = _coverage(before, after)
+    missing = list(_destination_gaps(before, after, inventories)) if "assembly" in before else []
+    unmapped = {(gap["record"], gap["path"]) for gap in missing}
     incompatible = {key for reason, key in gaps if reason in ("variant-drift", "profile-drift")}
     changes, findings = [], []
     for key in sorted(previous.keys() | current.keys()):
@@ -142,7 +177,8 @@ def compare(before, after, *, selector, fail_on_new=False, forbidden=(), require
             a = _witness(before, old.get(src))
             b = _witness(after, new.get(dst))
             kinds = []
-            if key in incompatible or any(
+            missing_mapping = (key, src) in unmapped or (key, dst) in unmapped
+            if missing_mapping or key in incompatible or any(
                 hop["source"] in incompatible
                 for report, witness in ((before, a), (after, b))
                 if witness
@@ -206,7 +242,7 @@ def compare(before, after, *, selector, fail_on_new=False, forbidden=(), require
     # Finalize absence-based decisions only after checking coverage for every route.
     for i, item in enumerate(changes):
         if not item["before"] or not item["after"]:
-            if gaps:
+            if gaps or missing:
                 item["changes"] = ["missing-evidence"]
             elif fail_on_new and item["after"]:
                 findings.append({"change": i, "policy": "new-inclusion"})
@@ -215,8 +251,9 @@ def compare(before, after, *, selector, fail_on_new=False, forbidden=(), require
         for report in (before, after)
         for bundle in report["bundles"]
     )
+    coverage_gaps = [{"reason": reason, "record": record} for reason, record in sorted(set(gaps))] + missing
     required = require_complete or fail_on_new or bool(forbidden)
-    status = 2 if invalid or (required and gaps) else int(bool(findings))
+    status = 2 if invalid or (required and coverage_gaps) else int(bool(findings))
     return {
         "format_version": 1,
         "query": "sbom-release-comparison",
@@ -224,10 +261,7 @@ def compare(before, after, *, selector, fail_on_new=False, forbidden=(), require
         "before": before,
         "after": after,
         "changes": changes,
-        "coverage": {
-            "complete": not gaps,
-            "gaps": [{"reason": reason, "record": record} for reason, record in sorted(set(gaps))],
-        },
+        "coverage": {"complete": not coverage_gaps, "gaps": coverage_gaps},
         "policy": {
             "fail_on_new": fail_on_new,
             "forbidden": forbidden,
@@ -247,7 +281,8 @@ def summary(result):
         search = result[side]
         yield f"  {side}   {len(search['starts'])} starts   {len(search['matches'])} consumers   scope {search['scope_sha256']}"
     for gap in result["coverage"]["gaps"]:
-        yield f"  {gap['reason']}   {gap['record']}"
+        location = f"   {gap['side']}   {gap['path']!r}" if "path" in gap else ""
+        yield f"  {gap['reason']}   {gap['record']}{location}"
     for side in ("before", "after"):
         for gap in result[side]["coverage"]["gaps"]:
             yield f"  {side}   {gap['reason']}   {gap['record']}   {gap['path'] or ''!r}"

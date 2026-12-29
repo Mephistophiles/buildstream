@@ -1,13 +1,84 @@
 # BuildStream tools roadmap
 
-The [P24 architecture audit](ARCHITECTURE.md) covers all 32 commands.
-P25–P33 are complete. The tools now show **which repositories and releases consume an
+The [P24 architecture audit](ARCHITECTURE.md) covered the 32 commands available then.
+P25–P34 are complete. The tools now show **which repositories and releases consume an
 output, where its bytes survive, and what evidence supports each hop**.
 Start with the [three-image exercise](docs/sbom.md#three-image-exercise).
 Continue with the [cross-repository release exercise](docs/release-scope.md)
 and [compare two releases](docs/release-review.md).
 
 <a id="next-stages"></a>
+
+## Priorities after the P33 audit
+
+The [P33 baseline](https://github.com/Mephistophiles/buildstream/tree/e8042dacce4d01a40372cb9666c291d7a616be82/contrib/bst-tools)
+has 33 commands and an acyclic import graph. Keep the single distribution,
+headless API v1, independent commands and offline replay. Prioritize the
+correctness of CI decisions before optimizing large graphs and journals.
+
+| Phase | Outcome | Status |
+| --- | --- | --- |
+| P34 | Explain missing file evidence and check the output of traced attempts | Complete |
+| P35 | Separate graph queries from saved declarations | Next |
+| P36 | Bound repeated traversal and filtered trace retention | Planned |
+| P37 | Separate SBOM command modes and exercise cross-repository CI | Planned |
+
+## P34 — Check evidence for each destination and build attempt
+
+- [x] Check each selected assembly hop against the other release's regular
+  files and final writes, in both directions. Report the side, output and
+  path of an unexplained surviving file. Preserve legitimate removals,
+  moves and verified replacements.
+- [x] Share run, loss, attempt, element, key, status and CAS tree checks
+  between publication, revalidation and assembly replay. Keep positive
+  events from legacy journals distinct from proof of an output tree.
+- [x] Keep v1 manifests readable. Test hash and size contradictions,
+  missing digests, identical archives with different plans, and a false move.
+
+**Exit test.** With both archives unchanged, drop one copy step while
+retaining another for the same consumer. The [CI comparison](docs/release-review.md)
+returns `missing-evidence` and status 2 under each strict policy. A
+conflicting journal cannot publish a build-use claim. See the
+[comparison tests](tests/tree/test_release_compare.py),
+[trace binding tests](tests/tree/test_release_scope.py) and
+[assembly replay tests](tests/tree/test_assembly.py).
+
+## P35 — Preserve the meaning of scoped graph queries
+
+- [ ] Define how to persist a query separately from its full snapshot.
+  Make the behavior of writing a scoped view explicit in API v1.
+  Keep snapshot formats 1–3 readable.
+- [ ] Compare paths, reverse dependencies, impact and semantic roles against
+  an independent per-root traversal on generated mixed-role graphs.
+
+**Exit test.** A and B are roots with build edges A → B and B → C.
+Replaying the saved build query reaches C only from B across JSON, gzip
+and packed storage. Cover shared roots, dual roles and cycles.
+
+## P36 — Reduce repeated work in usage analysis
+
+- [ ] Propagate direct build roots through shared runtime components.
+  Keep one example path, all supplying roots and deterministic output.
+- [ ] Validate filtered attempts without retaining irrelevant event lists.
+  Preserve ownership checks, retry isolation, loss accounting and footer checks.
+
+**Exit test.** Compare results and errors with full replay. Count visits
+for 250, 500 and 1,000 direct build inputs sharing one runtime chain.
+Measure peak memory with one selected event and up to 100,000 unrelated
+input events. Track both graph size and the size of the returned evidence.
+
+## P37 — Separate SBOM modes and test the complete release workflow
+
+- [ ] Move mode-specific option checks and handlers out of `sbom_cli`
+  incrementally. Keep CLI syntax, exit codes, report schemas and TUI parity.
+- [ ] Use the same headless comparison in both frontends. Evaluate a
+  supported Python interface once the inputs and policy semantics are stable.
+- [ ] Run the [three-repository exercise](docs/release-scope.md) from
+  export through CI, including incomplete packaging evidence.
+
+**Exit test.** Direct and indexed searches agree for three repositories.
+CLI and TUI explain the same missing step. The base wheel replays the
+release comparison without a project, network, BuildStream or Textual.
 
 ## Release tracking and shared analysis
 

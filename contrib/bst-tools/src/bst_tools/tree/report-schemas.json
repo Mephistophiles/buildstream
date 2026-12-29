@@ -1443,7 +1443,11 @@
         "coverage": {"type": "object", "required": ["complete", "gaps"], "properties": {
           "complete": {"type": "boolean"}, "gaps": {"type": "array", "items": {
             "type": "object", "required": ["reason", "record"],
-            "properties": {"reason": {"type": "string"}, "record": {"type": "string"}}
+            "properties": {
+              "reason": {"type": "string"}, "record": {"type": "string"},
+              "side": {"enum": ["before", "after"]}, "path": {"type": "string", "pattern": "^/"}
+            },
+            "dependentRequired": {"side": ["path"], "path": ["side"]}
           }}
         }},
         "policy": {"type": "object", "required": ["status", "fail_on_new", "forbidden", "require_complete", "findings"],

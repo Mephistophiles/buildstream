@@ -98,6 +98,7 @@ def comparison(args, *, limits=None):
     if getattr(args, "relation", None) not in (None, relation):
         raise ValueError(f"Expected --relation {relation} for this comparison")
     searches = []
+    inventories = {side: {} for side in SIDES}
     for side, scope in zip(SIDES, args.compare_releases):
         searches.append(
             query(
@@ -111,11 +112,13 @@ def comparison(args, *, limits=None):
                 source_path=args.source_path,
                 member=args.member,
                 limits=limits(args) if limits else None,
+                inventory_paths=inventories[side],
             )
         )
     return compare(
         *searches,
         selector=start,
+        inventories=inventories,
         fail_on_new=getattr(args, "fail_on_new", False),
         forbidden=getattr(args, "forbid_provider", None) or (),
         require_complete=getattr(args, "require_complete", False),

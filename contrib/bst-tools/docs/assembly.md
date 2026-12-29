@@ -138,7 +138,10 @@ an executable invocation or opening a file cannot establish a copy.
   and pass `--input-trace ALIAS:INPUT JOURNAL`. The staged path must match
   the input path or the link archive spelling. Replay checks the run,
   successful attempt, consumer element and full key, optional CAS files
-  tree, action and unique owner. Only a local read or pread64 counts.
+  tree, action and unique owner. When the output declares a tree,
+  `output-tree-missing` means the journal lacks its digest and
+  `output-tree-mismatch` means the hash or length disagrees. Both leave
+  the delivery unconfirmed. Only a local read or pread64 counts.
   Trace v1 has no output-write event. The plan explicitly ties the action
   to the output. Cache hits, failed attempts, remote execution and event
   loss leave gaps. No worker changes are required.

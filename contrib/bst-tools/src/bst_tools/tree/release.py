@@ -219,6 +219,30 @@ def read_release(directory, budget, expected, *, on_report=None, allow_missing=F
         os.close(fd)
 
 
+def attempt_gap(run, dropped, attempt, output):
+    """Check a journal attempt against the published output, before selecting events."""
+    if run != output["run"]:
+        return "wrong-run"
+    if dropped != 0:
+        return "event-loss"
+    if (
+        not attempt
+        or attempt["attempt"] != output["attempt"]
+        or attempt["element"] != output["element"]
+        or attempt["key"] != output["key"]
+    ):
+        return "wrong-attempt"
+    if attempt["status"] != "success":
+        return "attempt-" + attempt["status"]
+    if "cas_tree" in output:
+        tree = output["cas_tree"]
+        if attempt["digest"] is None:
+            return "output-tree-missing"
+        if attempt["digest"] != f"{tree['sha256']}/{tree['size']}":
+            return "output-tree-mismatch"
+    return None
+
+
 def _input_use(manifest, traces, budget, *, publish):
     """Bind only positive events. The mapping to the staged artifact remains explicit."""
     from .trace import replay
@@ -234,13 +258,15 @@ def _input_use(manifest, traces, budget, *, publish):
         require("staged" in row and row["status"] == "matched", "input trace requires staged and verified input")
         staged = row["staged"]
         build = builds[row["build"]]
-        output = outputs[staged["output"]]
+        output = {**outputs[staged["output"]], "run": build["run"], "attempt": build["attempt"]}
         with _open(paths[row["id"]]) as stream:
             raw = bounded(stream, budget)
         trace = replay(io.BytesIO(raw), element=output["element"])
-        require(trace["run_id"] == build["run"] and trace["dropped"] == 0, "wrong or incomplete trace run")
         attempt = next((a for a in trace["attempts"] if a["attempt"] == build["attempt"]), None)
-        require(attempt and attempt["key"] == output["key"] and attempt["status"] == "success", "trace attempt")
+        gap = attempt_gap(trace["run_id"], trace["dropped"], attempt, output)
+        # A legacy journal can establish a positive event without proving a CAS tree.
+        # A contradictory identity invalidates even that association.
+        require(gap in (None, "output-tree-missing"), f"input trace {row['id']}: {gap}")
         for event in chain(attempt["inputs"], attempt.get("file_events", ())):
             if event["operation"] in ("read", "pread64", "execve") and all(
                 event[k] == staged[k] for k in ("path", "artifact", "provider")

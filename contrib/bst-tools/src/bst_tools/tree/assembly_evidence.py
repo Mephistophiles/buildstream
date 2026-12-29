@@ -18,7 +18,7 @@ from collections import defaultdict
 
 from bst_tools.core.json_input import bounded
 
-from .release import _capture, _identity, _open, read_attachment
+from .release import _capture, _identity, _open, attempt_gap, read_attachment
 from .release_records import require
 from .trace import replay
 
@@ -53,19 +53,10 @@ class Observation:
             return "wrong-staged-path"
         if "use" in binding and binding["use"]["journal"] != self.journal:
             return "stale-journal"
-        if self.run != output["run"]:
-            return "wrong-run"
-        if self.dropped != 0:
-            return "event-loss"
         attempt = self.attempts.get(output["attempt"])
-        if not attempt or attempt["element"] != output["element"] or attempt["key"] != output["key"]:
-            return "wrong-attempt"
-        if attempt["status"] != "success":
-            return "attempt-" + attempt["status"]
-        if "cas_tree" in output:
-            tree = output["cas_tree"]
-            if attempt["digest"] != f"{tree['sha256']}/{tree['size']}":
-                return "output-tree-mismatch"
+        gap = attempt_gap(self.run, self.dropped, attempt, output)
+        if gap:
+            return gap
         action = source["action"]
         if action > len(attempt["actions"]):
             return "unknown-action"

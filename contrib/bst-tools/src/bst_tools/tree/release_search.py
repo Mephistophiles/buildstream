@@ -196,6 +196,7 @@ def query(
     source_path=None,
     member=None,
     index=None,
+    inventory_paths=None,
 ):
     scope = Collection(limits or Limits(), index).load(path, bundles)
     starts = _select(scope, output, source_revision, element, digest, from_release)
@@ -231,6 +232,11 @@ def query(
             source_path=source_path,
             member=member,
         )
+        if inventory_paths is not None:
+            # Keep only regular names for the opposite side of a comparison.
+            # Share one set per transport, even when many producers ship it.
+            names = {key: frozenset(files) for key, files in assembly.files.items()}
+            inventory_paths.update((name, names[key]) for name, key in scope.graph.outputs.items() if key in names)
         if destination is not None:
             starts = assembly.destinations(starts, destination)
     elif destination is not None:

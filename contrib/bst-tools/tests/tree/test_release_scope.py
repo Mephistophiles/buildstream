@@ -317,3 +317,31 @@ def test_variant_selection_and_ambiguous_inputs(tmp_path):
     assert reasons(result) == {"ambiguous-output", "stale-reference"}
     assert set(results(result)) == {"base:img"}
     assert results(result)["base:img"][0][0]["input"] == "app:pin"
+
+
+@pytest.mark.parametrize("wrong", ["f" * 64 + "/10", identity(b"files tree")["sha256"] + "/11"])
+def test_trace_tree_conflict_blocks_publication_and_revalidation(tmp_path, wrong):
+    data = pack([("lib.h", b"header")])
+    source = tmp_path / "source.tar"
+    source.write_bytes(data)
+    staged = {"output": "img", "path": RECORDS[5]["path"], **{k: RECORDS[2][k] for k in ("artifact", "provider")}}
+    dep = declaration("src", "src", data, staged=staged)
+    journal = witness(tmp_path)
+    rows = [json.loads(line) for line in journal.read_text().splitlines()]
+
+    def set_tree(tree):
+        rows[6]["digest"] = tree
+        journal.write_text("".join(json.dumps(row) + "\n" for row in rows))
+
+    def export(name):
+        publish(tmp_path, name, "app", data, inputs=[dep], files=[("dep", source)], traces=[("dep", journal)])
+
+    set_tree(identity(b"files tree")["sha256"] + "/10")
+    export("valid")
+    release.validate_release(tmp_path / "valid", traces=[("dep", journal)])
+    set_tree(wrong)
+    with pytest.raises(ValueError, match="output-tree-mismatch"):
+        export("conflict")
+    assert not (tmp_path / "conflict").exists()
+    with pytest.raises(ValueError, match="output-tree-mismatch"):
+        release.validate_release(tmp_path / "valid", traces=[("dep", journal)])

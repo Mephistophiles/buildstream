@@ -245,3 +245,97 @@ def test_new_path_and_budget_do_not_mask_a_finding(tmp_path, capsys):
     partial = run(capsys, args + ["--max-paths", "1", "--forbid-provider", "platform/base"], 2)
     assert not partial["coverage"]["complete"]
     assert partial["policy"]["findings"][0]["policy"] == "forbidden-provider"
+
+
+def assembled_pair(root, *, target="/x", replacement=False):
+    from .test_assembly import freeze, step
+
+    root.mkdir()
+    data = pack([("a", b"one"), ("b", b"two")])
+    publish(root, "base", "base", data)
+    publish(root, "other", "other", data)
+    files = [("y", b"two")]
+    steps = [step("sdk", "/b", b"two", "/y")]
+    if target:
+        files.append((target[1:], b"one"))
+        steps.append(step("sdk", "/a", b"one", target))
+        if replacement:
+            steps.append(step("sdk", "/a", b"one", target))
+            steps[-1]["sources"][0]["input"] = "sdk:second"
+    publish(
+        root,
+        "sdk",
+        "sdk",
+        pack(files),
+        inputs=[declaration("base", "base", data), dict(declaration("other", "other", data), id="second")],
+        files=[("dep", root / "base.tar"), ("second", root / "other.tar")],
+    )
+    return freeze(root, ["base", "other", "sdk"], steps)
+
+
+def assembled_args(old, new):
+    return arguments(old[:2], new[:2]) + [
+        "--before-assembly",
+        str(old[2]),
+        "--after-assembly",
+        str(new[2]),
+        "--source-path",
+        "/a",
+    ]
+
+
+def test_partial_plan_cannot_clear_provider_or_invent_inclusion(tmp_path, capsys):
+    old = assembled_pair(tmp_path / "full")
+    plan = json.loads(old[2].read_text())
+    plan["steps"].pop()
+    partial = (*old[:2], save(tmp_path / "partial.json", plan))
+    deny = ["--forbid-provider", "base"]
+    run(capsys, assembled_args(old, old) + deny, 1)
+    for side, args in (("after", assembled_args(old, partial)), ("before", assembled_args(partial, old))):
+        for policy in ([], ["--require-complete"], ["--fail-on-new"], deny):
+            report = run(capsys, args + policy, 2 if policy else 0)
+            assert report["coverage"] == {
+                "complete": False,
+                "gaps": [{"reason": "unmapped-destination", "record": "sdk:img", "path": "/x", "side": side}],
+            }
+            assert report["changes"][0]["changes"] == ["missing-evidence"]
+            assert not any(f["policy"] == "new-inclusion" for f in report["policy"]["findings"])
+    assert sbom_cli.main(assembled_args(old, partial) + deny) == 2
+    text = capsys.readouterr().out
+    assert "unmapped-destination" in text and "after" in text and "/x" in text
+
+
+def test_assembly_proven_removal_move_and_replacement(tmp_path, capsys):
+    old = assembled_pair(tmp_path / "old")
+    for name, change, options in (
+        ("gone", "removed", {"target": None}),
+        ("moved", "relocated", {"target": "/z"}),
+        ("replaced", "removed", {"replacement": True}),
+    ):
+        new = assembled_pair(tmp_path / name, **options)
+        report = run(capsys, assembled_args(old, new) + ["--require-complete", "--fail-on-new"])
+        assert report["coverage"]["complete"]
+        assert report["changes"][0]["changes"] == [change]
+
+
+def test_unexplained_old_copy_is_not_a_move(tmp_path, capsys):
+    # The two writes have the same bytes. Both destinations still exist.
+    from .test_assembly import freeze, step
+
+    data = pack([("a", b"one")])
+    publish(tmp_path, "base", "base", data)
+    publish(
+        tmp_path,
+        "sdk",
+        "sdk",
+        pack([("x", b"one"), ("z", b"one")]),
+        inputs=[declaration("base", "base", data)],
+        files=[("dep", tmp_path / "base.tar")],
+    )
+    old = freeze(tmp_path, ["base", "sdk"], [step("sdk", "/a", b"one", "/x")])
+    plan = json.loads(old[2].read_text())
+    plan["steps"][0]["destination"]["path"] = "/z"
+    new = (*old[:2], save(tmp_path / "new.json", plan))
+    result = run(capsys, assembled_args(old, new) + ["--require-complete"], 2)
+    assert result["changes"][0]["changes"] == ["missing-evidence"]
+    assert {(gap["side"], gap["path"]) for gap in result["coverage"]["gaps"]} == {("before", "/z"), ("after", "/x")}

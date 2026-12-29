@@ -130,6 +130,14 @@ export. The consumer must have an element and full key. The journal must
 match its run and successful attempt with zero dropped events. Only a
 matching read, pread64 or execve qualifies. An open alone is insufficient.
 
+If the output declares `cas_tree` and the successful attempt records a
+files-tree digest, both SHA-256 and byte length must match. Export and
+revalidation with `--input-trace` reject a conflict with
+`output-tree-mismatch`. A legacy journal without a digest can still
+document a positive event. The v1 `use` record alone cannot prove the
+output tree. [Assembly replay](assembly.md#supply-private-evidence)
+requires that digest when checking an action against a declared tree.
+
 Keep the original journal private. The published `use` contains its digest
 and length, operation and action number. Repeat `--input-trace` with
 `--validate-release` to recheck it. The staging association remains a manual
