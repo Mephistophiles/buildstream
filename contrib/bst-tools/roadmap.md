@@ -1,15 +1,270 @@
 # BuildStream tools roadmap
 
-The [P37 architecture audit](ARCHITECTURE.md) covers the 33 commands and
-explains the [seven stages after P37](#next-stages).
-P25–P44 are complete. [P45](#p45) will check Linux tracing permissions before the build.
-The tools now show **which repositories and releases consume an
-output, where its bytes survive, and what evidence supports each hop**.
-Start with the [three-image exercise](docs/sbom.md#three-image-exercise).
-Continue with the [cross-repository release exercise](docs/release-scope.md)
-and [compare two releases](docs/release-review.md).
+[The P44 architecture audit](ARCHITECTURE.md) covers all 33 commands at
+[498cf88](https://github.com/Mephistophiles/buildstream/tree/498cf8822b4b2f4fa01a4be00b88cb43a30be0f4/contrib/bst-tools).
+P25–P44 are complete. [P45](#p45) is next. It carries forward the reported
+Linux tracing failure and its worker acceptance test.
 
 <a id="next-stages"></a>
+
+## Priorities after the P44 audit
+
+First make a tracing denial actionable before scheduling a project build
+and prevent one tool from writing to another tool's database. Then make
+it easier to follow an observation from a sandbox path to a provider and
+understand when the evidence permits a CI decision. The final three
+stages address measured costs in trace, release and graph queries.
+
+| Phase | Outcome | Depends on | Status |
+| --- | --- | --- | --- |
+| [P45](#p45) | Check Linux tracing permissions before project commands run | P39, P40 | Next |
+| [P46](#p46) | Reject foreign SQLite files before a CAS write | Existing CAS and SBOM indexes | Planned |
+| [P47](#p47) | Install project plugins when the pipx environment lacks pip | P40, P41 | Planned |
+| [P48](#p48) | Explain ambiguous file ownership after a trace | P39 | Planned |
+| [P49](#p49) | Distinguish gaps that can hide dependency use | P39, P48 | Planned |
+| [P50](#p50) | Preserve plugin context across timing and cache comparisons | P39, P40 | Planned |
+| [P51](#p51) | Bound retained event detail for dependency decisions | P49 | Planned |
+| [P52](#p52) | Reuse one journal across release input bindings | P34, P37 | Planned |
+| [P53](#p53) | Reduce repeated traversal in impact reports | P44 | Planned |
+
+P46 can proceed independently while a Linux worker is being prepared for
+P45. The order describes delivery priority. Only the dependency column
+specifies prerequisites. Preserve standalone commands, the base wheel,
+offline operation, the acyclic package graph and the [v1 compatibility
+rules](API.md#version-policy). Keep historical results and old fixtures
+readable. Run the affected CLI, API and TUI checks for each change.
+
+[Completed P38–P44](#after-p37) · [Earlier milestones](#priorities-after-the-p33-audit)
+· [Release tracking](#release-tracking-and-shared-analysis)
+
+For current workflows, see [what to run after recording](ARCHITECTURE.md#a24),
+the [three-image exercise](docs/sbom.md#three-image-exercise),
+[cross-repository search](docs/release-scope.md) and
+[release comparison](docs/release-review.md).
+
+<a id="p45"></a>
+
+## P45 — Check Linux tracing permissions before the build
+
+[Finding A21](ARCHITECTURE.md#a21)
+
+A local build failed across multiple elements when `strace` reported
+`PTRACE_TRACEME: Operation not permitted`. The kernel logged a Yama denial
+at `kernel.yama.ptrace_scope=2`. The same build progressed at scope 1.
+
+- [ ] Extend [bst-doctor](src/bst_tools/tree/doctor_probe.py) to report Yama
+  scope, the selected BuildBox runner and version, and the tracer's effective
+  `CAP_SYS_PTRACE` in the tracee's user namespace. Mark unavailable evidence
+  as unknown. An `EPERM` alone cannot distinguish Yama, AppArmor or seccomp.
+- [ ] Before [bst-trace](src/bst_tools/tree/trace_backend.py) starts a local
+  traced build, run a disposable command with the selected tracer through
+  the same BuildBox and bubblewrap configuration. Verify a file event.
+  On denial, report one actionable diagnostic before scheduling elements.
+  Keep ordinary builds available and mark missing trace coverage explicitly.
+- [ ] Investigate tracing at scope 2 with privileges confined to the tracer.
+  A direct bubblewrap `--cap-add` test also granted the capability to the
+  child. Verify what the runner accepts and test inheritance through exec.
+  Never change host sysctls automatically or grant build scripts extra rights.
+
+Share the probe below the recording and diagnostic commands so that
+starting a probe never triggers another preflight.
+
+**Exit test.** On a Linux worker, exercise scope 1 and scope 2 with a real
+local runner. Verify that a denied probe runs no project commands and
+produces no false unused-dependency findings. Accept a scope 2 solution
+only if events are captured, the build shell and its children lack
+`CAP_SYS_PTRACE`, and the host policy stays unchanged.
+
+<a id="p46"></a>
+
+## P46 — Protect SQLite indexes from cross-tool writes
+
+[Finding A22](ARCHITECTURE.md#a22) · [CAS index](src/bst_tools/cas/index.py) ·
+[SBOM index](src/bst_tools/tree/sbom_index.py)
+
+- [ ] Give the CAS database a distinct application identity. Inspect identity,
+  schema and layout before changing journal mode, creating tables or pruning.
+  Check the requested CAS root before initializing storage.
+- [ ] Cover new empty files, recognized legacy CAS v1 files and current
+  databases. Upgrade a recognized layout transactionally. Reject ambiguous,
+  foreign and mixed files with recovery guidance that preserves the original.
+- [ ] Apply the check at shared index open, including statistics, lookup,
+  artifact inspection and TUI operations. Preserve read-only CAS object
+  access and the distinction between indexed metadata and live ownership.
+
+**Exit test.** Run `bst-cas stats`, lookup and prune on disposable SBOM,
+unrelated and mixed databases. Require exit 2 and unchanged application ID,
+schema, journal mode and contents. Verify the reciprocal rejection by
+`bst-sbom`. Exercise fresh and legacy CAS, failed upgrades, warm hits and GC.
+
+<a id="p47"></a>
+
+## P47 — Resolve plugin profiles outside the active tools environment
+
+[Finding A23](ARCHITECTURE.md#a23) · [Profile guide](docs/core.md#project-plugin-profiles)
+
+- [ ] Detect the installer backend and resolver capabilities. Resolve the
+  requested pins against the installed suite, selected extras, constraints
+  and recorder version even when the tools interpreter lacks pip.
+- [ ] Keep preview, candidate verification and publication separate. Use
+  the verified resolution for installation, including a local wheelhouse.
+  Leave system Python, other pipx environments and live links unchanged
+  during preview or failure. Keep project plugin selection explicit.
+- [ ] On a startup failure with zero attempts, suggest a targeted
+  `bst-doctor --probe-project` check. Show which interpreter needs the
+  plugin. Preserve the original error without copying raw logs into a journal.
+
+**Exit test.** Exercise pip-backed and pip-free uv-backed pipx environments
+with the [plugin fixture](tests/core/pipx_plugins.sh). Preview and apply
+one compatible profile, load the target in the recorder, then try an
+incompatible profile and an interrupted update. Verify offline recovery,
+unchanged unrelated installations and no global pip requirement.
+
+<a id="p48"></a>
+
+## P48 — Explain who staged a file after tracing
+
+[Finding A24](ARCHITECTURE.md#a24) · [Usage evidence](BUILD_TRACE.md#p17-which-dependency-supplied-this-input)
+
+- [ ] Add a tested “after bst-trace” walkthrough to the README. Start
+  from a journal. Check the run and attempts, replay one consumer, inspect
+  a path, then compare a matching snapshot and simulate a build-role edit.
+  Include failed starts, cache hits and missing context.
+- [ ] Separate attempt-wide ambiguities from filtered provider rows in
+  text. Explain the action number and operation. Suggest a shell-quoted
+  `--consumer` plus `--file` query for that path. Respect the original
+  limits, stdin, machine output and hint settings.
+- [ ] Expose candidate owners at observation time through shared evidence.
+  Preserve stage order, artifact identity and later overlaps. Keep the
+  JSON distinction between a missing owner and an attributed input.
+  Never infer the winning owner from stage order alone.
+
+**Exit test.** Two providers stage `/usr/bin/ld`. A third stages a library
+with no witness. Filtering to that library must keep the ambiguous exec
+visibly separate. Following the hint must show both candidates. Check
+an earlier unique event, a later overlap, a retry and parallel attempts.
+The existing dependency statuses and CI decision must remain unchanged.
+
+<a id="p49"></a>
+
+## P49 — Explain the quality of syscall coverage
+
+[Finding A25](ARCHITECTURE.md#a25) · [Recorder](src/bst_tools/tree/trace_backend.py) ·
+[Decision rules](src/bst_tools/tree/usage.py)
+
+- [ ] Count actionable gaps by reason and action, including unresolved
+  relative names, undecodable paths and truncated records. Separate
+  zero-byte reads and non-event lines. Keep raw arguments, file contents
+  and environment variables out of the trace.
+- [ ] Add versioned evidence with explicit handling for older journals
+  that only carry an aggregate count. Preserve positive observations.
+  Keep dropped records, failed actions and partial coverage distinct.
+- [ ] Share the decision across usage, impact, optimization and lint.
+  Withhold automated removal suggestions when an unresolved successful
+  access can hide use. Explain the reason and compare equivalent coverage
+  on both revisions. Document the legacy policy and any CI changes.
+
+**Exit test.** Replay equal-sized gap sets with different causes. A
+zero-byte read alone must not imply a missed dependency. A potentially
+relevant unresolved open must not become proof of non-use or a baseline
+fix. Exercise old journals, malformed input, interruption and event loss.
+Verify that a positive read survives every display filter that selects it.
+
+<a id="p50"></a>
+
+## P50 — Preserve the build context of timing samples
+
+[Finding A26](ARCHITECTURE.md#a26) · [Context comparison](src/bst_tools/tree/context.py) ·
+[History](src/bst_tools/tree/build_history.py)
+
+- [ ] Carry the available plugin inventory fingerprint into new scoped
+  histories and series. Compare project, strictness, options, engine and
+  plugins through shared field-level decisions. Use explicit matching,
+  unknown and conflicting states.
+- [ ] Apply the decision at collection, merge and consumption. Surface
+  the reason in plans, cache reports, cost estimates and review. Preserve
+  raw measurements when a comparable forecast cannot be established.
+- [ ] Keep legacy v1, existing v2 and external engines without plugin
+  metadata readable. Document confidence and version any changed contract.
+  Keep inventory drift separate from proof of a changed artifact.
+
+**Exit test.** Repeat A26 using two snapshots differing only in a known
+plugin fingerprint. Never silently pool incompatible samples. Test
+matching inventories, missing metadata, a known change across an unknown
+middle sample, mixed histories and CLI/API agreement.
+
+<a id="p51"></a>
+
+## P51 — Compute trace decisions without retaining all witnesses
+
+[Finding A27](ARCHITECTURE.md#a27) · [Collector](src/bst_tools/tree/usage_review.py) ·
+[P36 measurements](benchmarks/README.md#usage-analysis)
+
+- [ ] Add a summary projection to the validated replay and usage pipeline.
+  Update attribution, overlap, runtime suppliers and coverage before
+  discarding event detail. Keep full witnesses for interactive inspection.
+- [ ] Use it in lint, impact and optimization. Preserve attempt identity,
+  duplicate-run rejection, key validation, eligibility intersections and
+  identical skipped reasons. Validate hidden records through the footer.
+- [ ] Measure retained events, active ownership, peak Python memory,
+  result bytes and elapsed time for repeated inputs and many distinct
+  files. Track concurrent attempts separately.
+
+**Exit test.** Scale the A27 replay from 100 to 100,000 input records with
+fixed ownership and actions. Retain no list of raw witnesses during summary
+replay. Show that peak memory stays bounded as repeat count grows.
+Match full analysis on statuses, decisions and errors.
+Publish measurements for both projections and rerun the P36 benchmarks.
+
+<a id="p52"></a>
+
+## P52 — Read shared release journals once per operation
+
+[Finding A28](ARCHITECTURE.md#a28) · [Publication](src/bst_tools/tree/release.py) ·
+[Assembly](src/bst_tools/tree/assembly_evidence.py)
+
+- [ ] Within one operation, group references to a verified journal and
+  build a bounded lookup by attempt, action and staged identity. Recheck
+  identity on new operations and keep before and after budgets independent.
+- [ ] Share parsing between export, revalidation and assembly. Preserve
+  each input's exact checks and the different accepted operations for
+  publication and assembly. Keep ambiguous owners and missing reads explicit.
+- [ ] Account separately for unique bytes, binding count and lookup work.
+  Bound all three. Keep raw journals private and out of the SQLite index
+  and published bundles. Preserve the release manifest and report contracts.
+
+**Exit test.** For 1, 8 and 32 bindings to the same file, require one replay
+per operation and the same per-input evidence as separate reads. Test
+different files with the same run ID, an altered journal, an incorrect
+tree, a missing action, a late overlap and budget exhaustion. Repeat the
+[three-repository exercise](docs/release-review.md#three-repository-check)
+with cold and warm indexes.
+
+<a id="p53"></a>
+
+## P53 — Avoid irrelevant traversal in consumer analysis
+
+[Finding A29](ARCHITECTURE.md#a29) · [Impact analysis](src/bst_tools/tree/impact.py) ·
+[Scope transitions](src/bst_tools/core/scope.py)
+
+- [ ] Identify which scoped states can reach the queried element. Reuse
+  the result across targets without mixing consumers from unrelated roots.
+  Preserve build-root revisits, dual edges, cycles and tie breaking.
+- [ ] Keep the shortest path, direct consumers, transitive consumers and
+  affected targets identical per scope. Keep simple-chain enumeration
+  independent. Bound auxiliary storage without per-root closure caches.
+- [ ] Compare against the current implementation and an independent
+  reference on shared and disjoint graphs. Count forward and reverse
+  visits, retained state, result entries and first versus repeated queries.
+
+**Exit test.** On A29 with 250, 500, 1,000 and 2,000 targets, show linear
+total traversal for a query at the first library and identical output.
+Also measure a deep destination and a cyclic graph with many real
+consumers. Retain the P44 storage bound and the acyclic import graph.
+
+---
+
+<a id="after-p37"></a>
 
 ## Priorities after the P37 audit
 
@@ -27,7 +282,6 @@ independent checks of required product paths.
 | [P42](#p42) | Independent checks for required release destinations | P37 | Complete |
 | [P43](#p43) | Compiler and snapshot changes in release reviews | P37 | Complete |
 | [P44](#p44) | Shared scope rules and bounded live path queries | P35, P36 | Complete |
-| [P45](#p45) | Linux trace diagnostics and preflight checks | P39, P40 | Planned |
 
 These stages preserve the base wheel, API v1 readers and deterministic
 offline operation.
@@ -194,34 +448,6 @@ returns 1,000 shortest paths with 1,999 indexed edges and 1,001 route
 entries. Doubling the fixture gives 3,999 edges and 2,001 entries. Both
 adapters recover `A → B → A → C` in build scope. The [P36 benchmark](benchmarks/usage.py)
 retains its visit and output counts.
-
-<a id="p45"></a>
-
-## P45 — Check Linux tracing permissions before the build
-
-A local build failed across multiple elements when `strace` reported
-`PTRACE_TRACEME: Operation not permitted`. The kernel logged a Yama denial
-at `kernel.yama.ptrace_scope=2`. The same build progressed at scope 1.
-
-- [ ] Extend [bst-doctor](src/bst_tools/tree/doctor_probe.py) to report Yama
-  scope, the selected BuildBox runner and version, and the tracer's effective
-  `CAP_SYS_PTRACE` in the tracee's user namespace. Mark unavailable evidence
-  as unknown. An `EPERM` alone cannot distinguish Yama, AppArmor or seccomp.
-- [ ] Before [bst-trace](src/bst_tools/tree/trace_backend.py) starts a local
-  traced build, run a disposable command with the selected tracer through
-  the same BuildBox and bubblewrap configuration. Verify a file event.
-  On denial, report one actionable diagnostic before scheduling elements.
-  Keep ordinary builds available and mark missing trace coverage explicitly.
-- [ ] Investigate tracing at scope 2 with privileges confined to the tracer.
-  A direct bubblewrap `--cap-add` test also granted the capability to the
-  child. Verify what the runner accepts and test inheritance through exec.
-  Never change host sysctls automatically or grant build scripts extra rights.
-
-**Exit test.** On a Linux worker, exercise scope 1 and scope 2 with a real
-local runner. Verify that a denied probe runs no project commands and
-produces no false unused-dependency findings. Accept a scope 2 solution
-only if events are captured, the build shell and its children lack
-`CAP_SYS_PTRACE`, and the host policy stays unchanged.
 
 ## Priorities after the P33 audit
 

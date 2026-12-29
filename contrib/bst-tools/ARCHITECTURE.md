@@ -1,7 +1,294 @@
+# Architecture review of bst-tools after P44
+
+Reviewed 2026-12-29 at [498cf88](https://github.com/Mephistophiles/buildstream/tree/498cf8822b4b2f4fa01a4be00b88cb43a30be0f4/contrib/bst-tools).
+[Roadmap P45–P53](roadmap.md#next-stages) · [P37 audit](#architecture-review-of-bst-tools-after-p37)
+
+**Keep the standalone commands and the single wheel.** Two problems deserve
+attention first. A worker can accept a traced build before checking whether
+the selected tracer can run. A statistics query can modify another tool's
+SQLite database. Both decisions belong at the point where the shared
+adapter first touches the external resource.
+
+The other findings concern how a developer follows one observation from a
+build to a decision. A file event belongs to an action in an attempt. Its
+owner can be ambiguous even when a provider displayed immediately above it
+is unobserved. A release can cite the same attempt for many inputs. Keep
+those distinctions through filtering, aggregation and release publication.
+
+## Scope and verification
+
+- Read all 33 [entry points](pyproject.toml) across 24 entry modules.
+  Ran the [base wheel exercise](tests/core/headless_smoke.py), including
+  help and version checks for every command and offline release replay.
+  The full local suite on Linux with CPython 3.12.16 passed 1,295 tests
+  and skipped 20. Skips include live BuildStream and BuildBox integrations,
+  the fork's history backend and optional comparison tools.
+- Used [the static import collector](tests/tree/test_imports.py) over
+  `src`, including package initializers and imports inside functions.
+  There are 156 modules and 529 internal edges in `bst_tools`, or 158
+  modules and 530 edges including `bst_tree`. Topological sorting succeeds.
+  Counting entry points whose entry module can reach each dependency gives
+  32 for `core.scope`, 25 for `core.project`, 12 for `artifacts`, nine
+  for `tree.trace` and four for `tree.usage`. These are possible import
+  paths. Commands sharing an entry module can take different branches.
+- Replayed local fixtures, generated graphs and journals, and used temporary
+  databases and two isolated pipx environments. No production CAS, private
+  build log or project was required. The Linux denial in P45 comes from the
+  existing incident report. A real worker test is outstanding.
+- Keep the [application boundaries](tests/core/test_boundaries.py) and
+  the [API version policy](API.md#version-policy). Extend pure analysis
+  below CLI and TUI handlers. Keep private BuildStream imports in the
+  live environment and optional features out of base wheel startup.
+
+## Coverage of all 33 commands
+
+Each command appears once in this table. The last column identifies the
+boundary to protect and where additional work is warranted.
+
+| Area | Commands | Review result |
+| --- | --- | --- |
+| Graph capture and inspection | `bst-snapshot`, `bst-print`, `bst-browse` | Keep runtime selection at capture and pure reads for saved graphs. Preserve plugin evidence into downstream decisions (A26). |
+| Graph change and rebuild | `bst-graph-diff`, `bst-closure-diff`, `bst-key-explain`, `bst-rebuild-select` | Keep declared roles, reachability, observed keys and simulated rebuilds separate. Preserve old snapshots and dual-role fixtures when changing context checks. |
+| Dependency queries | `bst-rdeps`, `bst-path`, `bst-paths`, `bst-chains`, `bst-why`, `bst-impact` | P44 shares phase rules. Reverse consumers, shortest witnesses and enumeration of simple paths have different output costs (A29). |
+| Build cost and cache history | `bst-plan`, `bst-build-history`, `bst-cache-audit`, `bst-du` | Check log identity and comparability before aggregating durations. A local byte count has a separate evidence source (A22, A26). |
+| Recording and diagnosis | `bst-doctor`, `bst-trace` | Share checks for runner selection, project loading and actual file observation. Keep startup failures separate from failed attempts (A21, A23). |
+| Dependency decisions | `bst-usage`, `bst-lint`, `bst-optimize` | Separate attempt evidence from provider filters. Preserve the same eligibility rules across consumers, including impact simulation (A24, A25, A27). |
+| Project and artifact evidence | `bst-inputs`, `bst-source-files`, `bst-artifact-files`, `bst-origin` | Preserve the distinction between current project, workspace, selected artifact and optional YAML history backend. Plugin checks apply to the interpreter doing the work (A23). |
+| Artifact analysis | `bst-cas`, `bst-blame`, `bst-grep`, `bst-elf`, `bst-diff` | Keep local CAS, explicit export and saved archives distinct. Validate index ownership once beneath all local consumers (A22). |
+| Release tracking | `bst-sbom`, `bst-review` | Keep shared comparison, independent destination checks and declared tool changes. Reuse verified evidence across input bindings while preserving the identity of every producer (A28). |
+
+## What changed since P37
+
+P38–P41 established [runtime selection](src/bst_tools/core/runtime.py),
+[trace compatibility](src/bst_tools/tree/trace_context.py), plugin profiles
+and staged installer updates. P42–P43 added [destination requirements](docs/release-review.md#required-destinations)
+and [declared metadata](docs/release-review.md#declared-build-metadata)
+to both release frontends. P44 moved [scope transitions](src/bst_tools/core/scope.py)
+below both graph adapters. Its [measurements](benchmarks/README.md#live-dependency-paths)
+cover retained live traversal state. A29 measures a separate cost in
+per-target impact analysis.
+
+## Findings after P44
+
+<a id="a21"></a>
+
+### A21. A successful capability check can precede a tracing denial
+
+**Incident and code review · [P45](roadmap.md#p45).** [Doctor](src/bst_tools/tree/doctor_probe.py)
+already checks runner version and bind mounts. Its optional probe starts
+`trace_cli.main` on a disposable project with independent configuration.
+[Recording](src/bst_tools/tree/trace_cli.py) starts the real worker without
+requiring that probe. Replaying the diagnostic string
+`strace: ptrace(PTRACE_TRACEME): Operation not permitted` through
+[the log classifier](src/bst_tools/tree/doctor_trace.py) returns `ptrace`.
+This identifies a symptom. Attribution to Yama in the reported incident
+came from a separate kernel record.
+
+Extract a shared probe below both commands. Calling today's doctor probe
+from trace startup would recurse. Compare the applicable runner, tracer
+source, isolation and configuration. Report a mismatch or unavailable
+evidence explicitly. A successful host-only check cannot certify a sandbox.
+Keep the incident's privilege isolation requirements in [P45](roadmap.md#p45).
+
+<a id="a22"></a>
+
+### A22. A CAS statistics query modifies an SBOM index
+
+**Reproduced on disposable SQLite files · [P46](roadmap.md#p46).** Created an empty release
+index with [open_index](src/bst_tools/tree/sbom_index.py), then ran
+`bst-cas stats --cas-directory DIR --cas-index FILE --json` against that
+file with an empty `DIR/objects`. Exit status was 0. The SBOM application
+ID survived, the journal mode changed from `delete` to `wal`, and the CAS
+tables `trees`, `analyses` and `verified` appeared alongside `reports`,
+`postings` and `occurrences`. On a separate database with one `notes`
+table, the CAS open also changed `user_version` from 0 to 1. The SBOM
+reader rejected that independent fixture. No row loss was observed.
+
+[CAS initialization](src/bst_tools/cas/index.py) enables WAL before checking
+the version and accepts versions 0 and 1 without checking the application.
+Both index types use schema version 1. Validate ownership and layout before
+persistent changes, including on read-oriented operations. Recognize older
+CAS indexes conservatively and leave mixed databases untouched.
+
+<a id="a23"></a>
+
+### A23. Plugin previews depend on pip inside the installed environment
+
+**Reproduced · [P47](roadmap.md#p47).** With `bst-tools` 0.2.0 and BuildStream 2.8.2 in
+each environment, passed a one-line `buildstream-plugins==2.7.0` profile
+to `install-bst-tools.sh --plugins FILE --dry-run`. The pipx 1.7.1
+environment with pip returned 0. The pipx 1.22.0 environment created by
+uv without an importable pip returned 1 with `No module named pip`.
+The failure occurred before publication. The key difference to test is
+whether the selected environment supplies pip. Versions alone cannot tell us.
+
+[Plugin resolution](install_plugins.py) creates a resolver for a suite
+install but invokes the installed interpreter's `-m pip` for a plugin-only
+preview. Preserve its knowledge of installed dependencies when isolating
+the resolver. Also check the backend used for the eventual candidate
+installation. A successful dry run alone cannot certify the update.
+
+[Doctor](src/bst_tools/tree/doctor_project.py) can identify a missing
+distribution during a project probe. [Trace hints](src/bst_tools/tree/hints.py)
+give a generic startup message when there are zero attempts. Point to
+the recorder's project probe before suggesting more tracing. A plugin
+in a separate PATH installation may be invisible to the recorder.
+
+<a id="a24"></a>
+
+### A24. An ambiguous action appears beside an unrelated provider
+
+**Reproduced · [P48](roadmap.md#p48).** Started with the [usage journal](tests/tree/contracts/usage-tool.jsonl)
+and [matching snapshot](tests/tree/contracts/usage-graph.json). Added two
+direct build providers staging `/usr/bin/ld` with different artifacts
+before action 1. Added an `execve` of that path alongside the existing
+generator event. Filtering to `--provider lib.bst --only-unobserved`
+showed `unobserved lib.bst` followed by `ambiguous owner action 1 execve
+'/usr/bin/ld'`. Neither linker provider appeared in the filtered list.
+Both were visible with `--file /usr/bin/ld` and had status `unknown`
+with reason `overlapping-path`.
+
+[Usage analysis](src/bst_tools/tree/usage.py) correctly keeps ambiguous
+events at attempt level. The text layout and suggested commands obscure
+that boundary. The action number identifies the recorded action within this attempt.
+The same number can recur in another attempt. An executable
+observation alone cannot establish which library entered an image.
+
+For an existing recording, the following sequence works offline. Substitute
+the consumer and file path from the affected attempt. Add a matching strict
+snapshot when one is available.
+
+```sh
+bst-doctor --trace run.jsonl
+bst-trace --replay run.jsonl --element app.bst --json
+bst-usage run.jsonl --consumer app.bst --file /usr/bin/ld
+bst-usage run.jsonl --consumer app.bst --snapshot graph.json --only-unobserved
+```
+
+<a id="a25"></a>
+
+### A25. Unresolved observations have one counter and no effect on eligibility
+
+**Reproduced · [P49](roadmap.md#p49).** Inserted a `gap` with reason `unresolved-syscalls`
+and count 50,000 before the finish in `usage-tool.jsonl`. With the matching
+snapshot, `bst-impact --suggest-build app.bst` retained `lib.bst` in
+`usage.eligible`, removed its build role in the simulation and kept its
+run role. The positive generator event remained visible. This was a
+synthetic gap count. It does not establish 50,000 missed dependencies.
+
+[The reader](src/bst_tools/tree/trace_backend.py) groups lines with
+different implications. A relative successful open and a zero-byte read
+both returned no observation in the parser probe. [Usage](src/bst_tools/tree/usage.py)
+and [lint](src/bst_tools/tree/lint_usage.py) allow this gap in their
+advisory decisions. That matches the current documented partial-coverage
+policy. The journal cannot distinguish a potentially relevant missed
+access from an irrelevant line. Separate the reasons before deciding
+when to withhold a candidate. Avoid arbitrary thresholds based on line counts.
+
+<a id="a26"></a>
+
+### A26. Timing history drops a known plugin difference
+
+**Reproduced · [P50](roadmap.md#p50).** Collected v2 history with
+`bst-build-history --snapshot usage-graph.json build.log -o history.json`
+using [the contract fixtures](tests/tree/contracts). Changed only
+`metadata.plugins_sha256` in a copy of the snapshot to 64 hexadecimal
+`f` characters. `bst-plan --snapshot changed.json --build-history history.json --json`
+reported a complete plan, coverage for three elements and a five-second
+serial estimate. The history context contained project, BuildStream
+version, explicit options and strictness. The original plugin fingerprint
+was absent.
+
+[Timing and series context](src/bst_tools/tree/context.py) projects four
+fields. Trace compatibility checks the plugin inventory too. Trace-aware
+lint adds a separate cross-revision check. A changed inventory can include
+an unrelated plugin, so it is a comparability signal rather than proof
+that a build changed. Preserve the signal, distinguish missing evidence
+from a known conflict, and make each consumer's policy explicit. History
+v1 and existing v2 files need a documented legacy path.
+
+<a id="a27"></a>
+
+### A27. A fixed-size trace decision retains every matching event during replay
+
+**Measured · [P51](roadmap.md#p51).** Repeated the existing generator input record in
+`usage-tool.jsonl` within the same action, keeping the staged paths,
+provider keys and matching snapshot fixed. Measured Python allocations
+with `tracemalloc` around [usage_review.collect](src/bst_tools/tree/usage_review.py)
+after preparing the byte buffer. The input is a replay stress fixture.
+The live reader normally coalesces identical events within one action.
+
+| Input records | Journal bytes | Peak bytes | Summary bytes |
+| ---: | ---: | ---: | ---: |
+| 100 | 9,707 | 59,140 | 491 |
+| 10,000 | 851,207 | 3,071,595 | 491 |
+| 100,000 | 8,501,207 | 30,245,796 | 491 |
+
+All three returned the same eligible provider. Summary size uses
+`len(json.dumps(result, sort_keys=True))` on this ASCII fixture. The
+[collector](src/bst_tools/tree/usage_review.py) calls full usage analysis
+before discarding witnesses. P36 limits retention for filtered queries.
+A decision-only consumer needs a projection that also drops selected
+witnesses after updating statuses. Keep full validation, including malformed
+events in hidden attempts. Measure unique paths and parallel attempts
+separately because their ownership state can genuinely grow.
+
+<a id="a28"></a>
+
+### A28. Multiple release inputs replay the same journal repeatedly
+
+**Reproduced · [P52](roadmap.md#p52).** Used the [release fixture](tests/tree/test_release_scope.py)
+to publish one output with 1, 8 and 32 distinct input IDs and declaration
+lines bound to the same verified file, staged path and 916-byte journal.
+Counting calls to `trace.replay` during publication gave 1, 8 and 32.
+All publications succeeded. The exercise measures repeated work for the
+same evidence, without claiming that the declarations represent distinct
+producers.
+
+[Publication and revalidation](src/bst_tools/tree/release.py) read and
+charge the journal per input, then search events. [Assembly](src/bst_tools/tree/assembly.py)
+also creates an [Observation](src/bst_tools/tree/assembly_evidence.py) per
+input binding. Eight references to one 40 MiB journal would charge 320 MiB
+against the default 256 MiB aggregate budget, before other evidence.
+That is a projection from the charging rule. The large case was not run.
+
+Share a verified read within an operation. Keep separate checks for each
+binding's run, attempt, consumer, tree, action, provider, artifact and path.
+Publication permits selected positive operations while assembly requires
+a matching read. Keep those policies independent. The public SBOM index
+must continue to exclude raw journals.
+
+<a id="a29"></a>
+
+### A29. Consumer analysis revisits a shared tail for every target
+
+**Measured · [P53](roadmap.md#p53).** Reused the [A20 shape](benchmarks/README.md#live-dependency-paths)
+in a snapshot. Each of N targets has a build edge to library zero, followed
+by a chain of N libraries connected by run edges. Queried library zero in
+build scope. Counted calls to `__getitem__` on the forward adjacency
+dictionary, excluding its creation, reverse walks and rendering.
+
+| Targets | Saved paths | Why | Impact consumers | Impact target rows |
+| ---: | ---: | ---: | ---: | ---: |
+| 250 | 250 | 500 | 62,750 | 250 |
+| 500 | 500 | 1,000 | 250,500 | 500 |
+| 1,000 | 1,000 | 2,000 | 1,001,000 | 1,000 |
+
+[Saved paths](src/bst_tools/tree/model.py) stop at the destination.
+[Why](src/bst_tools/tree/graph_why.py) cuts outgoing edges there.
+[Consumer analysis](src/bst_tools/tree/impact.py) builds each target's
+full scoped edge set and then reverses it. This is repeated work, separate
+from the predecessor storage fixed by P44. Blindly cutting outgoing edges
+would change cycle behavior. Prune only states that cannot contribute to
+the query, preserving target membership, phase and direct versus transitive
+classification. Measure graphs with many legitimate consumers separately.
+
+---
+
 # Architecture review of bst-tools after P37
 
 Reviewed 2026-12-29 at [a2da1d2](https://github.com/Mephistophiles/buildstream/tree/a2da1d271ecd1e5f0196b70335ac7c6c9378a889/contrib/bst-tools).
-[Roadmap P38–P44](roadmap.md#next-stages) · [P24 review](#architecture-review-of-bst-tools-after-p24) ·
+[Roadmap P38–P44](roadmap.md#after-p37) · [P24 review](#architecture-review-of-bst-tools-after-p24) ·
 [P14 review](#historical-review-after-p14)
 
 **Start with runtime selection.** On Linux a fresh pipx install already
