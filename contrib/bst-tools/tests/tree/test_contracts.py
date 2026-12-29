@@ -195,6 +195,20 @@ print(json.dumps(api.query_graph(edited, "path", source="app.bst", element="lib.
     assert path["paths"][0]["nodes"] == ["app.bst", "tool.bst", "lib.bst"]
 
 
+def test_cli_reports_equal_the_public_headless_api():
+    graph = api.read_snapshot(FIXTURES / "after.json")
+    baseline = api.read_snapshot(FIXTURES / "before.json")
+    flags = ["--snapshot", "after.json", "--format", "json"]
+    cases = [
+        (["bst-print", "--scope", "build"], api.query_graph(graph, "tree", scope="build")),
+        (["bst-why", "lib.bst"], api.explain_why(graph, "lib.bst")),
+        (["bst-optimize", "--suggest"], api.optimize(graph, suggest=True)),
+        (["bst-lint", "--baseline", "before.json"], api.lint(graph, api.policy(), baseline=baseline)),
+    ]
+    for argv, report in cases:
+        assert run(argv + flags, int(report.get("failed", False))) == json.loads(json.dumps(report))
+
+
 def test_reject_unsupported_graph_queries():
     graph = api.read_snapshot(FIXTURES / "after.json")
     for command in ("oops", "rdeps", "paths"):

@@ -13,14 +13,15 @@
 #
 """Safe archive inventories, verified reads and private regular-file copies."""
 
-from contextlib import contextmanager
 import codecs
 import difflib
 import hashlib
 import os
-from pathlib import Path, PurePosixPath
 import tarfile
-from .process import Cancelled
+from contextlib import contextmanager
+from pathlib import Path, PurePosixPath
+
+from .cancellation import Cancelled
 
 CHUNK = 1024 * 1024
 PREVIEW_LIMIT = 256 * 1024
@@ -195,13 +196,16 @@ class Archive(FileContent):
         self.check()
         if name not in self.resolved:
             raise ValueError("Only regular files and resolved hardlinks can be read")
-        with tarfile.open(self.path, "r:*") as bundle:
-            with bundle.extractfile(self.members[self.resolved[name]]) as stream:
-                yield stream
+        with (
+            tarfile.open(self.path, "r:*") as bundle,
+            bundle.extractfile(self.members[self.resolved[name]]) as stream,
+        ):
+            yield stream
         self.check()
 
+
 def compare_entries(old, new, *, paths=(), show_all=False):
-    selected = set(archive_name(p) for p in paths)
+    selected = {archive_name(p) for p in paths}
     unknown = selected - (old.keys() | new.keys())
     if unknown:
         raise ValueError("Paths absent from both artifacts: " + ", ".join(sorted(unknown)))

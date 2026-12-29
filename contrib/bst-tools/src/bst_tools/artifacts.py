@@ -13,15 +13,21 @@
 #
 """Common artifact inventories. Only an explicit checkout may retrieve data."""
 
-from contextlib import contextmanager, nullcontext
-from dataclasses import dataclass
 import os
-from pathlib import Path
 import tarfile
 import tempfile
+from contextlib import contextmanager, nullcontext
+from dataclasses import dataclass
+from pathlib import Path
 from threading import Event
 
-from .core.archive import Archive, FILE_KINDS, FileContent, archive_name, check_cancelled
+from .core.archive import (
+    FILE_KINDS,
+    Archive,
+    FileContent,
+    archive_name,
+    check_cancelled,
+)
 from .core.paths import normalize_path
 from .core.process import Cancelled, CommandRunner, child, diagnostic_text
 
@@ -132,7 +138,7 @@ class Artifact(FileContent):
 
     @classmethod
     def _from_cas(cls, index, provider, rows):
-        from .cas.index import digest_parts
+        from .cas.digest import digest_parts
 
         entries = {}
         for row in rows:

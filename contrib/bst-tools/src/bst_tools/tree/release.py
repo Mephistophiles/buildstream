@@ -22,12 +22,14 @@ import stat
 import tempfile
 from itertools import chain
 from pathlib import Path
+from threading import Event
 
+from bst_tools.core.archive import Archive
 from bst_tools.core.json_input import DOCUMENT_LIMIT, Budget, bounded, decode
 
 from .release_records import fields, require, validate_records
-from .sbom import analyze
 from .sbom_diff import read_baseline
+from .sbom_report import build_report, inventory
 
 
 def encode_record(value):
@@ -65,7 +67,7 @@ def _stamp(path):
 def _capture(path):
     before = _stamp(path)
     transport = _bytes(path)
-    report = analyze(path)
+    report = build_report(inventory(Archive(path, Event()).scan()))
     require(before == _stamp(path), "archive changed during capture")
     report["transport"] = transport
     raw = encode_record(report)

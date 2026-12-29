@@ -14,13 +14,13 @@
 """Check static imports, including imports inside functions and optional branches."""
 
 import ast
-from graphlib import TopologicalSorter
+from graphlib import CycleError, TopologicalSorter
 from importlib.util import resolve_name
 from pathlib import Path
 
 import pytest
 
-SOURCE = Path(__file__).resolve().parents[2] / "src" / "bst_tools" / "tree"
+SOURCE = Path(__file__).resolve().parents[2] / "src"
 
 
 def imports(tree, package, modules):
@@ -40,7 +40,7 @@ def imports(tree, package, modules):
 def graph():
     paths = {}
     for path in SOURCE.rglob("*.py"):
-        parts = path.relative_to(SOURCE.parent.parent).with_suffix("").parts
+        parts = path.relative_to(SOURCE).with_suffix("").parts
         name = ".".join(parts[:-1] if path.stem == "__init__" else parts)
         paths[name] = (path, ".".join(parts[:-1]))
     graph = {}
@@ -52,8 +52,17 @@ def graph():
 
 def test_package_is_acyclic(graph):
     # CycleError includes the offending chain. External modules have no outgoing edges.
-    assert "bst_tools.tree.plan" in graph
+    assert {"bst_tree.api", "bst_tools.artifacts", "bst_tools.cas.batch", "bst_tools.cas.index"} <= graph.keys()
+    assert "bst_tools.cas.batch" in graph["bst_tools.cas.index"]
+    assert "bst_tools.cas.digest" in graph["bst_tools.cas.batch"]
     TopologicalSorter(graph).prepare()
+
+
+def test_cycle_guard_detects_the_old_lazy_cas_cycle(graph):
+    # Reintroduce just the old import in memory, leaving the fixture unchanged.
+    batch = "bst_tools.cas.batch"
+    with pytest.raises(CycleError):
+        TopologicalSorter({**graph, batch: graph[batch] | {"bst_tools.cas.index"}}).prepare()
 
 
 def test_nested_and_absolute_imports():
@@ -87,7 +96,28 @@ def dependencies(graph, root):
 
 
 @pytest.mark.parametrize(
-    "module", ["plan", "plan_validation", "build_timing", "model", "provenance", "impact", "traversal"]
+    "module",
+    [
+        "plan",
+        "plan_validation",
+        "build_timing",
+        "model",
+        "provenance",
+        "impact",
+        "traversal",
+        "lint_checks",
+        "optimization",
+        "graph_query",
+        "graph_why",
+        "cache_analysis",
+        "review_analysis",
+        "release",
+        "release_scope",
+        "release_search",
+        "release_compare",
+        "assembly",
+        "sbom_report",
+    ],
 )
 def test_analysis_does_not_load_commands_or_executors(graph, module):
     root = "bst_tools.tree." + module
@@ -96,6 +126,15 @@ def test_analysis_does_not_load_commands_or_executors(graph, module):
         "argparse",
         "subprocess",
         "buildstream",
+        "sqlite3",
+        "bst_tools.artifacts",
+        "socket",
+        "requests",
+        "http",
+        "urllib",
+        "httpx",
+        "aiohttp",
+        "grpc",
         "bst_tools.core.cli",
         "bst_tools.core.process",
         "bst_tools.core.project",
@@ -109,10 +148,24 @@ def test_analysis_does_not_load_commands_or_executors(graph, module):
     }
     for name in dependencies(graph, root):
         assert name not in forbidden and name.split(".")[0] not in forbidden, (root, name)
-        assert not name.endswith(("_cli", "_tui")), (root, name)
+        assert name != "bst_tools.cas" and not name.startswith("bst_tools.cas."), (root, name)
+        assert not name.endswith(("_cli", "_tui", "_render")), (root, name)
 
 
 def test_graph_operations_do_not_pull_in_other_features(graph):
-    assert "bst_tools.tree.lint" not in dependencies(graph, "bst_tools.tree.optimize")
+    assert "bst_tools.tree.lint_checks" not in dependencies(graph, "bst_tools.tree.optimization")
     assert "bst_tools.tree.semantic" not in dependencies(graph, "bst_tools.tree.impact")
     assert "bst_tools.tree.model" not in dependencies(graph, "bst_tools.tree.provenance")
+
+
+def test_public_api_imports_analysis_without_frontends(graph):
+    names = dependencies(graph, "bst_tree.api")
+    assert "bst_tools.tree.api" in names
+    assert {"argparse", "textual", "rich", "bst_tools.core.cli", "bst_tools.tree.cli_common"}.isdisjoint(names)
+    assert not any(name.endswith(("_cli", "_tui", "_render")) for name in names)
+
+
+def test_batch_digest_parser_has_no_index_dependency(graph):
+    assert "bst_tools.cas.index" not in dependencies(graph, "bst_tools.cas.batch")
+    for name in dependencies(graph, "bst_tools.cas.digest"):
+        assert not name.startswith(("bst_tools.cas.", "google.protobuf", "sqlite3")), name

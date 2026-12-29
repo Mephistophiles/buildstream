@@ -1,7 +1,7 @@
 # Architecture review of bst-tools after P24
 
 Reviewed 2026-12-28 at [8e191b8](https://github.com/Mephistophiles/buildstream/tree/8e191b8b28818a54f873735e7c39491d62c8a744/contrib/bst-tools).
-[Next stages](roadmap.md#next-stages) · [Three-image SBOM exercise](docs/sbom.md#three-image-exercise) ·
+[P25–P33](roadmap.md#release-tracking-and-shared-analysis) · [Three-image SBOM exercise](docs/sbom.md#three-image-exercise) ·
 [Historical review](#historical-review-after-p14)
 
 **Decision.** Keep one wheel and standalone commands. Fix saved evidence
@@ -173,22 +173,34 @@ machine-local CAS index and test indexed results against direct traversal.
 
 ### A13. The suite import check misses a CAS cycle
 
-**Maintainability, P33.** P21–P24 consolidated packaging, reads and alias
-dispatch. [Boundary tests](tests/core/test_boundaries.py) constrain services
-and CLI imports. The cycle check covers `tree`, which is acyclic. Extending
-it across the wheel found [cas.batch](src/bst_tools/cas/batch.py) importing
-`digest_parts` from [cas.index](src/bst_tools/cas/index.py), while
-`index.load_artifact` imports `batch.load_artifacts` lazily. This is a static
-cycle with a working runtime path. Extract the digest parser and retain the
-convenience API. Avoid another distribution split.
+**Resolved in P33.** The original check covered only the tree commands.
+It missed the import of `cas.index` by `cas.batch` together with the lazy
+import of `cas.batch` in `index.load_artifact`. Both modules now use
+[cas.digest](src/bst_tools/cas/digest.py). The single-artifact entry point
+still delegates to the checked batch implementation and
+`cas.index.digest_parts` remains available.
 
-[Lint](src/bst_tools/tree/lint.py), [optimization](src/bst_tools/tree/optimize.py)
-and [headless queries](src/bst_tools/tree/headless.py) combine library
-operations, parser setup and rendering. The API imports those modules.
-[Review plans](src/bst_tools/tree/review_plans.py) and
-[cache comparison](src/bst_tools/tree/review_cache.py) also embed reusable
-logic beside Textual widgets. Extract these functions as the first new
-consumer needs them. Require the same results via public API, CLI and TUI.
+The [static check](tests/tree/test_imports.py) walks all Python modules
+under `src`, including `bst_tree.api`, conditional imports and imports in
+functions. A regression test restores the old edge in memory and checks
+that it creates a cycle. [Service tests](tests/core/test_boundaries.py)
+limit cross-application imports to named symbols and keep optional CAS
+access and alias dispatch local to their callers.
+
+The [public API](src/bst_tools/tree/api.py) and commands import the same
+[graph queries](src/bst_tools/tree/graph_query.py),
+[policy checks](src/bst_tools/tree/lint_checks.py),
+[optimization](src/bst_tools/tree/optimization.py) and
+[cache calculations](src/bst_tools/tree/cache_analysis.py).
+[Review analysis](src/bst_tools/tree/review_analysis.py) handles plan
+differences, cache selection and root lookup without Textual. The screens
+own keyboard handling, filtering controls and presentation.
+
+Release capture uses the shared archive scanner and
+[native report builder](src/bst_tools/tree/sbom_report.py). Release replay
+can follow imports and assembly records without loading the local CAS,
+SQLite, a network client, a command runner or a UI. Callers can still
+supply an [optional offline search index](docs/sbom-index.md).
 
 ## Proposed boundaries
 

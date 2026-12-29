@@ -26,6 +26,14 @@ import tempfile
 for optional in ("textual", "rich", "elftools", "buildstream"):
     assert find_spec(optional) is None, f"Unexpected optional package {optional}"
 
+from bst_tools.cas.batch import batches
+from bst_tools.cas.digest import digest_parts
+from bst_tools.tree.review_analysis import compare_plans
+
+assert list(batches(["app.bst"])) == [["app.bst"]]
+assert digest_parts("a" * 64 + "/0") == ("a" * 64, 0)
+assert "bst_tools.cas.index" not in sys.modules
+
 from bst_tools.diff.cli import main as artifact_diff
 from bst_tree.api import API_VERSION, Graph, read_snapshot, report_schema, validate_stream, write_snapshot
 
@@ -131,6 +139,31 @@ with tempfile.TemporaryDirectory() as temporary:
                            "--output", "demo:base", "--json", "--index", str(root / "sbom.db"), "--index-stats")
         assert indexed.returncode == 0 and indexed.stdout == consumers.stdout, indexed
         assert json.loads(indexed.stderr)["reused"] == hits
+    # Compare delivered bytes after discarding the original archives. No CAS database or optional extras.
+    outer = root / "outer.tar"
+    payload = root / "payload.tar"
+    payload.write_bytes(Path(archives[0]).read_bytes())
+    with tarfile.open(outer, "w") as archive:
+        archive.add(payload, arcname="vendor/base.tar")
+    clean = json.loads(spec.read_text())
+    clean["builds"][0].update(source_state="clean", revision="a" * 40)
+    clean["outputs"].append({"id": "product", "build": "job", "slot": "product"})
+    spec.write_text(json.dumps(clean))
+    saved = root / "saved"
+    exported = run_tool("bst-sbom", "--export-release", str(spec), str(saved),
+                        "--artifact", "base", str(payload), "--artifact", "product", str(outer))
+    assert exported.returncode == 0, exported.stderr
+    outer.unlink()
+    payload.unlink()
+    frozen = run_tool("bst-sbom", "--make-scope", "--bundle", "demo", str(saved))
+    assert frozen.returncode == 0, frozen.stderr
+    scope.write_text(frozen.stdout)
+    compared = run_tool("bst-sbom", "--compare-releases", str(scope), str(scope),
+                        "--before-bundle", "demo", str(saved), "--after-bundle", "demo", str(saved),
+                        "--output", "demo:base", "--require-complete", "--json")
+    assert compared.returncode == 0, compared.stderr
+    change, = json.loads(compared.stdout)["changes"]
+    assert change["changes"] == ["unchanged"] and change["after"]["file"] == "/vendor/base.tar"
     direct = run_tool("bst-sbom", "--image", archives[0], "--analyze-elf")
     assert direct.returncode == 2 and "bst-tools[elf]" in direct.stderr, direct
     assert artifact_diff([*archives, "--archives", "--format", "json", "--check"]) == 1
@@ -138,6 +171,8 @@ with tempfile.TemporaryDirectory() as temporary:
     graph = Graph(
         ["app.bst"], {"app.bst": {"kind": "import", "key": None, "source_info": None, "workspace": False}}, {}, {}
     )
+    plans, observed = compare_plans((graph, graph), None, {"cold": True}, None)
+    assert observed is None and plans[0] == plans[1] and plans[0]["build"] == ["app.bst"]
     snapshot = root / "graph.json"
     write_snapshot(graph, snapshot)
     assert run_tool("bst-print", "--snapshot", str(snapshot), "--format", "json").returncode == 0

@@ -13,35 +13,27 @@
 #
 """SQLite inventories keyed by immutable REAPI tree digests, never by owner names."""
 
-from contextlib import contextmanager
 import fnmatch
 import functools
 import hashlib
 import json
 import os
-from pathlib import Path
-import re
 import sqlite3
 import stat
 import time
+from contextlib import contextmanager
+from pathlib import Path
 
 from google.protobuf.message import DecodeError
 
+from bst_tools.core.cancellation import Cancelled
+
+from .digest import digest_parts
 from .reapi import Directory
-from bst_tools.core.process import Cancelled
 
 MAX_DIRECTORY = 16 * 1024 * 1024
 MAX_ENTRIES = 1_000_000
 MAX_DEPTH = 256
-
-
-def digest_parts(value):
-    if not isinstance(value, str) or not re.fullmatch(r"[0-9a-f]{64}/(?:0|[1-9][0-9]*)", value):
-        raise ValueError("Expected SHA-256 CAS digest HASH/SIZE, got: " + repr(value))
-    digest, size = value.split("/")
-    if int(size) > 2**63 - 1:
-        raise ValueError("CAS digest size exceeds int64")
-    return digest, int(size)
 
 
 def encode(value):

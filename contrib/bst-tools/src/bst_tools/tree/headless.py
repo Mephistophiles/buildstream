@@ -11,11 +11,10 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
-"""Deterministic graph queries without a terminal or Textual."""
+"""Command-line interface to the dependency graph queries."""
 
 import json
 import sys
-from dataclasses import replace
 from functools import partial
 
 from bst_tools.core.cli import positive_int
@@ -23,8 +22,25 @@ from bst_tools.core.process import CliRunner
 
 from .adapter import capture
 from .cli_common import command, project_arguments
-from .model import Graph, read_snapshot
-from .traversal import reachable, steps, walk
+from .graph_query import dependency_chains, query_graph, subset
+from .graph_render import render_graph, render_rebuild, tree_lines
+from .model import read_snapshot
+
+# Keep the original query helpers available to existing command users.
+__all__ = (
+    "dependency_chains",
+    "main_chains",
+    "main_path",
+    "main_paths",
+    "main_print",
+    "main_rdeps",
+    "main_rebuild",
+    "query_graph",
+    "query_main",
+    "render_graph",
+    "subset",
+    "tree_lines",
+)
 
 DESCRIPTIONS = {
     "tree": "Print a dependency tree from a project or snapshot",
@@ -90,171 +106,6 @@ main_chains = partial(query_main, "chains")
 main_rebuild = partial(query_main, "rebuild")
 
 
-def dependency_chains(graph, source, destination, limit):
-    """Enumerate simple paths iteratively, pruning nodes that cannot reach TO."""
-    if limit < 1:
-        raise ValueError("max_chains must be positive")
-    if destination not in graph.nodes:
-        return [], False
-    candidates = reachable(graph.adjacency(reverse=True), destination)
-    if source not in candidates:
-        return [], False
-    adjacency = graph.adjacency()
-    path, active, results = [source], {source}, []
-    stack = [steps(adjacency, (source, graph.scope))]
-    while stack:
-        if path[-1] == destination:
-            if len(results) == limit:
-                return results, True
-            results.append(list(path))
-            child = None
-        else:
-            child = next(stack[-1], None)
-        if child is None:
-            stack.pop()
-            active.remove(path.pop())
-        else:
-            state, _ = child
-            name, _ = state
-            if name in candidates and name not in active:
-                path.append(name)
-                active.add(name)
-                stack.append(steps(adjacency, state))
-    return results, False
-
-
-def subset(graph, names, roots, edges=None):
-    return Graph(
-        list(roots),
-        {n: graph.nodes[n] for n in sorted(names)},
-        {
-            e: kinds
-            for e, kinds in graph.edges.items()
-            if e[0] in names and e[1] in names and (edges is None or e in edges)
-        },
-        graph.metadata,
-        {n: graph.details[n] for n in sorted(names)} if graph.details is not None else None,
-        {n: graph.provenance[n] for n in sorted(names)} if graph.provenance is not None else None,
-        cache_state={n: graph.cache_state[n] for n in names} if graph.cache_state is not None else None,
-        scope=graph.scope,
-    )
-
-
-def query_graph(graph, command, *, scope="all", element=None, match=None, direct=False, source=None, max_chains=1000):
-    if command not in DESCRIPTIONS:
-        raise ValueError(f"Unknown graph query: {command}")
-    if command != "tree" and element is None:
-        raise ValueError(f"{command} requires an element")
-    if command == "chains" and (type(max_chains) is not int or max_chains < 1):
-        raise ValueError("max_chains must be a positive integer")
-    if element is not None and element not in graph.nodes:
-        raise ValueError(f"Element is absent from the loaded graph: {element}")
-    if command in ("path", "chains", "rebuild"):
-        if source not in graph.nodes:
-            raise ValueError(f"Element is absent from the loaded graph: {source}")
-        # Scope must be relative to the selected source, not snapshot roots.
-        graph = replace(graph, targets=[source])
-    view = graph.scoped(scope)
-    report = {"format_version": 1, "query": command, "scope": scope, "requested_targets": sorted(graph.targets)}
-    if element is not None:
-        report["element"] = element
-        report["in_scope"] = element in view.nodes
-    if command in ("path", "chains", "rebuild"):
-        report["source"] = source
-    if command == "rebuild":
-        from .rebuild import rebuild_report
-
-        report.update(rebuild_report(view, source, element))
-        return report
-    if command in ("paths", "path", "chains"):
-        if command == "chains":
-            paths, truncated = dependency_chains(view, source, element, max_chains)
-            report.update(max_chains=max_chains, truncated=truncated)
-        else:
-            paths = view.paths_to(element)
-        report["paths"] = [
-            {
-                "target": path[0],
-                "nodes": path,
-                "edges": [{"from": a, "to": b, "types": sorted(view.edges[a, b])} for a, b in zip(path, path[1:])],
-            }
-            for path in paths
-        ]
-        return report
-    roots = list(view.targets)
-    if command == "rdeps" or match is not None:
-        reverse = command == "rdeps"
-        if reverse:
-            report["direct"] = direct
-            seeds = [element] if element in view.nodes else []
-        else:
-            seeds = sorted(n for n in view.nodes if match.casefold() in n.casefold())
-            report["match"], report["matches"] = match, seeds
-        edges = {}
-        states = walk(view.adjacency(reverse=True), seeds, scope, reverse=True, edges=edges, direct=direct)
-        names = {name for name, _ in states}
-        if reverse:
-            report["consumers"] = sorted(names - {element})
-            roots = seeds
-        else:
-            # A requested root may appear solely as a runtime dependency
-            # of another root. It must have a valid first step of its own.
-            starts = set(seeds) | {a for (a, _), kinds in edges.items() if scope == "all" or scope in kinds}
-            roots = [n for n in roots if n in starts]
-        view = subset(view, names, roots, edges)
-    report["roots"] = roots
-    report["graph"] = view.as_dict()
-    return report
-
-
-def render_graph(report):
-    if report["query"] == "chains":
-        return "\n".join(" -> ".join(p["nodes"]) for p in report["paths"])
-    if report["query"] in ("paths", "path"):
-        return "\n".join(" -> ".join(p["nodes"]) for p in report["paths"]) or "No paths in the selected scope."
-    return "\n".join(tree_lines(report))
-
-
-def tree_lines(report):
-    """Emit branches incrementally so deep indentation need not be buffered."""
-    graph = report["graph"]
-    reverse = report["query"] == "rdeps"
-    adjacency = {n: [] for n in graph["nodes"]}
-    for edge in graph["edges"]:
-        parent, child = (edge["to"], edge["from"]) if reverse else (edge["from"], edge["to"])
-        adjacency[parent].append((child, edge["types"]))
-    yield f"{'Consumers' if reverse else 'Dependencies'} (scope={report['scope']}; {len(adjacency)} elements):"
-    if not adjacency:
-        yield "No matching elements in the selected scope."
-    if reverse and not report["consumers"] and adjacency:
-        yield "No consumers in the loaded graph and selected scope."
-    expanded = set()
-    # Expand each (element, phase) once, including shared dependencies and cycles. The
-    # original directed edges remain in JSON, which never repeats subtrees.
-    phase = report["scope"]
-    if reverse and phase == "build":
-        phase = "run"
-    roots = report["roots"]
-    if phase == "all":
-        # Preserve disconnected snapshot elements in the unrestricted tree.
-        roots = roots + sorted(adjacency)
-    for root in roots:
-        if (root, phase) in expanded:
-            continue
-        stack = [((root, phase), 0, ())]
-        while stack:
-            state, depth, kinds = stack.pop()
-            name, _ = state
-            label = "  " * depth + name + (" [" + "/".join(kinds) + "]" if kinds else "")
-            if state in expanded:
-                yield label + " (already shown)"
-                continue
-            yield label
-            expanded.add(state)
-            for child, types in reversed(list(steps(adjacency, state, reverse=reverse))):
-                stack.append((child, depth + 1, types))
-
-
 def run_graph_query(args):
     if args.snapshot and (args.targets or args.directory or args.option):
         raise ValueError("--snapshot cannot be combined with live targets or project arguments")
@@ -283,8 +134,6 @@ def run_graph_query(args):
             max_chains=getattr(args, "max_chains", 1000),
         )
         if args.command == "rebuild":
-            from .rebuild import render_rebuild
-
             return render_rebuild(report, args, graph)
         if args.command in ("tree", "rdeps") and args.format == "text":
             for line in tree_lines(report):

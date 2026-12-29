@@ -1,12 +1,15 @@
 # BuildStream tools roadmap
 
 The [P24 architecture audit](ARCHITECTURE.md) covers all 32 commands.
-The next goal is to answer **which repositories and releases consume this
+P25–P33 are complete. The tools now show **which repositories and releases consume an
 output, where its bytes survive, and what evidence supports each hop**.
 Start with the [three-image exercise](docs/sbom.md#three-image-exercise).
-Continue with the [cross-repository release exercise](docs/release-scope.md).
+Continue with the [cross-repository release exercise](docs/release-scope.md)
+and [compare two releases](docs/release-review.md).
 
-## Next stages
+<a id="next-stages"></a>
+
+## Release tracking and shared analysis
 
 | Phase | Deliverable | Depends on |
 | --- | --- | --- |
@@ -233,15 +236,18 @@ architectures, profile drift, reordered input and the same bytes from a new prod
 
 [Finding A13](ARCHITECTURE.md#a13-the-suite-import-check-misses-a-cas-cycle)
 
-- [ ] Move digest parsing below `cas.index` and `cas.batch`, preserving the
+- [x] Move digest parsing below `cas.index` and `cas.batch`, preserving the
   existing convenience function. Expand static cycle checks to the suite
   and keep optional service and alias imports narrowly scoped.
-- [ ] Split parser and rendering responsibilities from lint, optimization
+- [x] Split parser and rendering responsibilities from lint, optimization
   and graph queries when touched. Move reusable review calculations behind
   headless functions. Keep the `bst_tree.api` compatibility surface.
-- [ ] Keep the release model independent of Textual, private BuildStream
+- [x] Keep the release model independent of Textual, private BuildStream
   imports, network clients and the local CAS database. Retain installation,
   migration and rollback tests.
+
+[Suite import graph](tests/tree/test_imports.py) · [Service boundaries](tests/core/test_boundaries.py) ·
+[Base wheel replay](tests/core/headless_smoke.py) · [Review parity](tests/tree/test_review_cache.py)
 
 **Exit test.** The whole package passes the static cycle check. The base
 wheel replays release evidence with no optional extras. CLI and TUI tests

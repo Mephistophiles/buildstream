@@ -22,22 +22,9 @@ from textual.binding import Binding
 from textual.screen import Screen
 from textual.widgets import DataTable, Footer, Input, RichLog, Static
 
-from .build_log import LABELS, compare_log
-from .plan import plan
+from .build_log import LABELS
 from .result_table import ResultTable, compact_name
-from .traversal import walk
-
-
-def compare_plans(graphs, targets, options, log):
-    reports = []
-    for graph in graphs:
-        roots = [n for n in (targets or graph.targets) if n in graph.nodes]
-        if not roots or (graph.cache_state is None and not options.get("cold")):
-            reports.append(None)
-        else:
-            reports.append(plan(graph, roots, **options))
-    actual = compare_log(reports[1], log) if log and reports[1] else None
-    return reports, actual
+from .review_analysis import compare_plans, covering_root, plan_rows
 
 
 def summary(label, report):
@@ -115,16 +102,8 @@ class PlanScreen(Screen):
                 f"{len(actual['pulled'])} pulled · {len(actual['skipped'])} skipped{runtime}"
             )
         self.query_one("#plan-title", Static).update("\n".join(lines))
-        names = self.sides[0].keys() | self.sides[1].keys() | self.observed.keys()
-        self.names = sorted(names, key=lambda n: (not self.discrepancy(n), not self.changed(n), n))
+        self.names, self.different = plan_rows(self.reports, actual)
         self.populate()
-
-    def discrepancy(self, name):
-        row = self.observed.get(name)
-        return bool(row and (row["outcome"] != "matched" or row["key_mismatch"] or row["build_count"] > 1))
-
-    def changed(self, name):
-        return self.sides[0].get(name) != self.sides[1].get(name)
 
     @on(Input.Changed)
     def populate(self):
@@ -134,7 +113,7 @@ class PlanScreen(Screen):
         self.rows = [
             n
             for n in self.names
-            if term in n.casefold() and (not self.differences or self.discrepancy(n) or self.changed(n))
+            if term in n.casefold() and (not self.differences or n in self.different)
         ]
         self.query_one(ResultTable).set_results(len(self.rows), self.cells)
         self.show_details()
@@ -218,13 +197,8 @@ class PlanScreen(Screen):
         if name in self.app.in_scope:
             self.dismiss((self.app.target, name, section))
             return
-        # Find a root covering this element without walking the graph once per root.
-        for adjacency in reversed(self.app.adjacency):
-            parents = walk(adjacency, self.app.roots, destination=name)
-            state = (name, "all")
-            if state in parents:
-                while parents[state] is not None:
-                    state = parents[state]
-                self.dismiss((state[0], name, section))
-                return
-        self.notify("No path from a selected root in either snapshot.")
+        target = covering_root(self.app.adjacency, (self.app.roots, self.app.roots), name)
+        if target is not None:
+            self.dismiss((target, name, section))
+        else:
+            self.notify("No path from a selected root in either snapshot.")

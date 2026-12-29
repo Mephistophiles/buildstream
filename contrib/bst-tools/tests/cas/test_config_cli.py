@@ -59,6 +59,7 @@ def test_alias_discovery_and_argument_boundaries(configuration, monkeypatch, too
     import os
     from importlib import import_module
 
+    monkeypatch.setattr("subprocess.Popen", lambda *a, **kw: pytest.fail("alias launched a subprocess"))
     target = import_module("bst_tools." + ("grep" if tool == "grep-sources" else tool) + ".cli")
     received = []
     monkeypatch.setattr(target, "execute", lambda args: received.append(args) or 130)
@@ -124,6 +125,7 @@ def test_stats_displays_actual_paths_and_index_scope(cas, database, capsys):
 
 
 def test_project_find_options_and_override_precedence(configuration, monkeypatch):
+    monkeypatch.setattr("subprocess.Popen", lambda *a, **kw: pytest.fail("find launched a subprocess"))
     from bst_tools.blame import cli as blame
 
     received = []

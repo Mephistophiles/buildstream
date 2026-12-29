@@ -88,7 +88,7 @@ The supported Python interface remains `bst_tree.api` v1. The old `bst-tree`
 dispatcher stays removed. See the [migration guide](MIGRATION.md).
 
 See the [suite architecture review](ARCHITECTURE.md) and
-[next stages](roadmap.md#next-stages). The [SBOM guide](docs/sbom.md)
+[completed roadmap](roadmap.md#release-tracking-and-shared-analysis). The [SBOM guide](docs/sbom.md)
 shows how to track three nested images today and which records are needed
 to attribute them to repositories. See the [Linux tracing experiment](BUILD_TRACE.md)
 for the limits of build observations.
@@ -1115,8 +1115,17 @@ BST_TREE_TEST_LIVE=1 python -m pytest -c contrib/bst-tools/pyproject.toml contri
 See the [graph benchmarks](benchmarks/README.md) for measurements on
 1k, 10k and 50k elements and commands for running against your own snapshots.
 
-The implementation separates tree printing
-(`headless.py`), browser startup (`browse.py`), public BuildStream CLI
+[Import checks](tests/tree/test_imports.py) cover the full wheel, including
+imports inside functions. The [Python API](API.md) calls the same graph,
+lint and optimization functions as the CLI. Review screens share
+[offline plan and cache calculations](src/bst_tools/tree/review_analysis.py).
+Run the boundary checks with
+`python -m pytest tests/tree/test_imports.py tests/core/test_boundaries.py`
+from `contrib/bst-tools`.
+
+The implementation separates graph queries (`graph_query.py`), presentation
+(`graph_render.py`), command arguments (`headless.py`), browser startup
+(`browse.py`), public BuildStream CLI
 queries (`adapter.py`), graph validation and snapshots (`model.py`), comparison
 (`diff.py`), change evidence (`explain.py`, with compact build-input reachability
 in `keygraph.py`), target-relative semantic comparison (`semantic.py`), and

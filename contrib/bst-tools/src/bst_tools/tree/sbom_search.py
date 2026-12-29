@@ -17,8 +17,8 @@ import re
 
 from bst_tools.core.paths import normalize_path
 
-from .sbom import select
 from .sbom_diff import read_baseline
+from .sbom_report import select
 
 _TABLE = {"member": "members", "transform": "transforms", "requirement": "requirements"}
 

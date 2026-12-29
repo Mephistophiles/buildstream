@@ -14,9 +14,6 @@
 """Structural rebuild candidates restricted to a target-to-change corridor."""
 
 import heapq
-import json
-import shlex
-import sys
 
 from .traversal import reachable
 
@@ -52,18 +49,3 @@ def rebuild_report(graph, target, changed):
         "selection": "all-paths",
         "cache_checked": False,
     }
-
-
-def render_rebuild(report, args, graph):
-    if args.build_history:
-        from .build_history import estimate, read_history
-        from .plan_render import render_estimate
-
-        report["estimate"] = estimate(report["elements"], read_history(args.build_history), edges=report["edges"], graphs=(graph,))
-        if args.format == "elements":
-            print(render_estimate(report["estimate"]), file=sys.stderr)
-    if args.format == "json":
-        print(json.dumps(report, ensure_ascii=False, indent=2, sort_keys=True))
-    elif report["elements"]:
-        print(shlex.join(report["elements"]))
-    return 0 if report["elements"] else 1

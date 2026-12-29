@@ -14,7 +14,6 @@
 """Browse cache audit evidence and open the exact snapshot pair behind a job."""
 
 import asyncio
-from dataclasses import dataclass
 from pathlib import Path
 from typing import ClassVar
 
@@ -24,50 +23,8 @@ from textual.binding import Binding
 from textual.screen import Screen
 from textual.widgets import DataTable, Footer, Input, RichLog, Static
 
-from .explain import analyze_pair
 from .result_table import ResultTable, compact_name
-from .semantic import SemanticDiff
-from .traversal import walk
-
-
-@dataclass
-class Comparison:
-    model: SemanticDiff
-    report: dict
-    log: dict
-    labels: tuple[str, str]
-    roots: list[str]
-    target: str
-    name: str | None
-    section: str
-
-
-def comparison(series, before, after, targets, name, section, grouped):
-    old, new, log, labels = series.load(before, after)
-    roots = list(dict.fromkeys(targets or sorted(set(old.targets) | set(new.targets))))
-    roots = [r for r in roots if r in old.nodes or r in new.nodes]
-    if not roots:
-        raise ValueError("No selected target in these snapshots.")
-    common = [n for n in roots if n in old.nodes and n in new.nodes]
-    model = SemanticDiff(old, new, common, with_consumers=True)
-    target = next((r for r in roots if r in new.targets), roots[0])
-    if name:
-        for graph, adjacency in reversed(list(zip(model.graphs, model.adjacency))):
-            parents = walk(adjacency, targets or graph.targets, destination=name)
-            state = (name, "all")
-            if state in parents:
-                while parents[state] is not None:
-                    state = parents[state]
-                target = state[0]
-                break
-        else:
-            raise ValueError("No path from a selected root in either snapshot.")
-    report = analyze_pair(old, new, model=model, limit=100, grouped=grouped)
-    return Comparison(model, report, log, labels, roots, target, name, section)
-
-
-def unverified(job):
-    return job["evidence"] not in ("full", "prefix")
+from .review_analysis import cache_rows, comparison, unverified
 
 
 class CacheScreen(Screen):
@@ -120,31 +77,7 @@ class CacheScreen(Screen):
             self.populate()
 
     def populate(self, cursor=0):
-        runs = self.series.runs
-        term = self.term.casefold()
-        if self.mode == "runs":
-            self.rows = [(i, None) for i, run in enumerate(runs, 1) if term in run["snapshot"].casefold()]
-        else:
-            self.rows = [
-                (i, j)
-                for i, j in self.series.jobs
-                if (
-                    self.mode == "all"
-                    or self.mode == "repeats"
-                    and "repeat" in j
-                    or self.mode == "pulls"
-                    and j["action"] == "pull"
-                    or self.mode == "unverified"
-                    and unverified(j)
-                )
-                and (
-                    not term
-                    or term in j["element"].casefold()
-                    or term in (j["key"] or "")
-                    or term in j["logged_key"].casefold()
-                    or term in runs[i - 1]["snapshot"].casefold()
-                )
-            ]
+        self.rows = cache_rows(self.series, self.mode, self.term)
         s = self.series.report["summary"]
         rate = s["local_availability"]
         availability = "?" if rate is None else f"{rate:.1%}"

@@ -14,12 +14,13 @@
 """Index files trees referenced by local BuildStream 2 artifact metadata."""
 
 import os
-from pathlib import Path
 import stat
+from pathlib import Path
 
 from google.protobuf.message import DecodeError
 
-from .index import digest_parts, MAX_DIRECTORY
+from .digest import digest_parts
+from .index import MAX_DIRECTORY
 from .reapi import Artifact, Source
 
 

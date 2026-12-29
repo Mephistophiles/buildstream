@@ -21,6 +21,7 @@ from .test_review import detail
 from textual.widgets import Input, RichLog, Select
 
 from bst_tools.tree.review import main
+from bst_tools.tree.review_analysis import ReviewSeries, cache_rows, compare_plans, comparison, plan_rows
 from bst_tools.tree.review_cache import CacheScreen
 from bst_tools.tree.review_plans import PlanScreen
 from bst_tools.tree.review_tui import ReviewApp
@@ -54,23 +55,32 @@ def launch(monkeypatch, pairs, *args):
 
 @pytest.mark.parametrize("size", [(80, 24), (140, 36)])
 async def test_cache_pairs_and_navigation(tmp_path, monkeypatch, size):
-    app = launch(monkeypatch, runs(tmp_path), "--scope", "run", "--group-by", "cause")
+    pairs = runs(tmp_path)
+    series = ReviewSeries(pairs, None, "run")
+    expected = comparison(series, 1, 4, None, TOOL, "keys", True)
+    plans = compare_plans(expected.model.graphs, None, {"deps": "run"}, expected.log)
+    app = launch(monkeypatch, pairs, "--scope", "run", "--group-by", "cause")
     async with app.run_test(size=size) as pilot:
         await pilot.pause()
         assert isinstance(app.screen, CacheScreen)
         assert app.screen.selected()[:2] == (1, 4)
+        assert app.screen.rows == cache_rows(series, "all", "")
         assert app.screen.query_one(RichLog).size.height >= 4
         assert TOOL in detail(app) and "Repeat of #1 (prefix)" in detail(app)
         await pilot.press("r", "/", "t", "o", "o", "l", "escape", "enter")
         await pilot.pause()
         assert len(app.screen_stack) == 1
         assert app.selected_name == TOOL and app.scope == "all"
+        assert app.report == expected.report
+        assert app.target == expected.target
         assert app.labels[0].startswith("#1 ") and app.labels[1].startswith("#4 ")
         assert app.query_one("#section", Select).value == "keys"
         assert A in detail(app)
         await pilot.press("p")
         await pilot.pause()
         assert isinstance(app.screen, PlanScreen)
+        assert app.plans == plans
+        assert (app.screen.rows, app.screen.different) == plan_rows(*plans)
         assert app.screen.observed[TOOL]["build_seconds"] == 27
         await pilot.press("escape", "b")
         await pilot.pause()

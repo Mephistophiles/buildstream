@@ -17,7 +17,7 @@ import json
 
 from bst_tools.core import cli
 
-from . import usage_review
+from . import usage_options, usage_review
 from .adapter import capture
 from .cli_common import command, project_arguments
 from .impact import compare_impact, consumers, has_impact, removal_impact
@@ -64,7 +64,7 @@ def configure_parser(parser):
         "--build-history", metavar="FILE", help="Estimate changed key work or avoided cold work in trace review"
     )
     parser.add_argument("--suggest-build", metavar="CONSUMER", help="Simulate unobserved build roles with --trace")
-    usage_review.trace_argument(parser)
+    usage_options.trace_argument(parser)
     project_arguments(parser)
 
 
@@ -88,13 +88,13 @@ def analyze(args):
     if args.trace or args.suggest_build is not None:
         if not args.trace:
             raise ValueError("--suggest-build requires --trace")
-        usage_review.validate_trace_options(args)
+        usage_options.validate_trace_options(args)
         from .build_history import read_history
 
         return usage_review.impact_report(
             _load(args.snapshot),
             args.suggest_build,
-            usage_review.streams(args.trace),
+            usage_options.streams(args.trace),
             targets=args.names + args.target,
             scope=args.scope,
             history=read_history(args.build_history) if args.build_history else None,
@@ -160,7 +160,7 @@ def render(report):
         if not report["targets"]:
             lines.append("No common targets to compare.")
     if "usage" in report:
-        lines.extend(usage_review.render(report["usage"]))
+        lines.extend(usage_options.render(report["usage"]))
     for row in report["targets"]:
         lines.append("\n" + row["target"])
         for scope, view in row["scopes"].items():

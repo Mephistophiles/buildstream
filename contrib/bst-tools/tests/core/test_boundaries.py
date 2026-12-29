@@ -22,17 +22,32 @@ SOURCE = Path(__file__).resolve().parents[2] / "src/bst_tools"
 
 # Only these headless library interfaces cross application boundaries.
 SERVICES = {
-    "tree/sbom.py": "bst_tools.elf.analysis.",
-    "tree/sbom_cli.py": "bst_tools.elf.analysis.",
-    "tree/review_files.py": "bst_tools.diff.artifacts.",
+    "tree/sbom.py": {"bst_tools.elf.analysis.analyze_image"},
+    "tree/sbom_cli.py": {
+        "bst_tools.elf.analysis.MAX_CONTEXTS",
+        "bst_tools.elf.analysis.MAX_ELF_SIZE",
+        "bst_tools.elf.analysis.load_profile",
+    },
+    "tree/review_files.py": {"bst_tools.diff.artifacts.ArtifactComparison"},
+}
+
+# The optional CAS implementation may only be imported at the point of use.
+LAZY_SERVICES = {
+    "artifacts.py": {
+        "bst_tools.cas.config.cas_directory",
+        "bst_tools.cas.index.Index",
+        "bst_tools.cas.digest.digest_parts",
+        "bst_tools.cas.batch.load_artifacts",
+    },
+    "grep/cli.py": {"bst_tools.cas.cache.index_cache", "bst_tools.cas.cache.source_owners"},
+    "tree/doctor.py": {"bst_tools.cas.config.cas_directory"},
+    "tree/review_bindings.py": {"bst_tools.cas.index.digest_parts"},
 }
 
 
 # Only the compatibility router can reach these parser and handler pairs.
 ALIAS_TARGETS = {
-    f"bst_tools.{tool}.cli.{entry}"
-    for tool in ("blame", "elf", "grep")
-    for entry in ("parser", "execute")
+    f"bst_tools.{tool}.cli.{entry}" for tool in ("blame", "elf", "grep") for entry in ("parser", "execute")
 }
 
 
@@ -45,14 +60,22 @@ def test_application_packages_only_import_declared_services():
         else:
             assert len(paths) > 1, domain
         allowed = {domain, "core"}
-        if domain != "core":
-            allowed.add("cas")
         for path in paths:
             permitted = allowed.copy()
             if domain != "core" and (domain != "cas" or path.name == "cli.py"):
                 permitted.add("artifacts")
             package = ".".join(path.parent.relative_to(SOURCE.parent).parts)
-            for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            tree = ast.parse(path.read_text(encoding="utf-8"))
+            relative = path.relative_to(SOURCE).as_posix()
+            lazy = {
+                node
+                for function in ast.walk(tree)
+                if isinstance(function, (ast.FunctionDef, ast.AsyncFunctionDef))
+                for statement in function.body
+                for node in ast.walk(statement)
+                if isinstance(node, (ast.Import, ast.ImportFrom))
+            }
+            for node in ast.walk(tree):
                 if isinstance(node, ast.Import):
                     names = [a.name for a in node.names]
                 elif isinstance(node, ast.ImportFrom):
@@ -64,11 +87,12 @@ def test_application_packages_only_import_declared_services():
                     root, _, rest = name.partition(".")
                     assert root != "bst_tree", (path, name)
                     if root == "bst_tools" and rest:
-                        relative = path.relative_to(SOURCE).as_posix()
-                        if relative == "cas/aliases.py" and name in ALIAS_TARGETS:
+                        if name in SERVICES.get(relative, ()):
                             continue
-                        service = SERVICES.get(relative)
-                        if service and name.startswith(service):
+                        if name in LAZY_SERVICES.get(relative, ()) or (
+                            relative == "cas/aliases.py" and name in ALIAS_TARGETS
+                        ):
+                            assert node in lazy, (path, name)
                             continue
                         assert rest.split(".")[0] in permitted, (path, name)
 

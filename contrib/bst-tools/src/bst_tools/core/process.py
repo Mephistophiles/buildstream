@@ -13,18 +13,16 @@
 #
 """Bounded analyzer output and cancellable process groups, independent of Textual."""
 
-from contextlib import contextmanager
-from dataclasses import dataclass
 import os
 import signal
 import subprocess
-import threading
-import tempfile
 import sys
+import tempfile
+import threading
+from contextlib import contextmanager
+from dataclasses import dataclass
 
-
-class Cancelled(ValueError):
-    pass
+from .cancellation import Cancelled
 
 
 @dataclass

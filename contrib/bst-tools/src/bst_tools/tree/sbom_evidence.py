@@ -17,7 +17,7 @@ import re
 from collections import defaultdict
 
 from .link_script import correlate_inputs, match_dynamic, valid_directives
-from .sbom import coverage_counts, transform_graph
+from .sbom_report import coverage_counts, transform_graph
 
 
 def _check(condition, field):

@@ -20,12 +20,13 @@ from bst_tools.core.cli import positive_int
 from . import release_args
 from .build_history import check_history, read_history
 from .build_log import read_log
-from .cache_audit import audit
 from .cli_common import command, planning_arguments
 from .diff_cli import require_terminal, snapshots
-from .model import read_snapshot, snapshot_window
-from .review_bindings import attachments, binding_label, read_report as read_report
+from .review_analysis import ReviewSeries
+from .review_bindings import attachments, binding_label, read_report
 from .traversal import SCOPES
+
+__all__ = ("ReviewSeries", "attachments", "main", "read_report")
 
 
 def configure(parser):
@@ -70,45 +71,6 @@ def configure(parser):
         default=[],
         help="Compare local artifacts on demand (repeatable)",
     )
-
-
-class ReviewSeries:
-    """Retain the audit, loading only the comparison selected in the UI."""
-
-    def __init__(self, pairs, days, deps):
-        if any("-" in pair for pair in pairs):
-            raise ValueError("Interactive review needs snapshot and log files, not stdin")
-        paths, _ = snapshot_window([p for p, _ in pairs], days)
-        self.files = {str(p): self.stamp(p) for pair in pairs[-len(paths) :] for p in pair}
-        self.report = audit(pairs, days=days, deps=deps, limit=None)
-        self.runs = self.report["runs"]
-        self.check(self.files)
-        self.totals = {(r["element"], r["key"]): r for r in self.report["ranking"]}
-        self.jobs = [(i, j) for i, run in enumerate(self.runs, 1) for j in run["jobs"]]
-        self.jobs.sort(key=lambda pair: ("repeat" not in pair[1], -pair[1]["seconds"], pair[1]["element"], pair[0]))
-        self.selection = ("all" if self.jobs else "runs", "", 0, False)
-
-    @staticmethod
-    def stamp(path):
-        info = Path(path).stat()
-        return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns
-
-    def check(self, paths):
-        for path in paths:
-            if self.stamp(path) != self.files[path]:
-                raise ValueError(f"File changed since audit. Restart bst-review to reload {path}")
-
-    def load(self, before, after):
-        # Run numbers are one-based, as in bst-cache-audit JSON.
-        first, last = self.runs[before - 1], self.runs[after - 1]
-        paths = first["snapshot"], last["snapshot"], last["log"]
-        self.check((*paths, first["log"]))
-        old = read_snapshot(paths[0])
-        new = read_snapshot(paths[1]) if paths[1] != paths[0] else old
-        log = read_log(paths[2])
-        self.check((*paths, first["log"]))
-        labels = (f"#{before} {Path(paths[0]).name}", f"#{after} {Path(paths[1]).name}")
-        return old, new, log, labels
 
 
 def run(args):

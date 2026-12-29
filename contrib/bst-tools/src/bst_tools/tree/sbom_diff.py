@@ -20,8 +20,13 @@ from bst_tools.core.json_input import document
 from bst_tools.core.paths import normalize_path
 
 from .release_records import digest_size
-from .sbom import check_elf_header, check_provider, inventory_digest, inventory_entry
 from .sbom_evidence import validate_links
+from .sbom_report import (
+    check_elf_header,
+    check_provider,
+    inventory_digest,
+    inventory_entry,
+)
 
 IDENTITY = ("root", "consumer", "kind", "needed", "inherited_rpath")
 UNRESOLVED = {"missing", "ambiguous", "incompatible", "unsupported", "context-dependent"}

@@ -116,7 +116,7 @@ def test_portable_release(project, tmp_path):
     assert first["report"] == {**identity(raw), "binding": "generated", "format_version": 1}
     native = json.loads(raw)
     check("bst-sbom", native)
-    assert native["transport"] == first["transport"]
+    assert native == {**analyze(image), "transport": first["transport"]}
     assert native["files"][0]["sha256"] == identity(b"installed")["sha256"]
     assert native["files"][0]["size"] == len(b"installed")
     assert json.loads(cli("--report", "base", report_path, "--file", "/usr/bin/player").stdout)["images"][0]["matches"]
@@ -368,12 +368,14 @@ def test_closed_generated_inventory(project, tmp_path):
 
 
 def test_capture_changed_archive(project, tmp_path, monkeypatch):
-    def replace_after_scan(path):
-        result = analyze(path)
-        pack(path, mtime=99)
+    scan = release.Archive.scan
+
+    def replace_after_scan(archive, **options):
+        result = scan(archive, **options)
+        pack(archive.path, mtime=99)
         return result
 
-    monkeypatch.setattr(release, "analyze", replace_after_scan)
+    monkeypatch.setattr(release.Archive, "scan", replace_after_scan)
     with pytest.raises(ValueError, match="changed during capture"):
         export(project, tmp_path)
     assert not (tmp_path / "release").exists()

@@ -13,8 +13,9 @@
 #
 """Bounded, identity-checked artifact batches using the public bst show API."""
 
-from .index import digest_parts
-from bst_tools.core.process import Cancelled
+from bst_tools.core.cancellation import Cancelled
+
+from .digest import digest_parts
 
 BATCH_SIZE = 64
 ARGUMENT_BYTES = 24 * 1024
@@ -67,9 +68,9 @@ def load_artifacts(index, project, names, expected_keys=None):
     a long-running search cannot mask CAS garbage collection.
     """
     expected_keys = expected_keys or {}
-    for names in batches(names):
+    for batch in batches(names):
         index.check()
-        before, errors = identities(index, project, names)
+        before, errors = identities(index, project, batch)
         manifests, tree_errors = {}, {}
         for name, identity in before.items():
             try:
@@ -96,9 +97,9 @@ def load_artifacts(index, project, names, expected_keys=None):
             except (OSError, ValueError) as error:
                 errors[name] = str(error)
         after, after_errors = (
-            identities(index, project, [name for name in names if name in before]) if before else ({}, {})
+            identities(index, project, [name for name in batch if name in before]) if before else ({}, {})
         )
-        for name in names:
+        for name in batch:
             index.check()
             error = errors.get(name) or after_errors.get(name)
             identity = before.get(name)

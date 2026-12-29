@@ -19,20 +19,21 @@ from importlib.resources import files
 from .adapter import capture
 from .build_history import estimate, read_history
 from .build_timing import analyze_runs
-from .cache_audit import audit
+from .cache_analysis import audit
 from .diff import compare, has_changes
 from .explain import analyze as explain_keys
-from .headless import query_graph
+from .graph_query import query_graph
+from .graph_why import explain_why
 from .impact import compare_impact, consumers, has_impact, removal_impact, simulate
-from .lint import check as lint, policy
+from .lint_checks import check as lint
+from .lint_checks import policy
 from .lint_metrics import read_sizes
 from .model import Graph, read_snapshot, write_snapshot
-from .optimize import optimize
+from .optimization import optimize
 from .output_contracts import output_contracts, output_schema, validate_stream
 from .plan import plan
 from .semantic import SemanticDiff, has_semantic_changes
 from .trends import trends
-from .why import explain_why
 
 API_VERSION = 1
 

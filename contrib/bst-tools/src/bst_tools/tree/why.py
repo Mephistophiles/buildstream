@@ -14,96 +14,15 @@
 """Explain dependency membership with root-relative evidence."""
 
 import json
-from itertools import pairwise
 
 from bst_tools.core import cli
 
 from .adapter import capture
 from .cli_common import capture_limits, command
-from .input_diff import location
+from .graph_render import render_why as render
+from .graph_why import explain_why
 from .model import read_snapshot
-from .traversal import ROLES, SCOPES, path_to, walk
-
-
-def _view(graph, adjacency, root, element, scope):
-    edges = {}
-    parents = walk(adjacency, [root], scope, edges=edges)
-    path = path_to(parents, element, scope)
-    return {
-        "path": path,
-        "edges": [graph.edge_evidence(a, b) for a, b in pairwise(path)] if path else [],
-        "introducers": [graph.edge_evidence(a, element) for a in sorted(a for a, b in edges if b == element)],
-    }
-
-
-def explain_why(graph, element, *, targets=None, scope="all"):
-    if scope not in SCOPES:
-        raise ValueError(f"Unknown scope: {scope}")
-    roots = sorted(set(graph.targets if targets is None else targets))
-    if not roots:
-        raise ValueError("At least one target is required")
-    missing = (set(roots) | {element}) - graph.nodes.keys()
-    if missing:
-        raise ValueError("Absent from the loaded graph: " + ", ".join(sorted(missing)))
-    adjacency = graph.adjacency()
-    # Stop at the queried element. Consumers reachable only through it are
-    # cycle back-edges, not independent ways to introduce the dependency.
-    adjacency[element] = []
-    rows = []
-    for root in roots:
-        views = (
-            {}
-            if root == element
-            else {
-                role: _view(graph, adjacency, root, element, role) for role in (SCOPES if scope == "all" else (scope,))
-            }
-        )
-        rows.append(
-            {
-                "target": root,
-                "is_target": root == element,
-                "reachable": root == element or bool(views[scope]["path"]),
-                "roles": [role for role in ROLES if role in views and views[role]["path"]],
-                "scopes": views,
-            }
-        )
-    return {"format_version": 1, "query": "why", "element": element, "scope": scope, "targets": rows}
-
-
-def _describe(edge):
-    origin = edge["origin"]
-    suffix = "  " + location(origin) if origin else ""
-    return f"{edge['from']} -> {edge['to']} [{'/'.join(edge['types'])}]{suffix}"
-
-
-def render(report):
-    lines = [report["element"]]
-    for row in report["targets"]:
-        lines.append("\n" + row["target"])
-        if row["is_target"]:
-            lines.append("  Selected target")
-            continue
-        if not row["reachable"]:
-            lines.append("  Unreachable in the selected scope")
-            continue
-        roles = row["roles"]
-        lines.append("  " + (" / ".join("@" + r for r in roles) or "Full graph only"))
-        seen = {}
-        for role, view in row["scopes"].items():
-            if view["path"]:
-                # Combine views only when all their evidence is identical.
-                key = tuple(view["path"]), tuple(e["from"] for e in view["introducers"])
-                seen.setdefault(key, []).append(role)
-        for group in seen.values():
-            view = row["scopes"][group[0]]
-            labels = ["Full graph" if r == "all" else "@" + r for r in group]
-            lines.append("  Shortest path (" + ", ".join(labels) + ")")
-            lines.extend("    " + _describe(edge) for edge in view["edges"])
-            others = [edge for edge in view["introducers"] if edge != view["edges"][-1]]
-            if others:
-                lines.append("  Also introduced by")
-                lines.extend("    " + _describe(edge) for edge in others)
-    return "\n".join(lines)
+from .traversal import SCOPES
 
 
 def configure(parser):
