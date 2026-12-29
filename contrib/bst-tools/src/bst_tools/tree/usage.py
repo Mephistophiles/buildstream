@@ -13,17 +13,21 @@
 #
 """Review staged providers against one build journal, keeping attempts isolated."""
 
-from collections import defaultdict
+from collections import defaultdict, deque
 
+from .keygraph import members
 from .trace import DEFAULT_LIMIT, replay, sandbox_path
-from .traversal import path_to, walk
+from .traversal import components
 
 
-class _Staging:
-    """Record conflicts and the ordered staging history of the requested path."""
+class _Evidence:
+    """Accumulate whole-attempt evidence before filtering individual witnesses."""
 
-    def __init__(self, filename):
+    def __init__(self, filename, provider, only_unobserved):
         self.filename = filename
+        self.provider = provider
+        self.only_unobserved = only_unobserved
+        self.observed = defaultdict(set)
         self.matches = defaultdict(set)
         self.history = defaultdict(list)
         self.uncertain = defaultdict(lambda: defaultdict(set))
@@ -46,50 +50,113 @@ class _Staging:
             self.uncertain[index][provider].add("overlapping-path")
             self.uncertain[index][first.element].add("overlapping-path")
 
+    def keep_input(self, item, event):
+        index = item["attempt"]
+        provider = event["provider"]
+        if provider is not None:
+            if event["operation"] in ("execve", "openat", "read", "pread64"):
+                self.observed[index].add(provider)
+            else:
+                self.uncertain[index][provider].add("metadata-probe")
+        if self.filename is not None and event["path"] != self.filename:
+            return False
+        # Ambiguities belong to the attempt. An attributed input implies
+        # observed or uncertain status, so it cannot appear in an unobserved row.
+        return provider is None or (not self.only_unobserved and (self.provider is None or self.provider == provider))
+
+
+def _runtime_graph(adjacency, roots):
+    """Index the reachable runtime graph and keep a BFS forest for witnesses."""
+    index = {}
+    parents, forward, reverse = [], [], []
+
+    def discover(name, parent):
+        index[name] = len(index)
+        parents.append(parent)
+        forward.append([])
+        reverse.append([])
+        pending.append(name)
+
+    # Finish each root in declaration order. An earlier root already covers
+    # every descendant of a visited node, even when a later route is shorter.
+    pending = deque()
+    for root in roots:
+        if root in index:
+            continue
+        discover(root, None)
+        while pending:
+            name = pending.popleft()
+            parent = index[name]
+            for child, kinds in adjacency[name]:
+                if "run" not in kinds:
+                    continue
+                if child not in index:
+                    discover(child, parent)
+                forward[parent].append(index[child])
+                reverse[index[child]].append(parent)
+    return list(index), parents, forward, reverse
+
 
 def _routes(adjacency, consumer, staged):
     """One example path and every direct build root for each staged provider."""
     roles = {}
-    paths = {}
-    roots = defaultdict(list)
     if adjacency is not None:
-        for root, kinds in adjacency[consumer]:
-            if "build" not in kinds:
+        roles = {root: sorted(kinds) for root, kinds in adjacency[consumer] if "build" in kinds}
+    paths = {root: [consumer, root] for root in roles}
+    roots = defaultdict(list)
+    if not staged or not roles:
+        return roles, paths, roots
+
+    ordered = list(roles)
+    positions = {root: i for i, root in enumerate(ordered)}
+    names, parents, forward, reverse = _runtime_graph(adjacency, ordered)
+    component, groups = components(forward, reverse)
+    masks = [0] * len(groups)
+    # Components are in topological order. All members of a cycle inherit
+    # the same roots, including direct build inputs inside the cycle.
+    for number, group in enumerate(groups):
+        mask = masks[number]
+        masks[number] = 0
+        for node in group:
+            name = names[node]
+            if name in positions:
+                mask |= 1 << positions[name]
+        for node in group:
+            for child in forward[node]:
+                target = component[child]
+                if target != number:
+                    masks[target] |= mask
+            name = names[node]
+            if name not in staged:
                 continue
-            roles[root] = sorted(kinds)
-            paths[root] = [consumer, root]
-            if not staged:
-                continue
-            parents = walk(adjacency, [root], "run")
-            for name, _ in parents:
-                if name in staged:
-                    roots[name].append(root)
-                    if name not in paths:
-                        paths[name] = [consumer, *path_to(parents, name, "run")]
+            roots[name] = members(mask, ordered)
+            if name not in paths:
+                path = []
+                current = node
+                while current is not None:
+                    path.append(names[current])
+                    current = parents[current]
+                paths[name] = [consumer, *reversed(path)]
     return roles, paths, roots
 
 
-def _dependencies(item, adjacency, uncertain, exit_code):
+def _dependencies(item, adjacency, evidence, exit_code):
+    uncertain = evidence.uncertain[item["attempt"]]
+    observed = evidence.observed[item["attempt"]]
     staged = item["staged"]
     providers = set(staged) | set(item.get("integrations", ()))
     for name in item.get("integrations", ()):
         uncertain[name].add("integration-command")
     roles, paths, roots = _routes(adjacency, item["element"], providers)
     inputs = defaultdict(list)
-    observed = set()
     files = defaultdict(list)
     for event in item.get("file_events", ()):
         if event["provider"] is not None:
             files[event["provider"]].append(event)
-            if event["operation"] in ("read", "pread64"):
-                observed.add(event["provider"])
-            else:
-                uncertain[event["provider"]].add("metadata-probe")
     supplies = defaultdict(list)
     for event in item["inputs"]:
         if event["provider"] is not None:
             inputs[event["provider"]].append(event)
-            observed.add(event["provider"])
 
     # Work with the entire attempt before applying any display filters.
     for name in sorted(providers):
@@ -152,8 +219,16 @@ def analyze(
     """Return evidence about staged files. No trace v1 absence proves dispensability."""
     if filename is not None:
         filename = sandbox_path(filename)
-    staging = _Staging(filename)
-    report = replay(stream, graph=graph, element=consumer, elements=consumers, limit=limit, on_stage=staging.stage)
+    evidence = _Evidence(filename, provider, only_unobserved)
+    report = replay(
+        stream,
+        graph=graph,
+        element=consumer,
+        elements=consumers,
+        limit=limit,
+        on_stage=evidence.stage,
+        keep_input=evidence.keep_input,
+    )
     if graph is not None and graph.metadata.get("strict") is not True:
         raise ValueError("Use a strict snapshot for usage analysis")
     adjacency = graph.adjacency() if graph is not None else None
@@ -168,31 +243,20 @@ def analyze(
     for item in report["attempts"]:
         index = item["attempt"]
         rows = []
-        for row in _dependencies(item, adjacency, staging.uncertain[index], report["exit_code"]):
+        for row in _dependencies(item, adjacency, evidence, report["exit_code"]):
             if provider is not None and row["provider"] != provider:
                 continue
             if only_unobserved and row["status"] != "unobserved":
                 continue
-            if filename is not None:
-                if row["provider"] not in staging.matches[index]:
-                    continue
-                for field in ("inputs", "file_events"):
-                    row[field] = [event for event in row[field] if event["path"] == filename]
+            if filename is not None and row["provider"] not in evidence.matches[index]:
+                continue
             rows.append(row)
         if filename is not None:
-            item["staged_owners"] = staging.history[index]
+            item["staged_owners"] = evidence.history[index]
         item["action_count"] = len(item["actions"])
         item["dependencies"] = rows
-        item["ambiguous"] = [
-            event
-            for event in item.pop("inputs")
-            if event["provider"] is None and (filename is None or filename == event["path"])
-        ]
-        item["ambiguous_files"] = [
-            event
-            for event in item.pop("file_events", [])
-            if event["provider"] is None and (filename is None or filename == event["path"])
-        ]
+        item["ambiguous"] = [event for event in item.pop("inputs") if event["provider"] is None]
+        item["ambiguous_files"] = [event for event in item.pop("file_events", []) if event["provider"] is None]
         for field in ("staged", "actions", "requests"):
             del item[field]
     return report
@@ -216,7 +280,9 @@ def render(report):
         gaps = ", ".join(item["gaps"]) or "selected syscalls only"
         lines.append(f"#{item['attempt']} {item['element']}   {item['status']}   coverage {item['coverage']} ({gaps})")
         for stage in item.get("staged_owners", ()):
-            lines.append(f"  staged after action {stage['after_action']}   {stage['provider']}   {stage['artifact']!r}")
+            lines.append(
+                f"  staged after action {stage['after_action']}   {stage['provider']}   {stage['artifact']!r}"
+            )
         for row in item["dependencies"]:
             role = "+".join(row["roles"]) or ("transitive" if row["path"] else "staged")
             reasons = ", ".join(row["reasons"])

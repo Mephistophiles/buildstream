@@ -292,3 +292,66 @@ check work counts and report equality independently of wall time.
 ## Saved SBOM reports
 
 [Direct, cold and warm queries](sbom-index.md) for 1, 10 and 100 images.
+
+## Usage analysis
+
+Run the [usage benchmark](usage.py) with the base installation from the
+repository root. It uses generated graphs and a temporary journal.
+
+```sh
+python3 contrib/bst-tools/benchmarks/usage.py
+```
+
+These measurements use CPython 3.12.16 on Linux. Both revisions ran the
+same script in a fresh process. The baseline is [P35](https://github.com/Mephistophiles/buildstream/commit/506e3c43854395f7bc4bd7742fb2367afaa4c4f1).
+Each output line is a JSON object. Elapsed time is informational.
+
+### Shared runtime chain
+
+One consumer has N direct build inputs. Each input depends at runtime on
+the first of N libraries in a chain. A visit counts a lookup of a node's
+original adjacency list in `_routes`. The count excludes passes over the
+local integer graph for cycle detection and root propagation. It is the
+same whether the last library alone or every library was staged.
+
+| Inputs | Nodes | Edges | Visits before | Visits after |
+| ---: | ---: | ---: | ---: | ---: |
+| 250 | 501 | 749 | 62,751 | 501 |
+| 500 | 1,001 | 1,499 | 250,501 | 1,001 |
+| 1,000 | 2,001 | 2,999 | 1,001,001 | 2,001 |
+
+The following counts are identical on both revisions. Path entries count
+element names in returned example paths, including the direct paths.
+Root entries count names across the staged providers' `build_roots` lists.
+Each component propagates a bitset whose width depends on the number of
+inputs. The evidence itself can still grow quadratically.
+
+| Inputs | Last library, path entries | Last library, root entries | All libraries, path entries | All libraries, root entries |
+| ---: | ---: | ---: | ---: | ---: |
+| 250 | 752 | 250 | 32,375 | 62,500 |
+| 500 | 1,502 | 500 | 127,250 | 250,000 |
+| 1,000 | 3,002 | 1,000 | 504,500 | 1,000,000 |
+
+### Filtered journals
+
+Every case returns one selected input and 842 bytes of compact JSON
+including the final newline. The consumer case adds repeated opens in
+another concurrent attempt. The provider case adds repeated opens of a
+different provider's file in the selected attempt. The number of distinct
+staged paths stays fixed. Peaks are bytes of Python allocations measured
+by `tracemalloc` around `analyze`, excluding journal generation and result
+serialization. Interpreter caches can affect small peaks.
+
+| Filter | Unrelated events | Journal bytes | Peak before | Peak after |
+| --- | ---: | ---: | ---: | ---: |
+| Consumer | 0 | 1,394 | 16,776 | 17,042 |
+| Consumer | 10,000 | 891,394 | 3,444,078 | 859,400 |
+| Consumer | 100,000 | 8,901,394 | 30,263,423 | 853,726 |
+| Provider | 0 | 984 | 13,110 | 13,677 |
+| Provider | 10,000 | 770,984 | 3,011,424 | 23,301 |
+| Provider | 100,000 | 7,700,984 | 29,463,314 | 22,425 |
+
+Memory still depends on attempt IDs, active path ownership, retained
+actions and evidence. The [regression tests](../tests/tree/test_usage_scaling.py)
+check that hidden observations can be released before an attempt ends
+and compare filtered replay with the full report and validation errors.

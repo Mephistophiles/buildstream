@@ -17,9 +17,11 @@ import json
 import re
 import threading
 from collections import Counter
+from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 
-from bst_tools.core.json_input import Budget, records as json_records
+from bst_tools.core.json_input import Budget
+from bst_tools.core.json_input import records as json_records
 from bst_tools.core.ownership import Owner, PathOwners
 
 LIVE_BST_VERSION = "2.8.2"
@@ -118,6 +120,7 @@ def _attempt(row):
         "status": status,
         "digest": _text(row["digest"]) if row.get("digest") is not None else None,
         "unresolved": 0,
+        "coverage": "unknown",
         "requests": [],
         "actions": [],
         "staged": Counter(),
@@ -126,75 +129,99 @@ def _attempt(row):
     }
 
 
-def _update(item, owners, row, graph=None, on_stage=None):
+@dataclass(slots=True)
+class _Active:
+    """Validation state lives until finish, even for attempts without an output row."""
+
+    item: dict | None
+    owners: PathOwners = field(default_factory=PathOwners)
+    action: int = 0
+    mode: str | None = None
+
+
+def _update(state, row, graph, on_stage, keep_input):
+    item = state.item
     kind = row["kind"]
-    if item["status"] != "started":
-        raise ValueError("Event after closed trace attempt")
     if kind == "stage":
         provider = _text(row.get("provider"))
         artifact = _text(row.get("artifact"))
-        if graph is not None:
+        if item is not None and graph is not None:
             _check_snapshot(graph, {"element": provider, "key": artifact.rsplit("/", 1)[-1]})
         paths = row.get("paths")
         if not isinstance(paths, list):
             raise ValueError("Invalid stage paths")
-        item["staged"][provider] += len(paths)
+        if item is not None:
+            item["staged"][provider] += len(paths)
         candidate = Owner(provider, artifact)
         for path in paths:
             path = sandbox_path(path)
-            first = owners.add(path, candidate)
-            if on_stage is not None:
+            first = state.owners.add(path, candidate)
+            if item is not None and on_stage is not None:
                 on_stage(item, path, candidate, first)
     elif kind == "request":
-        item["requests"].append(_text(row.get("executable")))
-        if row.get("integration") is not None:
-            item.setdefault("integrations", []).append(_text(row["integration"]))
+        executable = _text(row.get("executable"))
+        integration = _text(row["integration"]) if row.get("integration") is not None else None
+        if item is not None:
+            item["requests"].append(executable)
+            if integration is not None:
+                item.setdefault("integrations", []).append(integration)
     elif kind == "action":
         action = _number(row.get("action"))
-        if action != len(item["actions"]) + 1:
+        if action != state.action + 1:
             raise ValueError("Unexpected trace action sequence")
         mode = _choice(row.get("mode"), ("hooks", "syscalls", "remote", "unavailable"))
-        item["actions"].append({"action": action, "mode": mode, "command_digest": _text(row.get("command_digest"))})
+        record = {"action": action, "mode": mode, "command_digest": _text(row.get("command_digest"))}
         if "tracer" in row:
             if mode != "syscalls":
                 raise ValueError("Tracer without local syscall action")
-            item["actions"][-1]["tracer"] = _choice(row["tracer"], ("host", "sandbox", "bundled"))
-        if mode != "syscalls":
-            item["gaps"].append(mode)
+            record["tracer"] = _choice(row["tracer"], ("host", "sandbox", "bundled"))
+        state.action, state.mode = action, mode
+        if item is not None:
+            item["actions"].append(record)
+            if mode != "syscalls":
+                item["gaps"].append(mode)
     elif kind == "input":
         action = _number(row.get("action"))
-        if not action or action != len(item["actions"]) or item["actions"][-1]["mode"] != "syscalls":
+        if not action or action != state.action or state.mode != "syscalls":
             raise ValueError("Observation without matching local trace action")
         path = sandbox_path(row.get("path"))
         try:
-            owner = owners.unique(path)
+            owner = state.owners.unique(path)
         except KeyError:
             raise ValueError("Observation without a stage record") from None
-        provider, artifact = (owner.element, owner.artifact) if owner else (None, None)
         operation = _choice(row.get("operation"), ("execve", "openat", *FILE_OPERATIONS))
-        events = item.setdefault("file_events", []) if operation in FILE_OPERATIONS else item["inputs"]
-        events.append(
-            {"action": action, "operation": operation, "path": path, "provider": provider, "artifact": artifact}
-        )
+        if item is not None:
+            item["coverage"] = "partial"
+            provider, artifact = (owner.element, owner.artifact) if owner else (None, None)
+            event = {
+                "action": action,
+                "operation": operation,
+                "path": path,
+                "provider": provider,
+                "artifact": artifact,
+            }
+            if keep_input is None or keep_input(item, event):
+                events = item.setdefault("file_events", []) if operation in FILE_OPERATIONS else item["inputs"]
+                events.append(event)
     elif kind == "gap":
         reason = _text(row.get("reason"))
-        item["gaps"].append(reason)
-        if reason == "unresolved-syscalls":
-            item["unresolved"] += _number(row.get("count"))
+        count = _number(row.get("count")) if reason == "unresolved-syscalls" else 0
+        if item is not None:
+            item["gaps"].append(reason)
+            item["unresolved"] += count
     elif kind == "finish":
-        item["status"] = _choice(row.get("status"), ("success", "failed"))
-        if row.get("digest") is not None:
-            item["digest"] = _text(row["digest"])
-        owners.clear()
+        status = _choice(row.get("status"), ("success", "failed"))
+        digest = _text(row["digest"]) if row.get("digest") is not None else None
+        if item is not None:
+            item["status"] = status
+            if digest is not None:
+                item["digest"] = digest
     else:
         raise ValueError(f"Unknown trace event {kind!r}")
 
 
-def replay(stream, *, limit=DEFAULT_LIMIT, element=None, graph=None, on_stage=None, elements=None):
-    def selected_attempt(item):
-        name = item["element"]
-        return (not element or name == element) and (elements is None or name in elements)
-
+def replay(stream, *, limit=DEFAULT_LIMIT, element=None, graph=None, on_stage=None, elements=None, keep_input=None):
+    """Validate all records. Optional input retention runs after ownership and coverage checks."""
     rows = records(stream, limit)
     header = next(rows, {})
     if header.get("kind") != "run" or _number(header.get("format_version")) != 1:
@@ -206,8 +233,9 @@ def replay(stream, *, limit=DEFAULT_LIMIT, element=None, graph=None, on_stage=No
     if not isinstance(targets, list) or not targets:
         raise ValueError("Missing trace targets")
     targets = [_text(target) for target in targets]
-    attempts = {}
-    owners = {}
+    seen = set()
+    active = {}
+    selected = []
     dropped = exit_code = None
     for row in rows:
         kind = row["kind"]
@@ -222,24 +250,28 @@ def replay(stream, *, limit=DEFAULT_LIMIT, element=None, graph=None, on_stage=No
                 raise ValueError("File evidence requires the file-access observer")
             index = _number(row.get("attempt"))
             if kind == "attempt":
-                if index in attempts:
+                if index in seen:
                     raise ValueError("Duplicate trace attempt")
-                item = attempts[index] = _attempt(row)
-                if selected_attempt(item):
+                seen.add(index)
+                item = _attempt(row)
+                name = item["element"]
+                matches = (not element or name == element) and (elements is None or name in elements)
+                if matches:
                     _check_snapshot(graph, item)
-                owners[index] = PathOwners()
-            elif index not in attempts:
+                    selected.append(item)
+                if item["status"] == "started":
+                    active[index] = _Active(item if matches else None)
+            elif index not in seen:
                 raise ValueError("Trace event without attempt")
+            elif index not in active:
+                raise ValueError("Event after closed trace attempt")
             else:
-                item = attempts[index]
-                matches = selected_attempt(item)
-                _update(item, owners[index], row, graph if matches else None, on_stage if matches else None)
+                _update(active[index], row, graph, on_stage, keep_input)
+                if kind == "finish":
+                    del active[index]
     if exit_code is None or (exit_code == 0 and dropped is None):
         raise ValueError("Incomplete trace, missing build exit status or statistics")
-    selected = []
-    for item in attempts.values():
-        if not selected_attempt(item):
-            continue
+    for item in selected:
         if item["status"] == "started":
             item["status"] = "unfinished"
         if item["status"] in ("failed", "unfinished"):
@@ -248,9 +280,7 @@ def replay(stream, *, limit=DEFAULT_LIMIT, element=None, graph=None, on_stage=No
             item["gaps"].append("event-loss")
         if not item["actions"] and item["status"] == "success":
             item["gaps"].append("no-actions")
-        item["coverage"] = "partial" if item["inputs"] or item.get("file_events") else "unknown"
         item["gaps"] = sorted(set(item["gaps"]))
-        selected.append(item)
     if element and not selected:
         raise ValueError(f"No recorded attempt for {element}")
     return {

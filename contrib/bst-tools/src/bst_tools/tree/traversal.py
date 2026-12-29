@@ -115,7 +115,7 @@ def alternatives(adjacency, parent, role, *, positions=None):
 
 
 def components(forward, reverse):
-    """Strongly connected components of a directed graph indexed by integer node IDs."""
+    """Strongly connected components in source-to-sink order for integer node IDs."""
     count = len(forward)
     # Iterative Kosaraju: snapshots may contain cycles and deep chains.
     visited, finished = set(), []

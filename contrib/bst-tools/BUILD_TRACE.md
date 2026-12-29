@@ -222,8 +222,20 @@ provider filters. Staging alone never constitutes an observed input.
 Only successful runs with a consumer key, local syscall evidence attributed
 to at least one provider, and no loss or unsupported actions can produce
 `unobserved` rows. Unresolved syscall lines still leave coverage partial.
-A snapshot supplies paths, never evidence of a file access. Each direct build
-input is checked against its runtime closure before applying display filters.
+A snapshot supplies paths, never evidence of a file access. For each
+attempt, usage analysis visits the runtime graph shared by the direct
+build inputs. It groups cycles and propagates the set of supplying inputs
+through those groups. Direct dependencies keep their direct path. Other
+providers keep a shortest path from the first reaching input in sorted
+order, even if a later input has a shorter path.
+
+Replay validates the entire journal. An excluded attempt keeps its current
+action and staged owners until it closes. Attempt IDs remain available
+for duplicate detection. Snapshot keys are checked for selected attempts
+and their staged providers. Within those attempts, hidden inputs still
+affect coverage, provider status and uncertainty. Only matching witnesses
+are retained for display, along with any required ambiguous observations
+and staging history. See the [usage measurements](benchmarks/README.md#usage-analysis).
 
 [Trace review](README.md#simulating-unobserved-build-roles) in `bst-impact`
 and `bst-optimize` reuses the same evidence for read-only simulations.

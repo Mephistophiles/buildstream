@@ -1,7 +1,7 @@
 # BuildStream tools roadmap
 
 The [P24 architecture audit](ARCHITECTURE.md) covered the 32 commands available then.
-P25–P35 are complete. The tools now show **which repositories and releases consume an
+P25–P36 are complete. The tools now show **which repositories and releases consume an
 output, where its bytes survive, and what evidence supports each hop**.
 Start with the [three-image exercise](docs/sbom.md#three-image-exercise).
 Continue with the [cross-repository release exercise](docs/release-scope.md)
@@ -20,8 +20,8 @@ correctness of CI decisions before optimizing large graphs and journals.
 | --- | --- | --- |
 | P34 | Explain missing file evidence and check the output of traced attempts | Complete |
 | P35 | Separate graph queries from saved declarations | Complete |
-| P36 | Bound repeated traversal and filtered trace retention | Next |
-| P37 | Separate SBOM command modes and exercise cross-repository CI | Planned |
+| P36 | Bound repeated traversal and filtered trace retention | Complete |
+| P37 | Separate SBOM command modes and exercise cross-repository CI | Next |
 
 ## P34 — Check evidence for each destination and build attempt
 
@@ -62,15 +62,20 @@ test](tests/core/headless_smoke.py) also replays across snapshots offline.
 
 ## P36 — Reduce repeated work in usage analysis
 
-- [ ] Propagate direct build roots through shared runtime components.
-  Keep one example path, all supplying roots and deterministic output.
-- [ ] Validate filtered attempts without retaining irrelevant event lists.
-  Preserve ownership checks, retry isolation, loss accounting and footer checks.
+- [x] Propagate direct build roots through shared runtime components.
+  Preserve the ordered supplier list and the example path from the
+  first reaching root. Keep direct paths for direct inputs.
+- [x] Validate filtered attempts without retaining their event lists.
+  Preserve ownership checks, retry isolation, loss accounting and footer
+  checks. Count hidden observations when deciding provider status.
 
-**Exit test.** Compare results and errors with full replay. Count visits
-for 250, 500 and 1,000 direct build inputs sharing one runtime chain.
-Measure peak memory with one selected event and up to 100,000 unrelated
-input events. Track both graph size and the size of the returned evidence.
+**Exit test.** [Regression tests](tests/tree/test_usage_scaling.py)
+compare routes with independent per-root walks and check filtered results
+and errors against full replay. The [benchmark](benchmarks/README.md#usage-analysis)
+covers 250, 500 and 1,000 shared inputs and 100,000 unrelated events.
+At 1,000 inputs, adjacency lookups fell from 1,001,001 to 2,001.
+Returning every supplier for every staged library still takes space
+proportional to the evidence.
 
 ## P37 — Separate SBOM modes and test the complete release workflow
 
