@@ -2,7 +2,8 @@
 
 The [P37 architecture audit](ARCHITECTURE.md) covers the 33 commands and
 explains the [seven stages after P37](#next-stages).
-P25–P44 are complete. The tools now show **which repositories and releases consume an
+P25–P44 are complete. [P45](#p45) will check Linux tracing permissions before the build.
+The tools now show **which repositories and releases consume an
 output, where its bytes survive, and what evidence supports each hop**.
 Start with the [three-image exercise](docs/sbom.md#three-image-exercise).
 Continue with the [cross-repository release exercise](docs/release-scope.md)
@@ -26,6 +27,7 @@ independent checks of required product paths.
 | [P42](#p42) | Independent checks for required release destinations | P37 | Complete |
 | [P43](#p43) | Compiler and snapshot changes in release reviews | P37 | Complete |
 | [P44](#p44) | Shared scope rules and bounded live path queries | P35, P36 | Complete |
+| [P45](#p45) | Linux trace diagnostics and preflight checks | P39, P40 | Planned |
 
 These stages preserve the base wheel, API v1 readers and deterministic
 offline operation.
@@ -192,6 +194,34 @@ returns 1,000 shortest paths with 1,999 indexed edges and 1,001 route
 entries. Doubling the fixture gives 3,999 edges and 2,001 entries. Both
 adapters recover `A → B → A → C` in build scope. The [P36 benchmark](benchmarks/usage.py)
 retains its visit and output counts.
+
+<a id="p45"></a>
+
+## P45 — Check Linux tracing permissions before the build
+
+A local build failed across multiple elements when `strace` reported
+`PTRACE_TRACEME: Operation not permitted`. The kernel logged a Yama denial
+at `kernel.yama.ptrace_scope=2`. The same build progressed at scope 1.
+
+- [ ] Extend [bst-doctor](src/bst_tools/tree/doctor_probe.py) to report Yama
+  scope, the selected BuildBox runner and version, and the tracer's effective
+  `CAP_SYS_PTRACE` in the tracee's user namespace. Mark unavailable evidence
+  as unknown. An `EPERM` alone cannot distinguish Yama, AppArmor or seccomp.
+- [ ] Before [bst-trace](src/bst_tools/tree/trace_backend.py) starts a local
+  traced build, run a disposable command with the selected tracer through
+  the same BuildBox and bubblewrap configuration. Verify a file event.
+  On denial, report one actionable diagnostic before scheduling elements.
+  Keep ordinary builds available and mark missing trace coverage explicitly.
+- [ ] Investigate tracing at scope 2 with privileges confined to the tracer.
+  A direct bubblewrap `--cap-add` test also granted the capability to the
+  child. Verify what the runner accepts and test inheritance through exec.
+  Never change host sysctls automatically or grant build scripts extra rights.
+
+**Exit test.** On a Linux worker, exercise scope 1 and scope 2 with a real
+local runner. Verify that a denied probe runs no project commands and
+produces no false unused-dependency findings. Accept a scope 2 solution
+only if events are captured, the build shell and its children lack
+`CAP_SYS_PTRACE`, and the host policy stays unchanged.
 
 ## Priorities after the P33 audit
 
