@@ -343,3 +343,53 @@ async def test_review_cancel_analyzer_reaps_process_and_removes_copies(tmp_path,
         assert process.poll() is not None and process.returncode != 0
         assert not screen.session.root.exists() and screen.cancelled.is_set()
         assert app.screen is not screen
+
+
+def test_check_both_provider_identities(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
+    monkeypatch.setattr(sys.stdout, "isatty", lambda: True)
+    monkeypatch.setattr(ReviewApp, "run", lambda app: 0)
+    files = []
+    for graph, side in zip(pair(), ("before", "after")):
+        path = tmp_path / side
+        write_snapshot(graph, path)
+        files.append(str(path))
+    path = tmp_path / "diff.json"
+    args = [*files, "--artifact-report", "app.bst", str(path)]
+    data = report()
+    data["providers"] = [{"source": "cas", "element": "app.bst", "key": k * 64} for k in ("a", "b")]
+    path.write_text(json.dumps(data))
+    assert main(args) == 0
+    for side in (0, 1):
+        for key in ("element", "key"):
+            row = data["providers"][side]
+            original = row[key]
+            row[key] = "mismatch"
+            path.write_text(json.dumps(data))
+            assert main(args) == 2
+            assert "mismatch" in capsys.readouterr().err
+            row[key] = original
+
+
+async def test_release_review_uses_cli_witnesses(tmp_path, monkeypatch, capsys):
+    from bst_tools.tree.review_releases import ReleaseApp
+    from .test_release_compare import arguments, collection, run
+
+    before = collection(tmp_path / "a")
+    after = collection(tmp_path / "b")
+    after[1].pop()
+    args = arguments(before, after)
+    result = run(capsys, args)
+    apps = []
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
+    monkeypatch.setattr(sys.stdout, "isatty", lambda: True)
+    monkeypatch.setattr(ReleaseApp, "run", lambda app: apps.append(app))
+    assert main(args) == 0
+    (app,) = apps
+    assert app.report == result
+    async with app.run_test(size=(110, 30)) as pilot:
+        await pilot.pause()
+        assert "verified import sdk:dep" in detail(app)
+        assert "missing-evidence" in detail(app)
+        await pilot.press("g")
+        assert "missing-repository" in detail(app)

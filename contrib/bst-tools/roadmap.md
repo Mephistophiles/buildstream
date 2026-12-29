@@ -211,18 +211,20 @@ the index from saved bundles reproduces the same answers.
 
 ## P32 — Review and gate release changes
 
-- [ ] Compare like-for-like release scopes. Distinguish new consumers,
+- [x] Compare like-for-like release scopes. Distinguish new consumers,
   removals, relocated files, provider changes, provenance changes with
   identical bytes, and lost coverage. Show old and new witnesses.
-- [ ] Add offline paths and producer verification to `bst-review`. Check
+- [x] Add offline paths and producer verification to `bst-review`. Check
   existing artifact attachments against available before/after identities.
   Label manual associations. Share traversal and result data with the CLI.
-- [ ] Add opt-in CI policies for new confirmed inclusions, forbidden
+- [x] Add opt-in CI policies for new confirmed inclusions, forbidden
   providers and missing evidence. Keep existing ELF `--baseline --check`
   semantics. Export references back to native records alongside SPDX.
 
+See the [offline review and CI example](docs/release-review.md).
+
 **Exit test.** A previously reported consumer disappears from collection.
-Review shows missing evidence, never a resolved violation. Proposed CI
+Review shows missing evidence, never a resolved violation. CI
 statuses are 0 for valid policy success, 1 for a confirmed policy finding
 and 2 for invalid or required-but-incomplete evidence. Test multiple
 architectures, profile drift, reordered input and the same bytes from a new producer.

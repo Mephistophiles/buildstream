@@ -1096,7 +1096,7 @@
       }
     },
     "bst-sbom-v1": {
-      "oneOf": [{"$ref": "#/$defs/sbomInventory"}, {"$ref": "#/$defs/sbomSearch"}, {"$ref": "#/$defs/sbomRelease"}, {"$ref": "#/$defs/sbomContainment"}, {"$ref": "#/$defs/sbomReleaseScope"}, {"$ref": "#/$defs/sbomReleaseSearch"}]
+      "oneOf": [{"$ref": "#/$defs/sbomInventory"}, {"$ref": "#/$defs/sbomSearch"}, {"$ref": "#/$defs/sbomRelease"}, {"$ref": "#/$defs/sbomContainment"}, {"$ref": "#/$defs/sbomReleaseScope"}, {"$ref": "#/$defs/sbomReleaseSearch"}, {"$ref": "#/$defs/sbomReleaseComparison"}]
     },
     "archiveKey": {"type": "string", "pattern": "^[a-f0-9]{64}:[0-9]+$"},
     "archiveNode": {
@@ -1349,6 +1349,7 @@
       "type": "object", "additionalProperties": false,
       "required": ["manifest", "source_path", "member", "history", "survival", "controls"],
       "properties": {
+        "profiles": {"type": "object", "propertyNames": {"$ref": "#/$defs/scopeId"}, "additionalProperties": {"type": ["object", "null"]}},
         "manifest": {"$ref": "#/$defs/releaseBytes"},
         "source_path": {"type": ["string", "null"]}, "member": {"type": ["string", "null"]},
         "history": {"type": "array", "items": {
@@ -1405,6 +1406,58 @@
         {"required": ["input"], "properties": {"relations": {"contains": {"const": "declared"}}}},
         {"required": ["path", "evidence", "verified_input"], "properties": {"relations": {"const": ["contained"]}}}
       ]
+    },
+    "releaseWitness": {
+      "type": ["object", "null"], "additionalProperties": false,
+      "required": ["file", "sha256", "routes"],
+      "properties": {
+        "file": {"type": "string", "pattern": "^/"}, "sha256": {"$ref": "#/$defs/sha256"},
+        "routes": {"type": "array", "minItems": 1, "items": {
+          "type": "object", "additionalProperties": false, "required": ["match", "path", "verified"],
+          "properties": {
+            "match": {"type": "integer", "minimum": 0}, "path": {"type": "integer", "minimum": 0},
+            "verified": {"type": "boolean"}
+          }
+        }}
+      }
+    },
+    "sbomReleaseComparison": {
+      "type": "object", "additionalProperties": false,
+      "required": ["format_version", "query", "selector", "before", "after", "changes", "coverage", "policy"],
+      "properties": {
+        "format_version": {"const": 1}, "query": {"const": "sbom-release-comparison"},
+        "selector": {"type": "object", "minProperties": 1, "maxProperties": 1,
+          "propertyNames": {"enum": ["output", "from_release", "element", "digest"]}, "additionalProperties": {"type": "string"}},
+        "before": {"$ref": "#/$defs/sbomReleaseSearch"}, "after": {"$ref": "#/$defs/sbomReleaseSearch"},
+        "changes": {"type": "array", "items": {
+          "type": "object", "required": ["output", "changes", "before", "after"], "additionalProperties": false,
+          "properties": {
+            "output": {"$ref": "#/$defs/scopeId"},
+            "changes": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {
+              "enum": ["new-consumer", "new-file", "removed", "relocated", "content-changed", "provider-changed",
+                       "provenance-changed", "missing-evidence", "verification-added", "unchanged"]
+            }},
+            "before": {"$ref": "#/$defs/releaseWitness"}, "after": {"$ref": "#/$defs/releaseWitness"}
+          }
+        }},
+        "coverage": {"type": "object", "required": ["complete", "gaps"], "properties": {
+          "complete": {"type": "boolean"}, "gaps": {"type": "array", "items": {
+            "type": "object", "required": ["reason", "record"],
+            "properties": {"reason": {"type": "string"}, "record": {"type": "string"}}
+          }}
+        }},
+        "policy": {"type": "object", "required": ["status", "fail_on_new", "forbidden", "require_complete", "findings"],
+          "properties": {
+            "status": {"enum": [0, 1, 2]}, "fail_on_new": {"type": "boolean"}, "require_complete": {"type": "boolean"},
+            "forbidden": {"type": "array", "items": {"type": "string"}},
+            "findings": {"type": "array", "items": {
+              "type": "object", "required": ["policy", "change"],
+              "properties": {"policy": {"enum": ["forbidden-provider", "new-inclusion"]},
+                             "change": {"type": "integer", "minimum": 0}, "repository": {"type": "string"}}
+            }}
+          }
+        }
+      }
     },
     "sbomReleaseSearch": {
       "if": {"properties": {"relation": {"const": "assembled"}}},

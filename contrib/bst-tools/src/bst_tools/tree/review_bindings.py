@@ -90,3 +90,30 @@ def attachments(args, names):
         digest_parts(new)
         result[name] = TreePair(old, new, args.cas_directory, args.cas_index)
     return result
+
+
+def binding_label(name, attachment, before, after):
+    """Snapshot nodes carry keys, but no authoritative files-tree digest."""
+    manual = "Manual association"
+    if not isinstance(attachment, dict) or "providers" not in attachment:
+        return manual
+    providers = attachment["providers"]
+    if not isinstance(providers, list) or len(providers) != 2:
+        raise ValueError(f"Expected before and after providers for {name}")
+    labels = []
+    for side, graph, provider in zip(("Before", "After"), (before, after), providers):
+        if not isinstance(provider, dict) or provider.get("source") not in ("cas", "archive", "checkout"):
+            raise ValueError(f"Invalid {side} artifact provider for {name}")
+        element, key = provider.get("element"), provider.get("key")
+        if any(v is not None and (not isinstance(v, str) or not v) for v in (element, key, provider.get("tree"))):
+            raise ValueError(f"Invalid {side} artifact identity for {name}")
+        node = graph.nodes.get(name)
+        if element is not None and (element != name or node is None):
+            raise ValueError(f"{side} artifact element mismatch for {name}")
+        if key and (node is None or (node["key"] and key != node["key"])):
+            raise ValueError(f"{side} artifact key mismatch for {name}")
+        if provider["source"] != "archive" and element and key and node["key"]:
+            labels.append(f"{side} element and key match")
+        else:
+            labels.append(f"{side} manual association")
+    return " · ".join(labels)

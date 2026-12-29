@@ -23,7 +23,7 @@ from bst_tools.core.cli import positive_float, positive_int
 from bst_tools.core.json_input import BATCH_LIMIT, DOCUMENT_LIMIT, Budget
 from bst_tools.elf.analysis import MAX_CONTEXTS, MAX_ELF_SIZE, load_profile
 
-from . import hints, sbom_hints
+from . import hints, release_args, sbom_hints
 from .cli_common import command
 from .sbom import analyze
 from .sbom_diff import compare, read_baseline
@@ -60,14 +60,12 @@ def configure(parser):
     scope.add_argument(
         "--bundle", nargs=2, action="append", metavar=("ID", "DIR"), help="Local release directory (repeatable)"
     )
+    release_args.configure(parser, source)
     start = scope.add_mutually_exclusive_group()
-    start.add_argument("--from-release", metavar="ID", help="Select all outputs in one bundle")
-    start.add_argument("--output", metavar="ID:OUTPUT", help="Select a scoped output")
+    release_args.selectors(start)
     start.add_argument(
         "--source-revision", nargs=2, metavar=("REPO", "REV"), help="Select a repository and full revision"
     )
-    start.add_argument("--element", metavar="NAME", help="Select an exact qualified element")
-    start.add_argument("--digest", metavar="SHA256", help="Select all producers of these archive bytes")
     scope.add_argument(
         "--destination", metavar="PATH", help="Trace a shipped path upstream, optionally within --output"
     )
@@ -219,6 +217,7 @@ def configure(parser):
     )
     query.add_argument("--baseline", metavar="JSON", help="Compare against a saved bst-sbom JSON report")
     cli.check_argument(parser, "new unresolved requirements (requires --baseline)")
+    parser.add_argument("--native-output", metavar="FILE", help="Save the referenced native inventory alongside SPDX (new file)")
     cli.output_options(parser, ("text", "json", "spdx-json"))
     hints.configure(parser)
 
@@ -614,10 +613,24 @@ def _index(args):
 
 
 def run(args):
+    if args.native_output is not None and (args.format != "spdx-json" or not args.image):
+        raise ValueError("--native-output requires --image and --format spdx-json")
     if args.index_stats and args.index is None:
         raise ValueError("--index-stats requires --index DB")
     if args.index is not None and not (args.report or args.release_scope or args.containment):
         raise ValueError("--index requires --report, --release-scope or --containment")
+    if args.compare_releases:
+        from .release_compare import render as render_changes
+
+        _only(args, release_args.OPTIONS | release_args.POLICIES | set(release_args.SELECTORS) | {
+            "compare_releases", "format", "hints", "relation", "member", "source_path",
+            "max_entries", "max_paths", "max_depth", "timeout",
+        })
+        result = release_args.comparison(args, limits=_limits)
+        print(json.dumps(result, indent=2, sort_keys=True) if args.format == "json" else render_changes(result))
+        return result["policy"]["status"]
+    if any(getattr(args, k) for k in release_args.OPTIONS | release_args.POLICIES):
+        raise ValueError("Comparison options require --compare-releases")
     if args.make_scope or args.release_scope is not None:
         return _scope(args)
     if any(getattr(args, k) is not None and getattr(args, k) is not False for k in _SCOPE):
@@ -682,7 +695,13 @@ def run(args):
                 args, lambda: diff["requirements"]["new_unresolved"], incomplete=bool(diff["gaps"])
             )
     if spdx:
-        report = export_spdx(report)
+        from .release import encode_record
+
+        native = encode_record(report)
+        report = export_spdx(report, native)
+        if args.native_output is not None:
+            with open(args.native_output, "xb") as stream:
+                stream.write(native)
     print(render(report) if args.format == "text" else json.dumps(report, indent=2, sort_keys=True))
     sbom_hints.show(notes)
     return status

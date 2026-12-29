@@ -96,6 +96,7 @@ class Analysis:
     def __init__(self, path, output, budget):
         ref, data = read_attachment(path, output, budget)
         require(ref == output.get("attachment"), "unbound or stale assembly report")
+        self.profile = data["profile"]
         self.digest = ref["sha256"]
         self.transforms = {row["after"]: (i, row) for i, row in enumerate(data["transforms"])}
         self.members = defaultdict(list)

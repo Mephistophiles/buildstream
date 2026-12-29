@@ -51,9 +51,9 @@ class ArtifactScreen(Screen):
         Binding("k", "row(-1)", "Up", show=False),
     ]
 
-    def __init__(self, target, scope, name, attachment):
+    def __init__(self, target, scope, name, attachment, binding="Manual association"):
         super().__init__()
-        self.heading = f"{target} · {scope} · {name}"
+        self.heading = f"{target} · {scope} · {name} · {binding}"
         self.attachment = attachment
         self.session = None
         self.busy = False

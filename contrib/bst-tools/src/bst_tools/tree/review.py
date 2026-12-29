@@ -17,18 +17,20 @@ from pathlib import Path
 
 from bst_tools.core.cli import positive_int
 
+from . import release_args
 from .build_history import check_history, read_history
 from .build_log import read_log
 from .cache_audit import audit
 from .cli_common import command, planning_arguments
 from .diff_cli import require_terminal, snapshots
 from .model import read_snapshot, snapshot_window
-from .review_bindings import attachments, read_report as read_report
+from .review_bindings import attachments, binding_label, read_report as read_report
 from .traversal import SCOPES
 
 
 def configure(parser):
-    parser.description = "Review two snapshots or explore cache history with repeated --run SNAPSHOT LOG pairs."
+    parser.description = "Review release scopes, two snapshots or cache history from repeated --run SNAPSHOT LOG pairs."
+    release_args.configure(parser, parser, review=True)
     parser.add_argument("old", metavar="BEFORE", nargs="?")
     parser.add_argument("new", metavar="AFTER", nargs="?")
     parser.add_argument(
@@ -111,6 +113,24 @@ class ReviewSeries:
 
 def run(args):
     require_terminal(args)
+    comparison_options = (
+        release_args.OPTIONS | set(release_args.SELECTORS) | {"member", "source_path", "relation"}
+    )
+    if args.compare_releases:
+        allowed = comparison_options | {"compare_releases", "scope", "group_by"}
+        if (
+            args.scope != "all"
+            or args.group_by != "element"
+            or any(v for k, v in vars(args).items() if k not in allowed)
+        ):
+            raise ValueError(
+                "Use release comparison separately from snapshot and cache review"
+            )
+        from .review_releases import ReleaseApp
+
+        return ReleaseApp(release_args.comparison(args)).run() or 0
+    if any(getattr(args, k) is not None for k in comparison_options):
+        raise ValueError("Release options require --compare-releases")
     if (args.cas_directory or args.cas_index) and not args.cas_trees:
         raise ValueError("CAS options require --cas-trees ELEMENT OLD_DIGEST NEW_DIGEST")
     if args.runs:
@@ -134,6 +154,8 @@ def run(args):
     if missing:
         raise ValueError("Unknown review targets: " + ", ".join(sorted(missing)))
     artifacts = attachments(args, old.nodes.keys() | new.nodes.keys())
+    for name, attachment in artifacts.items():
+        binding_label(name, attachment, old, new)
     if args.actual == "-":
         raise ValueError("Interactive review needs stdin for the terminal. Supply a log file.")
     if args.actual and not args.cold and new.cache_state is None:

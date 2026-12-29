@@ -93,6 +93,7 @@ class Assembly:
             key: Analysis(file, scope.outputs[key], scope.budget)
             for key, file in _paths(attachments, outputs, "assembly report").items()
         }
+        self.report["profiles"] = {key: analysis.profile for key, analysis in self.reports.items()}
         self.traces = {
             key: Observation(file, scope.budget)
             for key, file in _paths(traces, scope.inputs.values(), "assembly trace").items()

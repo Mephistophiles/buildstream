@@ -36,7 +36,7 @@ def _relationship(source, kind, target, comment):
     return {"spdxElementId": source, "relationshipType": kind, "relatedSpdxElement": target, "comment": comment}
 
 
-def export_spdx(report):
+def export_spdx(report, native):
     inventory = report["inventory_sha256"]
     ids = {}
     files = []
@@ -98,6 +98,10 @@ def export_spdx(report):
         verification = hashlib.sha1("".join(sorted(hashes)).encode(), usedforsecurity=False)
         package["packageVerificationCode"] = {"packageVerificationCodeValue": verification.hexdigest()}
     document = {
+        "comment": (
+            f"bst-sbom v1 native SHA-256 {hashlib.sha256(native).hexdigest()} ({len(native)} bytes). "
+            "Relationship JSON pointers refer to this record. See #/coverage for evidence limits."
+        ),
         "spdxVersion": "SPDX-2.3",
         "dataLicense": "CC0-1.0",
         "SPDXID": DOCUMENT,

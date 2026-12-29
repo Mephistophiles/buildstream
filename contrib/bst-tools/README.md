@@ -587,7 +587,11 @@ bst-diff old.tar new.tar --archives --format json > lib-diff.json
 bst-review before.json after.json --artifact-report lib.bst lib-diff.json
 ```
 
-Use two snapshot **files** in a terminal. The UI never invokes a build, fetches
+For [offline release review](docs/release-review.md), use
+`bst-review --compare-releases BEFORE AFTER` with the same bundle bindings
+and selector as `bst-sbom`.
+
+Use two snapshot **files** in a terminal for snapshot review. The UI never invokes a build, fetches
 an artifact or edits a project. The initial root is the first explicit
 `--target` or the first name in the sorted union of the captured roots. Repeat
 `--target` to offer several exact names, including nested elements. An element
@@ -630,8 +634,10 @@ a covering target and expands the scope when needed. A log-only job with
 no path in either snapshot has no input or key view.
 
 Snapshots contain no artifact bytes. Attach one pair per exact in-scope
-element. The reviewer supplies the association. A snapshot key cannot
-authenticate an archive or identify its files-tree digest.
+element. Saved provider names and keys are checked separately against
+the before and after snapshots. Contradictions stop review. When either
+identity is unavailable, the association is labeled manual. A snapshot
+key cannot authenticate an archive or identify its files-tree digest.
 
 - `--archives ELEMENT OLD.tar NEW.tar` compares saved tar files on demand.
 - `--cas-trees ELEMENT OLD_TREE NEW_TREE` reads two local files-tree digests
@@ -1878,6 +1884,8 @@ with `bst-sbom --make-scope` and use `--release-scope` to find downstream
 builds, verified imports or shipped copies by revision, output or path.
 For unpacked files and linked libraries, add [`--assembly plan.json`](docs/assembly.md)
 to follow renames, overlays, archive members and strip or objcopy steps.
+Use [`--compare-releases`](docs/release-review.md) to review both sets of
+paths and gate new inclusions, forbidden providers or incomplete evidence.
 
 `bst-sbom` builds an offline evidence report for **one final image**. Supply
 a tar checkout with the bytes you intend to ship. The command scans the
@@ -2064,7 +2072,7 @@ bst-sbom --image reference.tar --elf reference.elf.json --format json > baseline
 
 # In CI, on the candidate revision
 bst-elf --archive image.bst image.tar --json > elf.json
-bst-sbom --image image.tar --elf elf.json --format spdx-json > image.spdx.json
+bst-sbom --image image.tar --elf elf.json --format spdx-json --native-output image.native.json > image.spdx.json
 bst-sbom --image image.tar --elf elf.json --baseline baseline.json --check --format json > comparison.json
 ```
 
@@ -2091,7 +2099,9 @@ The SPDX 2.3 export describes the image as one package. It includes
 regular files and hardlinks with SHA-1 and SHA-256, path-based IDs,
 a package verification code for nonempty file sets and `DEPENDS_ON`
 relationships from audited ELF roots to resolved providers. Comments
-reference rows in the matching native report. Keep that report for
+reference rows in the matching native report. The document comment binds
+its exact SHA-256 and length. Use `--native-output FILE` to save those bytes
+during the same export. Choose a new path on each run. Keep that report for
 symlinks, special files, static archive evidence and unresolved candidates.
 Supplier and license fields use `NOASSERTION`. No version is inferred.
 Set `SOURCE_DATE_EPOCH` to reproduce the creation timestamp and namespace.
