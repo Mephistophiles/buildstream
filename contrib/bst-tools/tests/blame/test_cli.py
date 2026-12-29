@@ -45,7 +45,6 @@ def fake_project(monkeypatch):
             return {"config": ["bst", "show", "--", name]}
 
     monkeypatch.setattr(cli, "Project", FakeProject)
-    monkeypatch.setattr(cli.shutil, "which", lambda name: name)
     return FakeProject
 
 
@@ -107,10 +106,11 @@ def test_bad_query_fails_before_loading_project(monkeypatch, capsys):
 
 
 def test_missing_bst_and_cancellation(monkeypatch, capsys):
-    monkeypatch.setattr(cli.shutil, "which", lambda name: None)
+    monkeypatch.setenv("PATH", "")
+    monkeypatch.delenv("BST_TOOLS_BST", raising=False)
+    monkeypatch.setattr("bst_tools.core.runtime._private_bst", lambda: None)
     assert cli.main(["--json", "/a", "app.bst"]) == 2
     assert "missing from PATH" in json_rows(capsys)[0]["message"]
-    monkeypatch.setattr(cli.shutil, "which", lambda name: name)
 
     def interrupt(*args):
         raise KeyboardInterrupt()

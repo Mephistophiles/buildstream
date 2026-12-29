@@ -164,9 +164,8 @@ class Output:
 
 def _run(args, output, cas):
     archives = artifacts.archive_inputs(args.archive)
-    for executable in (("rg",) if archives else ("rg", "bst")):
-        if shutil.which(executable) is None:
-            raise ValueError(f"{executable} is missing from PATH")
+    if shutil.which("rg") is None:
+        raise ValueError("rg is missing from PATH")
     command = rg_arguments(args)
     validate(command)
     skipped = []

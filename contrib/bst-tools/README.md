@@ -2,8 +2,9 @@
 
 One `bst-tools` wheel installs 33 standalone commands for dependency graphs,
 build traces, artifact contents, ownership, ELF dependencies and local cache
-analysis. Python 3.10+ is required. Live project queries use `bst` and the
-project's plugins on PATH. Offline graph and archive queries require neither.
+analysis. Python 3.10+ is required. Live project queries use
+[`bst` on PATH or in the tools environment](docs/core.md#choosing-buildstream)
+with the project's plugins. Offline graph and archive queries require neither.
 
 See [CLI conventions and the bst-cas migration table](docs/cli.md) for shared
 flags, output formats and supported legacy commands.
@@ -33,6 +34,13 @@ See the [installation and rollback guide](docs/core.md) for `--headless`,
 `--no-trace`, `--provenance`, the prebuilt static strace wheels and safe
 handling of existing command links. The first default Linux install builds
 the private tracer locally if no prebuilt wheel is supplied.
+
+On Linux the default pipx installation includes BuildStream 2.8.2.
+Run `bst-doctor` to see which version live commands select. Use
+`BST_TOOLS_BST=private bst-snapshot app.bst` to select the included
+version even when another `bst` is on PATH. No system Python install
+of BuildStream is required.
+
 In a dedicated virtual environment, install from the same checkout.
 
 ```sh
@@ -1368,8 +1376,9 @@ If the base Python was removed and the private interpreter no longer starts,
 the installer moves the old venv into a `venv-backup.*` directory and rebuilds
 `venv`. Reinstall any additional project-specific plugins in the new environment.
 Rerun the installer after updating the checkout. The system `bst` stays on its
-original version. Ordinary snapshots still use `bst` on PATH. Live provenance
-also supports a patched `bst` on PATH if the private backend is absent.
+original version. If the private backend is absent, live provenance uses
+the [ordinary query selection](docs/core.md#choosing-buildstream) and
+requires a patched executable supporting the requested extensions.
 Remove the private directory to uninstall the backend, including its plugins and overlays.
 
 Every report has `format_version: 1`, `query: "input-provenance"` and `elements`.

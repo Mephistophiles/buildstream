@@ -31,8 +31,8 @@ python -m pip install ./contrib/bst-tools
 python -m pip install './contrib/bst-tools[tui]'
 ```
 
-Live inputs need `bst` and the project's plugins on PATH; they may be installed
-in another environment. Offline tar comparison needs no BuildStream. Analyzer
+Live inputs need [BuildStream](core.md#choosing-buildstream) and the project's
+plugins. Offline tar comparison needs no BuildStream. Analyzer
 executables are optional and installed separately.
 
 ## Usage

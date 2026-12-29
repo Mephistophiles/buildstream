@@ -21,6 +21,47 @@ Repeat desired flags on updates.
 Use `pipx ensurepath` if the bin directory is missing from PATH.
 Remove the new environment with `pipx uninstall bst-tools`.
 
+## Choosing BuildStream
+
+On Linux the default installer puts BuildStream 2.8.2 inside the
+`bst-tools` pipx environment. You can run `bst-snapshot`, `bst-browse`,
+source queries and artifact tools without installing a separate `bst`
+or changing system Python. The installer leaves the public `bst` name
+alone. In a project directory, try
+
+```sh
+bst-doctor
+bst-snapshot app.bst -o app.json
+bst-print --snapshot app.json
+```
+
+| `BST_TOOLS_BST` | Selection for live queries |
+| --- | --- |
+| Unset or `auto` | First executable `bst` on PATH, then the one in the tools virtual environment |
+| `private` | Only the executable inside the tools virtual environment |
+| Executable path or command name | Only that executable, with no shell or extra arguments |
+
+```sh
+BST_TOOLS_BST=private bst-snapshot app.bst
+BST_TOOLS_BST=/opt/project/bin/bst bst-inputs app.bst
+```
+
+Selection happens once per operation, including browser inspections.
+A rejected project or a failed checkout keeps the original error. An
+unavailable explicit choice fails immediately. On a fresh `--no-trace`
+installation provide an external `bst` for live queries. Offline commands
+ignore the setting. Portable command examples such as `bst-blame --commands`
+keep the generic name `bst`. To run a raw command with the pipx copy, use
+`"$(pipx environment --value PIPX_LOCAL_VENVS)/bst-tools/bin/bst" --version`.
+
+`bst-trace` always uses its pinned Python adapter. The optional private
+YAML history launcher still takes precedence for provenance queries.
+Each engine must have the plugins your project uses. For example, if
+your project needs `buildstream-plugins` 2.7.0 in the private environment,
+use `pipx inject bst-tools 'buildstream-plugins==2.7.0'` followed by
+`pipx runpip bst-tools check`. This does not change an external installation.
+Matching versions in [doctor](doctor.md) do not establish plugin parity.
+
 ## Private strace wheel on Linux
 
 The installer injects `bst-tools-strace` into the same pipx environment.

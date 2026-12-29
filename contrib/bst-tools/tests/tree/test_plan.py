@@ -39,7 +39,7 @@ def timing(**times):
     return [{"element": name, "seconds": seconds} for name, seconds in times.items()]
 
 
-def test_capture_states_in_same_report_and_normalize_roots():
+def test_capture_states_in_same_report_and_normalize_roots(stub_bst):
     calls = []
 
     def run(args, **kwargs):

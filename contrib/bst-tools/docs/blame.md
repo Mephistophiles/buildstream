@@ -19,8 +19,8 @@ Repeat `--archive OWNER TAR` to compare files without BuildStream. Use
 ## Installation
 
 Requires Python 3.10+. Live queries need a working **BuildStream 2.8+** installation, including
-your project's plugins. The `bst` executable must be on `PATH`; it can live in a
-different Python environment from bst-blame.
+your project's plugins. See [choosing BuildStream](core.md#choosing-buildstream)
+for PATH and private pipx installations.
 
 From the repository root:
 

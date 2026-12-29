@@ -71,7 +71,7 @@ jobs:
           echo "PIPX_BIN_DIR=$RUNNER_TEMP/bst-tools-bin" >> "$GITHUB_ENV"
       - name: Install pipx with legacy package-name discovery
         run: python -m pip install 'pipx==1.4.3'
-      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends bubblewrap
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends bubblewrap ripgrep
       - name: Install and update the tool suite
         run: |
           ./contrib/install-bst-tools.sh
@@ -96,6 +96,8 @@ jobs:
           assert version("BuildStream") == LIVE_BST_VERSION
           runner_info()
           PYTHON
+      - name: Query and inspect a real project with only published pipx commands
+        run: bash contrib/bst-tools/tests/core/pipx_live.sh
       - name: Check entry points and dependencies
         run: |
           test ! -e "$PIPX_BIN_DIR/bst-tree"
@@ -121,6 +123,7 @@ jobs:
           test "$PIPX_BIN_DIR/bst-print" -ef "$PIPX_HOME/venvs/bst-cas/bin/bst-print"
           if ./contrib/install-bst-tools.sh --force; then exit 1; fi
           ./contrib/install-bst-tools.sh --migrate --headless --no-trace
+          bash contrib/bst-tools/tests/core/pipx_live.sh --no-trace
           for command in "$PIPX_HOME"/venvs/bst-cas/bin/bst-*; do
             name=$(basename "$command")
             test "$PIPX_BIN_DIR/$name" -ef "$PIPX_HOME/venvs/bst-tools/bin/$name"

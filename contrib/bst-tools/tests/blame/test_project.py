@@ -16,6 +16,8 @@ import pytest
 from bst_tools.core.project import Graph, Project
 from .helpers import framed, node
 
+pytestmark = pytest.mark.usefixtures("stub_bst")
+
 
 @pytest.mark.parametrize(
     "scope, expected",
@@ -31,7 +33,7 @@ def test_scoped_shortest_paths_with_cycles(scope, expected):
     assert Graph(nodes, ["root"], set(nodes), scope).paths("lib") == expected
 
 
-def test_public_show_queries_and_options():
+def test_public_show_queries_and_options(stub_bst):
     calls = []
 
     def run(args):
@@ -58,7 +60,7 @@ def test_public_show_queries_and_options():
     assert graph.selected == {"app.bst"}
     assert graph.paths("app.bst") == [["app.bst"]]
     assert calls[0][:8] == [
-        "bst",
+        stub_bst,
         "--no-colors",
         "--strict",
         "-C",
@@ -69,7 +71,7 @@ def test_public_show_queries_and_options():
     ]
     for command in project.commands("sdk.bst:app.bst").values():
         assert command[-2:] == ["--", "sdk.bst:app.bst"]
-        assert command[:8] == calls[0][:8]
+        assert command[:8] == ["bst", *calls[0][1:8]]
     assert "--no-integrate" in project.checkout_command("app.bst")
     assert project.checkout_command("app.bst")[-5:] == ["--no-integrate", "--tar", "-", "--", "app.bst"]
 

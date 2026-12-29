@@ -42,8 +42,8 @@ class Inspection:
 
 
 class ProjectInspector:
-    def __init__(self, directory=None, options=(), *, run=None, cancel=None):
-        self.base = command_base(directory, options)
+    def __init__(self, directory=None, options=(), *, run=None, cancel=None, runtime=None):
+        self.base = command_base(directory, options, runtime=runtime)
         self.run = run if run is not None else CliRunner()
         self._cancel = cancel or getattr(self.run, "cancel", lambda: None)
         self._lock = threading.Lock()

@@ -128,7 +128,7 @@ def test_multiline_report():
     assert edges["app.bst", "app.bst"] == {"build", "run"}
 
 
-def test_capture_public_cli():
+def test_capture_public_cli(stub_bst):
     calls = []
 
     def run(args, **kwargs):
@@ -202,7 +202,7 @@ def test_cli_flat_diff_shares_exact_parameter_changes(tmp_path, capsys):
     assert "Packages: +1 -1 ~2" in output
 
 
-def test_capture_errors():
+def test_capture_errors(stub_bst):
     def fail(args, **kwargs):
         return subprocess.CompletedProcess(args, 17, "")
 
@@ -438,7 +438,7 @@ def test_cli_color_and_reverse(tmp_path, capsys, monkeypatch, mode, tty, no_colo
 
 
 @pytest.mark.parametrize("timeout", [300, 42])
-def test_capture_passes_timeout_to_each_subprocess(monkeypatch, timeout):
+def test_capture_passes_timeout_to_each_subprocess(monkeypatch, timeout, stub_bst):
     from bst_tools.core.process import Execution
 
     calls = []

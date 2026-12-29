@@ -27,6 +27,8 @@ import tempfile
 
 from bst_tools.core import cli
 from bst_tools.core.cli import positive_float, positive_int
+from bst_tools.core.process import CommandRunner
+from bst_tools.core.runtime import resolve_bst
 
 from . import doctor_probe, doctor_trace
 from .cli_common import command
@@ -106,6 +108,41 @@ def _temp_checks(add):
         )
 
 
+def _live_bst(add, versions, timeout):
+    versions["bst"] = None
+    try:
+        runtime = resolve_bst()
+    except ValueError as error:
+        add("host.bst", "warning", str(error), "Check BST_TOOLS_BST, PATH and the trace extra.")
+        return
+
+    # Limit diagnostics to the selection source and numeric release. A wrapper
+    # can print arbitrary project names, paths and secrets on either stream.
+    detail = f"Live queries use bst ({runtime.source})."
+    try:
+        result = CommandRunner()([runtime.executable, "--version"], timeout=min(10, timeout), limit=4096)
+        if not (result.returncode or result.truncated or result.timed_out):
+            match = re.fullmatch(
+                r"(?:(?:bst|BuildStream) )?([0-9]{1,5}(?:\.[0-9]{1,5}){1,3})(?:\+[a-zA-Z0-9_.-]+)?",
+                result.stdout.strip(),
+            )
+            if match:
+                versions["bst"] = match[1]
+    except OSError:
+        pass
+    if not versions["bst"]:
+        add("host.bst", "warning", detail + " Cannot verify the version.", "Check the selected bst --version.")
+    elif versions["bst"] != LIVE_BST_VERSION:
+        add(
+            "host.bst",
+            "warning",
+            detail + f" Version differs from the recorder pin {LIVE_BST_VERSION}.",
+            "Use BST_TOOLS_BST=private with the trace extra to align versions.",
+        )
+    else:
+        add("host.bst", "ok", detail + " Version matches the recorder pin.")
+
+
 def host(add, versions, timeout):
     add("offline", "ok", "Snapshot queries, SBOM inventory, release checks and trace replay use the base wheel.")
     for name, packages, feature in [
@@ -129,8 +166,8 @@ def host(add, versions, timeout):
                 feature + " dependencies missing.",
                 f"Install bst-tools[{name}] in this environment if needed.",
             )
+    _live_bst(add, versions, timeout)
     for tool, feature in [
-        ("bst", "Live project queries"),
         ("rg", "Text search"),
         ("abidiff", "ABI comparisons"),
         ("bloaty", "Binary size analysis"),
@@ -153,10 +190,10 @@ def host(add, versions, timeout):
             "No private or system strace for the automatic fallback.",
             "Run ./contrib/install-bst-tools.sh --force or install the system strace package.",
         )
-    from .adapter import provenance_command
+    from .adapter import provenance_launcher
 
-    launcher = provenance_command()[0]
-    if launcher != "bst" and os.access(launcher, os.X_OK):
+    launcher = provenance_launcher()
+    if launcher and os.access(launcher, os.X_OK):
         add("provenance", "ok", "Found the private YAML history launcher.")
     else:
         add(

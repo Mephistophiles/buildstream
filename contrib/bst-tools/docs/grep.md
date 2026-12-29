@@ -20,8 +20,8 @@ See [artifact access](artifacts.md) for mode selection.
 Requires Python 3.10+ and **ripgrep (`rg`) 13+**. Live queries need a working **BuildStream 2.8+**
 installation with the project's source and element plugins. Install ripgrep with
 your system package manager (`apt install ripgrep`, `brew install ripgrep`, etc.).
-The tool calls the `bst` and `rg` executables on `PATH`; BuildStream and its plugins
-can live in a different environment from bst-grep.
+Keep `rg` on PATH. [BuildStream](core.md#choosing-buildstream) can run
+from PATH or the tools environment.
 
 From the repository root:
 

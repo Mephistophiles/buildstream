@@ -83,7 +83,6 @@ def test_blame_and_grep_share_tree_without_listing_or_checkout(cas, database, pr
     from bst_tools.grep import cli as grep
 
     monkeypatch.setattr(blame, "Project", project)
-    monkeypatch.setattr(blame.shutil, "which", lambda _: "bst")
     args = ["--cas-directory", str(cas.directory), "--cas-index", str(database), "--json"]
     assert blame.main([*args, "--compare-content", "/data.txt", "product.bst"]) == 0
     rows = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
@@ -92,7 +91,6 @@ def test_blame_and_grep_share_tree_without_listing_or_checkout(cas, database, pr
     assert rows[-1]["coverage"]["cas_index"]["trees"] == 1
     assert rows[-1]["coverage"]["cas_index"]["identity_queries"] == 2
     assert rows[-1]["coverage"]["cas_index"]["shared_tree_reuses"] == 1
-    # Ripgrep uses real execution; only bst availability was stubbed above.
     if shutil.which("rg") is None:
         pytest.skip("Install ripgrep")
     monkeypatch.setattr(grep, "Project", project)
@@ -135,7 +133,7 @@ def test_elf_analysis_reuses_digest_cache_without_checkout(cas, database, projec
     assert second["coverage"]["cas_index"]["analysis_hits"] == 1
 
 
-def test_size_uses_digests_and_shared_tree_once(cas, database, project, monkeypatch, capsys):
+def test_size_uses_digests_and_shared_tree_once(cas, database, project, monkeypatch, capsys, stub_bst):
     from bst_tools.tree import size
     from bst_tools.tree.model import Graph
 
@@ -248,7 +246,6 @@ def test_legacy_missing_blob_stays_incomplete(cas, database, project, monkeypatc
     from bst_tools.cas.cli import main
 
     monkeypatch.setattr(blame, "Project", project)
-    monkeypatch.setattr(shutil, "which", lambda name: "/bin/false" if name == "bst" else None)
     cas.path(project.roots["one.bst"]).unlink()
     args = ["--cas-directory", str(cas.directory), "--cas-index", str(database)]
     assert main([*args, "find", "data.txt", "product.bst", "--json"]) == 2

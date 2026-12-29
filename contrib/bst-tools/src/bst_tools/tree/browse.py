@@ -17,6 +17,7 @@ import sys
 
 from bst_tools.core import cli
 from bst_tools.core.cli import require_tui
+from bst_tools.core.runtime import resolve_bst
 from bst_tools.core.process import CliRunner
 
 from .adapter import capture
@@ -48,11 +49,14 @@ def run_browse(args):
     require_tui("bst-tools")
     from .tui import Explorer
 
+    runtime = None if args.snapshot else resolve_bst()
     runner = CliRunner(args.timeout, args.output_limit, quiet=True)
 
     def inspector_factory():
         inspection_runner = CliRunner(args.timeout, args.output_limit, quiet=True)
-        return ProjectInspector(args.directory, args.option, run=inspection_runner, cancel=inspection_runner.cancel)
+        return ProjectInspector(
+            args.directory, args.option, run=inspection_runner, cancel=inspection_runner.cancel, runtime=runtime
+        )
 
     try:
         if args.snapshot:
@@ -60,7 +64,7 @@ def run_browse(args):
         else:
             app = Explorer(
                 scope=args.scope,
-                loader=lambda: capture(args.targets, args.directory, args.option, run=runner),
+                loader=lambda: capture(args.targets, args.directory, args.option, run=runner, runtime=runtime),
                 cancel_loader=runner.cancel,
                 inspector_factory=inspector_factory,
             )

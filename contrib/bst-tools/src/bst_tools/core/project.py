@@ -21,10 +21,11 @@ import uuid
 from ruamel.yaml import YAML
 from ruamel.yaml.error import YAMLError
 from .process import execute
+from .runtime import resolve_bst
 
 
-def command_base(directory=None, options=()):
-    base = ["bst", "--no-colors", "--strict"]
+def command_base(directory=None, options=(), *, runtime=None):
+    base = [(runtime or resolve_bst()).executable, "--no-colors", "--strict"]
     if directory is not None:
         base += ["-C", str(directory)]
     for name, value in options:
@@ -77,8 +78,8 @@ def dependency_list(value, field, yaml):
 
 
 class Project:
-    def __init__(self, directory=None, options=(), *, run=execute):
-        self.base = command_base(directory, options)
+    def __init__(self, directory=None, options=(), *, run=execute, runtime=None):
+        self.base = command_base(directory, options, runtime=runtime)
         self.run = run
         self.yaml = YAML(typ="safe")
 
@@ -123,11 +124,13 @@ class Project:
         return self.base + artifact_checkout(name)
 
     def commands(self, name):
+        # Portable examples must not expose the selected executable path.
+        base = ["bst", *self.base[1:]]
         return {
-            "configuration": self.base + ["show", "--deps", "none", "--format", "%{config}", "--", name],
-            "sources": self.base
+            "configuration": base + ["show", "--deps", "none", "--format", "%{config}", "--", name],
+            "sources": base
             + ["source", "checkout", "--deps", "none", "--directory", "<source-directory>", "--", name],
-            "artifact": self.base
+            "artifact": base
             + [
                 "artifact",
                 "checkout",

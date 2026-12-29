@@ -247,7 +247,7 @@ def test_missing_tools_timeout_retry_and_path_filter(tmp_path, monkeypatch):
         session.close()
 
 
-def test_exports_use_public_cli_without_dependencies_or_integration(tmp_path):
+def test_exports_use_public_cli_without_dependencies_or_integration(tmp_path, stub_bst):
     old, new = pair(tmp_path)
 
     class ExportRunner(FakeRunner):
@@ -265,7 +265,7 @@ def test_exports_use_public_cli_without_dependencies_or_integration(tmp_path):
         session.load()
         assert len(runner.calls) == 2
         for args, _ in runner.calls:
-            assert args[:7] == ["bst", "--no-colors", "--strict", "-C", "/project", "--option", "arch"]
+            assert args[:7] == [stub_bst, "--no-colors", "--strict", "-C", "/project", "--option", "arch"]
             assert args[args.index("--deps") + 1] == "none"
             assert "--no-integrate" in args
             assert "build" not in args

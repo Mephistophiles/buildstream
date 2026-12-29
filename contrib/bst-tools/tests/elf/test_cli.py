@@ -109,7 +109,7 @@ def test_invalid_inputs_are_json_errors(tmp_path, capsys):
      ('LD_LIBRARY_PATH: /opt/lib:/vendor/lib;/extra', ['/opt/lib', '/vendor/lib', '/extra']),
      ('LD_LIBRARY_PATH: ":/opt/lib:"', ['', '/opt/lib', ''])],
 )
-def test_project_library_path(environment, expected, monkeypatch):
+def test_project_library_path(environment, expected, monkeypatch, stub_bst):
     from bst_tools.elf.cli import project_library_path
     from bst_tools.core.project import Project
 
@@ -124,7 +124,7 @@ def test_project_library_path(environment, expected, monkeypatch):
 
 
 @pytest.mark.parametrize('environment', ['[]', 'LD_LIBRARY_PATH: []', 'LD_LIBRARY_PATH: 42', '[broken'])
-def test_invalid_project_environment(environment, monkeypatch):
+def test_invalid_project_environment(environment, monkeypatch, stub_bst):
     from bst_tools.elf.cli import project_library_path
     from bst_tools.core.project import Project
 
@@ -134,7 +134,7 @@ def test_invalid_project_environment(environment, monkeypatch):
         project_library_path(project, ['app'])
 
 
-def test_conflicting_target_environments(monkeypatch):
+def test_conflicting_target_environments(monkeypatch, stub_bst):
     from bst_tools.elf.cli import project_library_path
     from bst_tools.core.project import Project
 
@@ -147,7 +147,7 @@ def test_conflicting_target_environments(monkeypatch):
         project_library_path(project, ['a', 'b'])
 
 
-def test_live_config_library_path_resolves_real_elf(tmp_path, monkeypatch, capsys):
+def test_live_config_library_path_resolves_real_elf(tmp_path, monkeypatch, capsys, stub_bst):
     from types import SimpleNamespace
     import bst_tools.elf.cli as cli
     from bst_tools.core.project import Project

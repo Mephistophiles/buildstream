@@ -294,7 +294,7 @@ def test_snapshot_stdout_can_feed_headless_stdin(monkeypatch, capsys):
     assert "bootstrap" not in json.loads(capsys.readouterr().out)["graph"]["nodes"]
 
 
-def test_real_inspector_checkout_is_removed_on_success_and_preview_error(tmp_path, monkeypatch, capsys):
+def test_real_inspector_checkout_is_removed_on_success_and_preview_error(tmp_path, monkeypatch, capsys, stub_bst):
     checkouts = []
 
     def command(self, arguments, **kwargs):

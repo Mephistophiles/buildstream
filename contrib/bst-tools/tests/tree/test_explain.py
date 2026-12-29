@@ -144,7 +144,7 @@ def detailed_report(marker):
            for f, v in zip(FIELDS + DETAIL_FIELDS, values)) + marker + "end\n"
 
 
-def test_detailed_capture_is_one_framed_query():
+def test_detailed_capture_is_one_framed_query(stub_bst):
     calls = []
     def run(args, **kwargs):
         calls.append(args)

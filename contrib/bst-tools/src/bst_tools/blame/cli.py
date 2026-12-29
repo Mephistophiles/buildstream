@@ -15,7 +15,6 @@
 
 import json
 import shlex
-import shutil
 import sys
 
 from .content import compare, describe
@@ -154,8 +153,6 @@ def _run(args, output, cas):
     else:
         if not args.targets:
             raise ValueError("Specify a TARGET or --archive OWNER TAR")
-        if shutil.which("bst") is None:
-            raise ValueError("bst is missing from PATH")
         project = Project(args.directory, args.option)
         graph = project.graph(args.targets, args.deps)
     comparing = args.compare_content or args.diff

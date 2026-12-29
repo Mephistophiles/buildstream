@@ -12,15 +12,14 @@ and [compare two releases](docs/release-review.md).
 
 ## Priorities after the P37 audit
 
-**Next milestone.** Install once with pipx on Linux and run a live
-snapshot using the included BuildStream when no external `bst` exists.
-Keep existing PATH-based projects working. Make version differences
-visible before using a trace to suggest removing a dependency.
+**Next milestone.** P38 lets live queries use the included BuildStream.
+P39 will apply the same compatibility rules to trace-based recommendations
+and CI when queries and recording use different versions.
 
 | Phase | Deliverable | Depends on | Status |
 | --- | --- | --- | --- |
-| [P38](#p38) | Single runtime selection for live commands | P37 | Next |
-| [P39](#p39) | Consistent trace eligibility for dependency decisions | P37 | Planned |
+| [P38](#p38) | Single runtime selection for live commands | P37 | Complete |
+| [P39](#p39) | Consistent trace eligibility for dependency decisions | P37 | Next |
 | [P40](#p40) | Reproducible project plugins and diagnostics | P38, P39 | Planned |
 | [P41](#p41) | Recoverable pipx updates and offline installation | P40 | Planned |
 | [P42](#p42) | Independent checks for required release destinations | P37 | Planned |
@@ -35,28 +34,26 @@ wheel, API v1 readers and deterministic offline operation throughout.
 
 ## P38 — Resolve BuildStream once per live operation
 
-[Finding A14](ARCHITECTURE.md#a14-a-fresh-installation-can-record-with-an-engine-it-cannot-find-for-queries)
+[Finding A14](ARCHITECTURE.md#a14-a-fresh-installation-can-record-with-an-engine-it-cannot-find-for-queries) ·
+[Runtime selection](docs/core.md#choosing-buildstream)
 
-- [ ] Give the project adapter one lazy resolver. Support an explicit
-  executable or a request for the private engine. In automatic mode prefer
-  a runnable `bst` on PATH for compatibility, then try the tools environment's
-  own executable. An unavailable explicit choice is an error. Never retry
-  a failed project command with another engine.
-- [ ] Use the selection for version checks, graph capture, source queries,
-  artifact access, interactive operations and the early blame/grep checks.
-  Keep trace recording pinned and preserve the fork-specific provenance
-  launcher. Show the selected source, version and any mismatch in doctor.
-  Keep local executable paths out of portable reports.
-- [ ] Extend the [pipx job](../../.github/workflows/bst-tools-core.yml)
-  with a real minimal project, a PATH without `bst` and a second case
-  with an external engine. Check explicit choices, option forwarding,
-  an absent engine on a fresh `--no-trace` install and offline replay.
+- [x] Use [one resolver](src/bst_tools/core/runtime.py) for live queries.
+  Prefer PATH, then the executable in the tools virtual environment.
+  `BST_TOOLS_BST` can select an explicit executable or require the private
+  engine. Keep a failed command's diagnostic and never retry on another engine.
+- [x] Share the selection across graph capture, inspection and checkout,
+  including browser sessions and `bst-du`. Keep trace recording pinned
+  and preserve the fork-specific provenance launcher. Show the selected
+  source, version and pin mismatch in doctor without logging host paths.
+- [x] Cover [explicit choices and failures](tests/core/test_runtime.py),
+  option forwarding, no-trace installs and offline replay.
 
-**Exit test.** On a capable Linux runner, install from the checkout into
-a clean pipx home. Capture `app.bst`, inspect a built artifact and run
-the trace probe without publishing `bst` or `strace`, modifying system
-Python or adding the private bin directory to PATH. An external engine
-that rejects the project must return its original diagnostic.
+**Exit test.** The [pipx job](../../.github/workflows/bst-tools-core.yml)
+runs the trace probe and a [live project](tests/core/pipx_live.sh) with
+no public `bst` or private bin directory on PATH. It captures a snapshot,
+records a build, previews an artifact, checks its owner and searches the
+source. A rejecting external executable retains its diagnostic and a
+forced private selection still works.
 
 <a id="p39"></a>
 

@@ -52,11 +52,14 @@ def test_invalid_invocations_and_terminal_guard(tmp_path, monkeypatch, capsys):
     assert not capsys.readouterr().out
 
 
-def test_live_commands_share_options_and_inspection(monkeypatch, capsys):
+def test_live_commands_share_options_and_inspection(monkeypatch, capsys, stub_bst):
     for stream in (sys.stdin, sys.stdout):
         monkeypatch.setattr(stream, "isatty", lambda: True)
 
-    def capture(targets, directory, options, *, run):
+    def capture(targets, directory, options, *, run, runtime=None):
+        if runtime is not None:
+            assert runtime.executable == stub_bst
+            monkeypatch.setenv("BST_TOOLS_BST", "/missing/after-capture")
         assert targets == ["app.bst", "compiler.bst"] and directory == "/project"
         assert options == [["arch", "aarch64"], ["debug", "True"]]
         assert (run.timeout, run.limit) == (300, 1234567)
@@ -65,6 +68,7 @@ def test_live_commands_share_options_and_inspection(monkeypatch, capsys):
     def launch(app):
         assert app.scope == "build" and app.loader().targets == ["app.bst"]
         inspector = app.inspector_factory()
+        assert inspector.base[0] == stub_bst
         assert "aarch64" in inspector.base and "/project" in inspector.base
         assert inspector.run.timeout == 300 and inspector.run.limit == 1234567
         inspector.cancel()

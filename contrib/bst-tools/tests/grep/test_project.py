@@ -19,6 +19,8 @@ import pytest
 
 from bst_tools.core.project import Paths, Project, checkout_root
 
+pytestmark = pytest.mark.usefixtures("stub_bst")
+
 
 def framed(args, records):
     template = args[args.index("--format") + 1]
@@ -31,7 +33,7 @@ def _substitute(template, record):
     return template
 
 
-def test_selection_options_and_multiline_config(tmp_path):
+def test_selection_options_and_multiline_config(tmp_path, stub_bst):
     calls = []
 
     def run(args):
@@ -45,7 +47,7 @@ def test_selection_options_and_multiline_config(tmp_path):
     project = Project("/project with spaces", [("arch", "aarch64")], run=run)
     assert project.select(["sdk.bst:dir/app.bst"], "build", workspaces=True) == {"sdk.bst:dir/app.bst": ""}
     assert calls[0][:8] == [
-        "bst",
+        stub_bst,
         "--no-colors",
         "--strict",
         "-C",

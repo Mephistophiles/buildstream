@@ -46,8 +46,17 @@ To map the sample attempt numbers back to project elements locally, use
 
 ## Interpret the checks
 
+For live project queries, `host.bst` reports the
+[selection source](core.md#choosing-buildstream) and checks `bst --version`
+with bounded output and a timeout of at most ten seconds. `versions.bst`
+is the selected CLI release. `versions.BuildStream` is the package in the
+Linux recorder environment. A mismatch is advisory and does not change
+the trace-only `--check` policy. Version checks do not load a target or
+test its plugins. Use `--offline` with a journal or log to skip host checks.
+
 | Signal | What to check next |
 | --- | --- |
+| `host.bst` warning | Check the selected executable and its version. Use `BST_TOOLS_BST=private` with the trace extra to use the recorder environment |
 | `trace.adapter` blocked | Linux and BuildStream 2.8.2 in the recorder's Python environment. Check the trace extra and project plugins |
 | `trace.runner` | Which buildbox-run the adapter chose. A PATH executable can shadow the bundled copy |
 | `trace.bind-mount` | The current runner's advertised capability. A successful capability query leaves runtime permissions untested |

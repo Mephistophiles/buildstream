@@ -111,7 +111,7 @@ def test_history_is_explicit_and_saved_reports_keep_definition_evidence(tmp_path
     assert "History unavailable" in capsys.readouterr().err
 
 
-def test_backend_requires_fork_and_does_not_guess(monkeypatch, capsys):
+def test_backend_requires_fork_and_does_not_guess(monkeypatch, capsys, stub_bst):
     from bst_tools.core.process import Execution
 
     monkeypatch.setattr(

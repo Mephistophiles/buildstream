@@ -22,6 +22,7 @@ from bst_tools import artifacts
 from bst_tools.core.project import Project
 from bst_tools.core.archive import FILE_KINDS
 from bst_tools.core.cli import positive_int
+from bst_tools.core.runtime import resolve_bst
 from bst_tools.core.process import CliRunner
 from .cli_common import command, project_arguments
 from .model import Graph, read_snapshot
@@ -183,6 +184,7 @@ def _run_size(args, cas):
     runner = CliRunner(args.timeout, args.output_limit)
     cancelled = threading.Event()
     try:
+        project = None
         if args.snapshot:
             graph = read_snapshot(args.snapshot, level="graph")
         elif args.archive:
@@ -195,7 +197,9 @@ def _run_size(args, cas):
         else:
             if not args.targets:
                 raise ValueError("size requires targets or --archive inputs")
-            graph = capture(args.targets, args.directory, args.option, run=runner)
+            runtime = resolve_bst()
+            graph = capture(args.targets, args.directory, args.option, run=runner, runtime=runtime)
+            project = Project(args.directory, args.option, run=lambda argv: runner(argv).stdout, runtime=runtime)
         unknown = set(archives) - graph.nodes.keys()
         if unknown:
             raise ValueError("Archive elements absent from selected graph: " + ", ".join(sorted(unknown)))
@@ -206,7 +210,6 @@ def _run_size(args, cas):
             name: node["key"] for name, node in graph.nodes.items()
             if node["kind"] not in ("stack", "junction") and (not archives or name in archives)
         }
-        project = None if archives else Project(args.directory, args.option, run=lambda argv: runner(argv).stdout)
         export = not archives and cas is None
         for result in artifacts.read_many(
             keys, project=project, index=cas, archives=archives or None, export=export,

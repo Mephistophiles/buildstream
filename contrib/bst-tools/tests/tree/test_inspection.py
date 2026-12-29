@@ -17,8 +17,10 @@ import pytest
 
 from bst_tools.tree.inspection import ProjectInspector, preview_file
 
+pytestmark = pytest.mark.usefixtures("stub_bst")
 
-def test_live_inspection_commands(tmp_path):
+
+def test_live_inspection_commands(tmp_path, stub_bst):
     calls = []
 
     def run(args, **kwargs):
@@ -36,7 +38,7 @@ def test_live_inspection_commands(tmp_path):
     assert "resolved configuration" in inspector.load("sub.bst:app.bst", "build").text
     assert inspector.load("sub.bst:app.bst", "sources").workspace == tmp_path.resolve()
     for call in calls:
-        assert call[:7] == ["bst", "--no-colors", "--strict", "-C", "/project with spaces", "--option", "arch"]
+        assert call[:7] == [stub_bst, "--no-colors", "--strict", "-C", "/project with spaces", "--option", "arch"]
         assert call[7] == "x86_64"
         assert call[-2:] == ["--", "sub.bst:app.bst"]
         assert not {"checkout", "fetch", "pull", "track"}.intersection(call)

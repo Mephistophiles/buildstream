@@ -21,6 +21,7 @@ import uuid
 from pathlib import Path
 
 from bst_tools.core.process import CliRunner
+from bst_tools.core.runtime import BstRuntime
 from bst_tools.core.project import command_base, parse_records, report_template
 from ruamel.yaml import YAML
 from ruamel.yaml.error import YAMLError
@@ -32,14 +33,18 @@ from .provenance import validate_report
 FIELDS = ("name", "kind", "full-key", "source-info", "workspaced", "build-deps", "runtime-deps")
 
 
-def provenance_command(directory=None, options=()):
-    """Use the private launcher when installed, otherwise the existing bst."""
-    command = command_base(directory, options)
+def provenance_launcher():
     data_home = os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share"
     executable = Path(data_home) / "bst-tree/provenance/bst-provenance"
-    if executable.is_file():
-        command[0] = str(executable)
-    return command
+    return executable if executable.is_file() else None
+
+
+def provenance_command(directory=None, options=(), *, runtime=None):
+    """The fork has its own environment, independent of ordinary queries."""
+    launcher = provenance_launcher()
+    if launcher:
+        runtime = BstRuntime(str(launcher), "provenance")
+    return command_base(directory, options, runtime=runtime)
 
 
 def _project_name(directory):
@@ -120,6 +125,7 @@ def capture(
     options=(),
     run=None,
     *,
+    runtime=None,
     detailed=False,
     cache_state=False,
     provenance=False,
@@ -130,7 +136,8 @@ def capture(
     if history and not provenance:
         raise ValueError("--history requires --provenance")
     detailed = detailed or provenance
-    base = provenance_command(directory, options) if provenance else command_base(directory, options)
+    command = provenance_command if provenance else command_base
+    base = command(directory, options, runtime=runtime)
     if run is None:
         default_limit = (256 if provenance else 32) * 1024 * 1024
         run = CliRunner(timeout=timeout, limit=default_limit if output_limit is None else output_limit)

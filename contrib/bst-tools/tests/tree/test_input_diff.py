@@ -137,7 +137,7 @@ def test_lists_null_empty_added_removed_and_escaped_paths():
 
 
 @pytest.mark.parametrize("options,limit", [([], 256 * 1024 * 1024), (["--output-limit", "1024"], 1024)])
-def test_snapshot_provenance_output_limit(monkeypatch, tmp_path, capsys, options, limit):
+def test_snapshot_provenance_output_limit(monkeypatch, tmp_path, capsys, options, limit, stub_bst):
     from bst_tools.core.process import Execution
 
     graph, _ = pair()
