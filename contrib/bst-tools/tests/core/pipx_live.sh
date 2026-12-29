@@ -29,6 +29,7 @@ printf 'kind: import\nsources:\n- kind: local\n  path: source\n' > elements/app.
 echo private_engine > source/message
 bst-snapshot --option feature true app.bst -o snapshot.json
 bst-trace --option feature true -o run.jsonl app.bst
+bst-usage run.jsonl --snapshot snapshot.json --json > usage.json
 bst-artifact-files -o feature true app.bst --path message --json > artifact.json
 bst-blame -o feature true /message app.bst
 bst-grep -o feature true private_engine app.bst
@@ -39,6 +40,11 @@ from pathlib import Path
 snapshot = json.loads(Path("snapshot.json").read_text())
 assert snapshot["metadata"]["options"] == {"feature": "true"}
 assert snapshot["targets"] == ["app.bst"]
+usage = json.loads(Path("usage.json").read_text())
+assert usage["compatibility"] == {"status": "matching", "reasons": []}, usage
+assert usage["context"]["plugins_sha256"] == snapshot["metadata"]["plugins_sha256"]
+header = Path("run.jsonl").read_text().splitlines()[0]
+assert "pipxtest" not in header and "feature" not in header
 assert json.loads(Path("artifact.json").read_text())["preview"]["text"] == "private_engine\n"
 doctor = json.loads(Path("doctor.json").read_text())
 assert doctor["versions"]["bst"] == doctor["versions"]["BuildStream"] == snapshot["metadata"]["bst_version"]

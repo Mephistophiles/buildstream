@@ -17,6 +17,7 @@ from collections import defaultdict, deque
 
 from .keygraph import members
 from .trace import DEFAULT_LIMIT, replay, sandbox_path
+from .trace_context import compatibility
 from .traversal import components
 
 
@@ -140,7 +141,7 @@ def _routes(adjacency, consumer, staged):
     return roles, paths, roots
 
 
-def _dependencies(item, adjacency, evidence, exit_code):
+def _dependencies(item, adjacency, evidence, exit_code, context_gaps):
     uncertain = evidence.uncertain[item["attempt"]]
     observed = evidence.observed[item["attempt"]]
     staged = item["staged"]
@@ -171,6 +172,7 @@ def _dependencies(item, adjacency, evidence, exit_code):
                 uncertain[root].add("uncertain-runtime-input")
 
     blockers = set(item["gaps"]) - {"unresolved-syscalls"}
+    blockers.update(context_gaps)
     if exit_code:
         blockers.add("unsuccessful-run")
     if not observed:
@@ -232,6 +234,10 @@ def analyze(
     if graph is not None and graph.metadata.get("strict") is not True:
         raise ValueError("Use a strict snapshot for usage analysis")
     adjacency = graph.adjacency() if graph is not None else None
+    report["compatibility"] = compatibility(report, graph)
+    # Without a snapshot these are staged-file observations only. No declared
+    # role can be selected for an edit. With a graph, gate before filtering.
+    context_gaps = report["compatibility"]["reasons"] if graph is not None else ()
     report["query"] = "usage"
     report["snapshot"] = graph is not None
     report["filters"] = {
@@ -243,7 +249,7 @@ def analyze(
     for item in report["attempts"]:
         index = item["attempt"]
         rows = []
-        for row in _dependencies(item, adjacency, evidence, report["exit_code"]):
+        for row in _dependencies(item, adjacency, evidence, report["exit_code"], context_gaps):
             if provider is not None and row["provider"] != provider:
                 continue
             if only_unobserved and row["status"] != "unobserved":
@@ -269,6 +275,8 @@ def render(report):
     ]
     if not report["snapshot"]:
         lines.append("Staged providers only. Supply --snapshot to check dependency paths.")
+    elif report["compatibility"]["reasons"]:
+        lines.append("Build suggestions withheld   " + ", ".join(report["compatibility"]["reasons"]))
     if report["filters"]["file"]:
         lines.append(f"Staged file {report['filters']['file']!r}   status covers the whole provider")
     skipped = 0

@@ -37,6 +37,7 @@ def collect_attempts(graph, traces, *, consumer=None, consumers=None):
                 {
                     "run_id": run_id,
                     "bst_version": usage["bst_version"],
+                    "compatibility": usage["compatibility"],
                     "observer": usage["observer"],
                     "targets": sorted(usage["targets"]),
                     "exit_code": usage["exit_code"],

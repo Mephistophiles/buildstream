@@ -37,8 +37,8 @@ def commands(output):
 
 def test_follow_journal_to_impact(tmp_path, capsys):
     path = tmp_path / "run 'name' $(echo private).jsonl"
-    path.write_bytes((DATA / "tool-only.jsonl").read_bytes())
-    graph = str(DATA / "after.json")
+    path.write_bytes((DATA / "usage-tool.jsonl").read_bytes())
+    graph = str(DATA / "usage-graph.json")
     assert trace_cli.main(["--replay", str(path), "--snapshot", graph, "--hints", "always", "--json"]) == 0
     result = capsys.readouterr()
     assert json.loads(result.out)["exit_code"] == 0

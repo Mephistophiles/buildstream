@@ -790,8 +790,13 @@ A dual declaration retains its runtime role.
 
 Trace comparisons always require matching project name, BuildStream version,
 explicit options and strict mode. Each trace must match **its own** snapshot's
-keys. Across revisions keys may change. Incompatible contexts, invalid inputs
-and mismatched keys exit 2. Compare architectures in separate jobs.
+keys and [recorded context](#when-trace-evidence-is-comparable). Across
+revisions keys may change. Known conflicts, including different plugin
+fingerprints, invalid inputs and mismatched keys exit 2. Compare architectures
+in separate jobs. Missing journal context skips the comparison for that
+consumer, including apparent fixes. The existing baseline check still
+requires both snapshots to identify their project, version, options and
+strict mode.
 
 `usage` lists evidence and skipped comparisons per consumer. Missing attempts,
 failed builds, lost events and cached or unsupported actions suppress findings
@@ -1875,6 +1880,39 @@ separate and cannot prove use of either owner. Retries and parallel consumers
 remain separate attempts. Read one journal per invocation, up to 64 MiB
 by default (`--max-bytes`). See the [usage evidence notes](BUILD_TRACE.md#p17-which-dependency-supplied-this-input).
 
+### When trace evidence is comparable
+
+`bst-usage`, `bst-impact`, `bst-optimize` and `bst-lint` check the same
+[recorded context](BUILD_TRACE.md#run-context-v1) before treating a
+missing witness as a reason to review removal. With a strict snapshot,
+the BuildStream version, project name, explicit option map and Python
+plugin inventory must be known and match. Existing checks on consumer
+and provider keys, action coverage and the build outcome still apply.
+
+| `compatibility.status` | Effect |
+| --- | --- |
+| `matching` | The attempt can contribute candidates if coverage permits. |
+| `unknown` | Missing evidence such as `missing-plugins` withholds suggestions. Lint lists skipped comparisons. |
+| `conflicting` | A reason such as `bst-version-mismatch` withholds suggestions. Lint rejects conflicting inputs with exit 2. |
+
+Historical journals still replay. Positive observations remain visible
+when context is missing or different. With a snapshot, affected unwitnessed
+providers become `unknown` and disappear from `--only-unobserved`. Without
+a snapshot, `bst-usage` can still list staged files without witnesses.
+It cannot identify a declared role for removal.
+
+To investigate `missing-plugins`, check `bst-doctor`. An external `bst`
+may use an environment the snapshot command cannot inspect. For a fresh
+pair on Linux, select the recorder's own environment and pass the same
+project options to both commands. Ensure that environment has the required
+plugins. Recording runs an actual build. Choose a job with uncached work.
+
+```sh
+BST_TOOLS_BST=private bst-snapshot --option arch x86_64 app.bst -o graph.json
+bst-trace --syscalls --option arch x86_64 -o fresh.jsonl app.bst
+bst-usage fresh.jsonl --snapshot graph.json --only-unobserved
+```
+
 ### Simulating unobserved build roles
 
 Use the original `bst-trace` journal with the strict snapshot used for
@@ -1905,8 +1943,8 @@ is limited to 64 MiB. One input can be `-` for stdin.
   default. Use `--all` to match the impact batch. It compares each edit
   alone and the whole batch. Shared work can disappear only after the
   last path is removed. Missing timings leave totals unknown.
-- Both JSON reports include `usage.attempts` with per-provider statuses,
-  `usage.eligible` before any limit and `usage.edits` with roles before
+- Both JSON reports include `usage.attempts` with per-provider statuses
+  and `compatibility` for each run, `usage.eligible` before any limit and `usage.edits` with roles before
   and after each selected edit. A `build+run` edge always keeps `run`.
   With no candidates, impact shows an unchanged graph and optimization
   omits `scenario`.

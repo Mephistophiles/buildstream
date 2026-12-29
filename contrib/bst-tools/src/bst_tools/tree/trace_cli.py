@@ -27,7 +27,9 @@ from bst_tools.core.cli import positive_int
 
 from . import hints
 from .cli_common import command
+from .live_context import plugin_digest, project_name
 from .model import read_snapshot
+from .trace_context import context
 from .trace import DEFAULT_LIMIT, LIVE_BST_VERSION, RECORD_LIMIT, RESERVE, encode, render, replay
 
 
@@ -104,6 +106,7 @@ def record(args):
             "format_version": 1,
             "run_id": uuid.uuid4().hex,
             "bst_version": bst_version,
+            "context": context(project_name(args.directory), dict(args.option), plugin_digest()),
             "targets": args.targets,
             "syscalls": args.syscalls or args.file_access,
             "observer": "file-access" if args.file_access else "basic",

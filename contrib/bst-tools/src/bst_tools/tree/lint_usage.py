@@ -22,11 +22,12 @@ RULE = "unused-build-dependency"
 
 def _side(graph, traces, consumers):
     attempts, runs = collect_attempts(graph, traces, consumers=consumers)
-    version = graph.metadata.get("bst_version")
     for rows in attempts.values():
         for row in rows:
-            if version and row["bst_version"] != version:
-                raise ValueError(f"Trace {row['run_id']} BuildStream version differs from snapshot")
+            decision = row["compatibility"]
+            if decision["status"] == "conflicting":
+                # Preserve lint's existing invalid-input exit for a known conflict.
+                raise ValueError(f"Trace {row['run_id']} incompatible with snapshot: " + ", ".join(decision["reasons"]))
     return attempts, runs
 
 
@@ -67,6 +68,10 @@ def evaluate(graph, baseline, roots, traces, baseline_traces):
     """Withhold both sides of uncertain comparisons, including apparent fixes."""
     if baseline is not None:
         require_context(baseline.metadata, graph.metadata)
+        old_plugins = baseline.metadata.get("plugins_sha256")
+        new_plugins = graph.metadata.get("plugins_sha256")
+        if old_plugins and new_plugins and old_plugins != new_plugins:
+            raise ValueError("Incompatible build context: plugins-mismatch")
     consumers = set()
     for side in (graph, baseline):
         if side is not None:
@@ -85,6 +90,8 @@ def evaluate(graph, baseline, roots, traces, baseline_traces):
         old = previous.get(name, [])
         gaps = []
         for label, rows, ids in (("current", new, runs), ("baseline", old, base_runs)):
+            missing = {reason for row in rows for reason in row["compatibility"]["reasons"]}
+            gaps.extend(f"{label}-{reason}" for reason in sorted(missing))
             if ids and (reason := _coverage(rows, ids)):
                 gaps.append(f"{label}-{reason}")
         if baseline is not None and not gaps and _signature(old) != _signature(new):

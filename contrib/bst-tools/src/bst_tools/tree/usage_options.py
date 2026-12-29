@@ -53,6 +53,8 @@ def render(review):
         lines.append(
             f"  {item['run_id']} #{item['attempt']}   {item['status']}   coverage {item['coverage']} ({gaps})"
         )
+        if item["compatibility"]["reasons"]:
+            lines.append("    Build suggestions withheld   " + ", ".join(item["compatibility"]["reasons"]))
         for name, status in item["providers"].items():
             lines.append(f"    {status:<12} {name}")
     if not review["edits"]:

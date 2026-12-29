@@ -21,6 +21,44 @@ and analyze a journal. The v1 writer now emits separate `missing-bind-mount`,
 A `trace-fifo-failed` records failure to create or open the temporary pipe.
 Neither includes exception text.
 
+## Run context v1
+
+New [v1 journals](#trace-v1) include a versioned `context` object on
+the opening `run` record. The original `bst_version` stays at the top
+level. The optional extension uses `format_version: 1` and three
+SHA-256 fingerprints encoded as lowercase hex. Missing fields or null
+mean unknown. A missing extension identifies a legacy journal. Unsupported
+versions, extra fields and malformed fingerprints are errors.
+
+| Field | Recorder input | Snapshot comparison |
+| --- | --- | --- |
+| `project_sha256` | Literal root project name from the nearest `project.conf` | Hash of `metadata.project` |
+| `options_sha256` | Explicit CLI option map, including an empty map | Hash of `metadata.options` |
+| `plugins_sha256` | Sorted installed Python plugin inventory | `metadata.plugins_sha256` |
+
+The [encoder](src/bst_tools/tree/trace_context.py) hashes compact JSON
+with sorted object keys, ASCII escaping and no extra whitespace. Each
+[plugin inventory](src/bst_tools/tree/live_context.py) entry contains
+the normalized distribution name, version and sorted triples of entry
+point group, name and value for `buildstream.plugins.*`. It reads package
+metadata without importing plugins. An empty inventory has a known hash.
+The snapshot records this digest only when its selected `bst` is the
+one in the current interpreter's scripts directory. Otherwise the value
+is unknown. This avoids attributing the recorder's plugins to a separate
+BuildStream installation.
+
+This check captures installed Python plugins, including unused ones. It
+does not identify the exact plugins loaded, local plugin code, effective
+defaults, user configuration or toolchain contents. Existing snapshot
+metadata still contains the project name and explicit options. The journal
+extension includes no raw option values, project paths or environment dump.
+Fingerprints can reveal equality and allow guesses about predictable
+values. Keep journals private and avoid secrets in project options.
+
+[Usage review](README.md#when-trace-evidence-is-comparable) compares this
+evidence offline. A version match alone is insufficient. Replaying a v1
+journal never fills missing fields from the machine performing the review.
+
 ## Trace v1
 
 The installed command writes a [JSON Lines journal](tests/tree/contracts/trace.jsonl).
@@ -31,7 +69,7 @@ within an attempt. Concurrent attempts may interleave.
 
 | Record | Interpretation |
 | --- | --- |
-| `run` | Format version, run ID, BuildStream version, targets and whether syscalls were requested |
+| `run` | Format version, run ID, BuildStream version, targets, syscall selection and optional [context](#run-context-v1) |
 | `attempt` | Run-local attempt number, junction-qualified element, full key when known, initial status and optional artifact directory digest |
 | `stage` | Provider name, artifact reference and a batch of normalized destination paths from the actual staging result |
 | `request` | Allowlisted executable name or `other`. Multiple requests can share one action. |

@@ -24,6 +24,8 @@ from bst_tools.core.json_input import Budget
 from bst_tools.core.json_input import records as json_records
 from bst_tools.core.ownership import Owner, PathOwners
 
+from .trace_context import validate_context
+
 LIVE_BST_VERSION = "2.8.2"
 FILE_OPERATIONS = ("read", "pread64", "access", "faccessat", "newfstatat", "statx")
 DEFAULT_LIMIT = 64 * 1024 * 1024
@@ -226,6 +228,8 @@ def replay(stream, *, limit=DEFAULT_LIMIT, element=None, graph=None, on_stage=No
     header = next(rows, {})
     if header.get("kind") != "run" or _number(header.get("format_version")) != 1:
         raise ValueError("Expected bst-trace run format_version 1")
+    if "context" in header:
+        validate_context(header["context"])
     run_id = _text(header.get("run_id"))
     version = _text(header.get("bst_version"))
     observer = _choice(header.get("observer", "legacy"), ("legacy", "basic", "file-access"))
@@ -286,6 +290,7 @@ def replay(stream, *, limit=DEFAULT_LIMIT, element=None, graph=None, on_stage=No
     return {
         "format_version": 1,
         "query": "trace",
+        **({"context": header["context"]} if "context" in header else {}),
         "observer": observer,
         "run_id": run_id,
         "bst_version": version,

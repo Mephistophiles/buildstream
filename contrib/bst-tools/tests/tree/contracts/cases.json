@@ -5,10 +5,11 @@
     "expect": {"/query": "doctor", "/journal/modes/syscalls": 1, "/journal/operations/openat": 1}
   },
   {
-    "argv": ["bst-impact", "--snapshot", "after.json", "--suggest-build", "app.bst", "--trace", "tool-only.jsonl", "--build-history", "history.json", "--format", "json"],
+    "argv": ["bst-impact", "--snapshot", "usage-graph.json", "--suggest-build", "app.bst", "--trace", "usage-tool.jsonl", "--build-history", "history.json", "--format", "json"],
     "exit": 0,
     "expect": {
       "/usage/advisory": true,
+      "/usage/attempts/0/compatibility/status": "matching",
       "/usage/eligible": ["lib.bst"],
       "/usage/edits/0/after": ["run"],
       "/usage/build_inputs/retained/0/path": ["app.bst", "tool.bst", "lib.bst"],
@@ -17,7 +18,7 @@
     }
   },
   {
-    "argv": ["bst-optimize", "--snapshot", "after.json", "--suggest-build", "app.bst", "--trace", "tool-only.jsonl", "--format", "json"],
+    "argv": ["bst-optimize", "--snapshot", "usage-graph.json", "--suggest-build", "app.bst", "--trace", "usage-tool.jsonl", "--format", "json"],
     "exit": 0,
     "expect": {
       "/usage/attempts/0/providers/tool.bst": "observed",
@@ -40,6 +41,7 @@
     "argv": ["bst-usage", "trace.jsonl", "--snapshot", "after.json", "--format", "json"],
     "exit": 0,
     "expect": {
+      "/compatibility/status": "unknown",
       "/attempts/0/dependencies/0/roles": ["build", "run"],
       "/attempts/0/dependencies/0/build_roots": ["lib.bst", "tool.bst"],
       "/attempts/0/dependencies/0/inputs/0/path": "/usr/include/lib.h",
@@ -133,7 +135,7 @@
     "expect": {"/targets/0/observed_keys/unknown": ["app.bst"], "/targets/0/scopes/run/added": ["lib.bst"]}
   },
   {
-    "argv": ["bst-lint", "--snapshot", "usage-graph.json", "--baseline", "usage-graph.json", "--config", "../../../examples/lint-usage.yml", "--trace", "tool-only.jsonl", "--baseline-trace", "trace.jsonl", "--fail-on", "warning", "--format", "json"],
+    "argv": ["bst-lint", "--snapshot", "usage-graph.json", "--baseline", "usage-graph.json", "--config", "../../../examples/lint-usage.yml", "--trace", "usage-tool.jsonl", "--baseline-trace", "usage-read.jsonl", "--fail-on", "warning", "--format", "json"],
     "exit": 0,
     "expect": {
       "/baseline/new": 1,

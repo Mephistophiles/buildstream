@@ -26,7 +26,7 @@ from bst_tools.tree.usage_cli import main
 
 DATA = Path(__file__).parent / "contracts"
 HEADER, START, LIB, REQUEST, ACTION, OPEN, FINISH, STATS, END = [
-    json.loads(line) for line in (DATA / "trace.jsonl").read_text().splitlines()
+    json.loads(line) for line in (DATA / "usage-read.jsonl").read_text().splitlines()
 ]
 TOOL = dict(LIB, provider="tool.bst", artifact="demo/tool/" + "b" * 64, paths=["/bin/generator"])
 EXEC = dict(OPEN, path="/bin/generator", operation="execve")
@@ -43,7 +43,7 @@ def providers(result, index=0):
 
 
 def snapshot():
-    return read_snapshot(DATA / "after.json", level="graph")
+    return read_snapshot(DATA / "usage-graph.json", level="graph")
 
 
 def test_review_does_not_infer_reads_or_linkage():

@@ -12,15 +12,15 @@ and [compare two releases](docs/release-review.md).
 
 ## Priorities after the P37 audit
 
-**Next milestone.** P38 lets live queries use the included BuildStream.
-P39 will apply the same compatibility rules to trace-based recommendations
-and CI when queries and recording use different versions.
+**Next milestone.** P38 selects the BuildStream executable and P39
+checks its recorded context before suggesting dependency changes. P40
+will make the required project plugins reproducible in that environment.
 
 | Phase | Deliverable | Depends on | Status |
 | --- | --- | --- | --- |
 | [P38](#p38) | Single runtime selection for live commands | P37 | Complete |
-| [P39](#p39) | Consistent trace eligibility for dependency decisions | P37 | Next |
-| [P40](#p40) | Reproducible project plugins and diagnostics | P38, P39 | Planned |
+| [P39](#p39) | Consistent trace eligibility for dependency decisions | P37 | Complete |
+| [P40](#p40) | Reproducible project plugins and diagnostics | P38, P39 | Next |
 | [P41](#p41) | Recoverable pipx updates and offline installation | P40 | Planned |
 | [P42](#p42) | Independent checks for required release destinations | P37 | Planned |
 | [P43](#p43) | Compiler and snapshot changes in release reviews | P37 | Planned |
@@ -59,25 +59,25 @@ forced private selection still works.
 
 ## P39 — Apply one trace compatibility rule before suggesting removals
 
-[Finding A15](ARCHITECTURE.md#a15-a-trace-rejected-by-lint-can-still-support-a-suggestion)
+[Finding A15](ARCHITECTURE.md#a15-a-trace-rejected-by-lint-can-still-support-a-suggestion) ·
+[Compatibility rules](README.md#when-trace-evidence-is-comparable)
 
-- [ ] Separate valid journal events from evidence sufficient for a
-  negative conclusion. Share the decision and reason codes across usage,
-  impact, optimization and lint. Preserve existing strict key, attempt,
-  loss, observer and output checks.
-- [ ] Compare known BuildStream versions and available project context.
-  Distinguish a contradiction from unavailable context. Document which
-  fields are required for each decision. Keep historical replay and
-  positive observations available when suggestions are withheld.
-- [ ] Define a versioned extension for project identity, options and
-  plugin context with explicit handling of missing fields. Avoid storing
-  secrets, absolute host paths or the full environment. Preserve v1 input.
+- [x] Share [one decision](src/bst_tools/tree/trace_context.py) across
+  usage, impact, optimization and lint. Preserve positive observations
+  and the existing key, attempt, loss, observer and output checks.
+- [x] Withhold suggestions when BuildStream, project, options or plugin
+  context is missing or conflicting. Preserve lint's invalid-input exit
+  for known conflicts and skip incomplete comparisons on both revisions.
+- [x] Record a [versioned extension](BUILD_TRACE.md#run-context-v1)
+  without raw CLI options, host paths or environment values. Keep older
+  v1 journals readable.
 
-**Exit test.** With the A15 journal, all decision paths exclude
-`lib.bst` from actionable candidates and explain the version mismatch.
-Replay still shows recorded events. Test matching versions, an old
-journal, conflicting options, mixed runs and a compatible control that
-still produces a candidate. Check both single-revision and baseline CI.
+**Exit test.** [A15 and mixed-run tests](tests/tree/test_trace_context.py)
+exclude `lib.bst` when versions differ and preserve the observed tool.
+The [compatible control](tests/tree/contracts/usage-tool.jsonl) still
+selects the build role. Check single-revision and baseline lint, including
+absence of false fixes. The [pipx exercise](tests/core/pipx_live.sh)
+compares a real recording with its snapshot.
 
 <a id="p40"></a>
 

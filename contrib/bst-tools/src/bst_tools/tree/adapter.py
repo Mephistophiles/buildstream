@@ -27,6 +27,7 @@ from ruamel.yaml import YAML
 from ruamel.yaml.error import YAMLError
 
 from .json_values import same_value
+from .live_context import plugin_digest, project_name
 from .model import DETAIL_FIELDS, Graph
 from .provenance import validate_report
 
@@ -45,22 +46,6 @@ def provenance_command(directory=None, options=(), *, runtime=None):
     if launcher:
         runtime = BstRuntime(str(launcher), "provenance")
     return command_base(directory, options, runtime=runtime)
-
-
-def _project_name(directory):
-    # bst show has no project-name field. Only trust a literal root name.
-    start = Path(directory or ".").resolve()
-    for parent in (start, *start.parents):
-        try:
-            with (parent / "project.conf").open(encoding="utf-8") as stream:
-                config = YAML(typ="safe").load(stream)
-        except FileNotFoundError:
-            continue
-        except (OSError, YAMLError, ValueError):
-            return None
-        name = config.get("name") if isinstance(config, dict) else None
-        return name if isinstance(name, str) and name.strip() else None
-    return None
 
 
 def _fields(detailed, cache_state):
@@ -166,7 +151,8 @@ def capture(
         parsed[2] if detailed else None,
         cache_state=parsed[-1] if cache_state else None,
     )
-    project = _project_name(directory)
+    graph.metadata["plugins_sha256"] = plugin_digest(base[0])
+    project = project_name(directory)
     if project:
         graph.metadata["project"] = project
     if provenance:

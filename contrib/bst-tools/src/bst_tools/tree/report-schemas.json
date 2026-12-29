@@ -512,6 +512,26 @@
         "estimate": {"$ref": "#/$defs/estimate"}
       }
     },
+    "traceCompatibility": {
+      "type": "object", "additionalProperties": false,
+      "required": ["status", "reasons"],
+      "properties": {
+        "status": {"enum": ["matching", "unknown", "conflicting"]},
+        "reasons": {"type": "array", "uniqueItems": true, "items": {"enum": [
+          "missing-snapshot", "missing-bst-version", "missing-project", "missing-options", "missing-plugins",
+          "bst-version-mismatch", "project-mismatch", "options-mismatch", "plugins-mismatch"
+        ]}}
+      }
+    },
+    "traceContext": {
+      "type": "object", "additionalProperties": false, "required": ["format_version"],
+      "properties": {
+        "format_version": {"const": 1},
+        "project_sha256": {"anyOf": [{"$ref": "#/$defs/sha256"}, {"type": "null"}]},
+        "options_sha256": {"anyOf": [{"$ref": "#/$defs/sha256"}, {"type": "null"}]},
+        "plugins_sha256": {"anyOf": [{"$ref": "#/$defs/sha256"}, {"type": "null"}]}
+      }
+    },
     "usageReview": {
       "type": "object",
       "required": ["advisory", "consumer", "key", "attempts", "eligible", "edits", "build_inputs"],
@@ -531,6 +551,7 @@
               "targets": {"$ref": "#/$defs/names"},
               "bst_version": {"$ref": "#/$defs/bst-trace-v1/properties/bst_version"},
               "action_count": {"type": "integer", "minimum": 0},
+              "compatibility": {"$ref": "#/$defs/traceCompatibility"},
               "observer": {"$ref": "#/$defs/observer"},
               "exit_code": {"$ref": "#/$defs/bst-trace-v1/properties/exit_code"},
               "attempt": {"$ref": "#/$defs/traceAttempt/properties/attempt"},
@@ -1026,6 +1047,7 @@
       "properties": {
         "format_version": {"const": 1},
         "query": {"const": "trace"},
+        "context": {"$ref": "#/$defs/traceContext"},
         "observer": {"$ref": "#/$defs/observer"},
         "run_id": {"type": "string", "minLength": 1},
         "bst_version": {"type": "string", "minLength": 1},
@@ -1751,6 +1773,8 @@
       "properties": {
         "format_version": {"const": 1},
         "query": {"const": "usage"},
+        "context": {"$ref": "#/$defs/traceContext"},
+        "compatibility": {"$ref": "#/$defs/traceCompatibility"},
         "observer": {"$ref": "#/$defs/observer"},
         "run_id": {"$ref": "#/$defs/bst-trace-v1/properties/run_id"},
         "bst_version": {"$ref": "#/$defs/bst-trace-v1/properties/bst_version"},

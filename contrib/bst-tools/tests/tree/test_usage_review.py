@@ -31,9 +31,9 @@ from bst_tools.tree.trace import encode
 from bst_tools.tree.usage_review import impact_report
 
 DATA = Path(__file__).parent / "contracts"
-SNAPSHOT = str(DATA / "after.json")
-TOOL = str(DATA / "tool-only.jsonl")
-LIB = str(DATA / "trace.jsonl")
+SNAPSHOT = str(DATA / "usage-graph.json")
+TOOL = str(DATA / "usage-tool.jsonl")
+LIB = str(DATA / "usage-read.jsonl")
 
 
 def project():
@@ -53,6 +53,7 @@ def project():
         },
         targets=["image", "other"],
     )
+    g.metadata.update(read_snapshot(SNAPSHOT).metadata)
     for node in g.nodes.values():
         node["key"] = "a" * 64
     return g
@@ -60,7 +61,8 @@ def project():
 
 def journal(*, run="one", extra=(), dropped=0, failed=False):
     key = "a" * 64
-    rows = [{"kind": "run", "run_id": run, "targets": ["image"], "format_version": 1, "bst_version": "2.8.0"}]
+    header = json.loads(Path(TOOL).read_text().splitlines()[0])
+    rows = [dict(header, run_id=run, targets=["image"])]
     for index, files in enumerate([["headers"], *extra], 1):
         rows.append({"kind": "attempt", "element": "app", "status": "started", "attempt": index, "key": key})
         for name in ("compiler", "headers", "first", "second", "shared", "dual"):

@@ -1,6 +1,6 @@
 {
   "format_version": 1,
-  "metadata": {"project": "demo", "bst_version": "2.8.0", "strict": true, "options": {"arch": "x86_64"}},
+  "metadata": {"project": "demo", "plugins_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945", "bst_version": "2.8.0", "strict": true, "options": {"arch": "x86_64"}},
   "targets": ["app.bst"],
   "cache_state": {"app.bst": "buildable", "tool.bst": "buildable", "lib.bst": "buildable"},
   "nodes": {

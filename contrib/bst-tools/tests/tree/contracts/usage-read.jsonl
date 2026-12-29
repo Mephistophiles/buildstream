@@ -1,0 +1,9 @@
+{"kind":"run","format_version":1,"run_id":"example","bst_version":"2.8.0","targets":["app.bst"],"syscalls":true,"context":{"format_version":1,"project_sha256":"99e5095aacce94d035c31d3e0842540182591e18766b7cdf6c9f3e095e837dda","options_sha256":"e8b9d1486f51873d9aaec2af54962fd2297df7ee07a60b81b297e70acb16802b","plugins_sha256":"4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"},"observer":"basic"}
+{"kind":"attempt","attempt":1,"element":"app.bst","key":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","status":"started"}
+{"kind":"stage","attempt":1,"provider":"lib.bst","artifact":"demo/lib/cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc","paths":["/usr/include/lib.h"]}
+{"kind":"request","attempt":1,"executable":"sh"}
+{"kind":"action","attempt":1,"action":1,"mode":"syscalls","command_digest":"eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"}
+{"kind":"input","attempt":1,"action":1,"operation":"openat","path":"/usr/include/lib.h"}
+{"kind":"finish","attempt":1,"status":"success","digest":null}
+{"kind":"stats","dropped":0}
+{"kind":"end","exit_code":0}
