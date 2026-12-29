@@ -219,7 +219,9 @@ def run_probe():
             )
             code = 0
         except SystemExit as error:
-            code = int(error.code or 0)
+            # BuildStream reports errors with sys.exit(-1). Match the
+            # exit status seen by the parent of a Linux process.
+            code = int(error.code or 0) & 0xFF
             raise
         finally:
             writer.finish()

@@ -23,6 +23,8 @@ import tempfile
 from pathlib import Path
 
 from bst_tools.tree.doctor_probe import _stage, yama_scope
+from bst_tools.tree.doctor_trace import classify
+from bst_tools.tree.trace import replay
 
 
 def restrict_child():
@@ -73,10 +75,34 @@ def check(root):
         path = label + ".jsonl"
         proc, report = run("bst-trace", "--file-access", "-o", path, "probe.bst", restricted=restricted)
         assert proc.returncode and not report["attempts"] and report["dropped"] == 0, report
-        if report["preflight"]["result"] != "ptrace":
-            _, diagnosis = run("bst-doctor", "--probe", restricted=restricted)
-            print([c for c in diagnosis["checks"] if c["id"].startswith("probe.")], flush=True)
-        assert report["preflight"] == {"result": "ptrace", "scope": scope}, (report, proc.stderr)
+        expected = "ptrace"
+        if restricted:
+            # Establish which error this runner actually returns. A denied
+            # syscall need not produce a ptrace marker in the task log.
+            control = subprocess.run(
+                [
+                    sys.executable,
+                    str(Path(__file__).resolve()),
+                    "--restrict",
+                    sys.executable,
+                    "-c",
+                    "from bst_tools.tree.trace_backend import run_probe; run_probe()",
+                ],
+                env=dict(env, XDG_CACHE_HOME=str(root / "control")),
+                cwd=root,
+                timeout=90,
+                capture_output=True,
+                text=True,
+            )
+            assert control.returncode, "The restricted control unexpectedly succeeded"
+            with (root / "run.jsonl").open("rb") as stream:
+                failed = replay(stream, element="probe.bst")
+            assert failed["exit_code"] == control.returncode
+            assert any(a["mode"] == "syscalls" for row in failed["attempts"] for a in row["actions"]), control.stderr
+            if "ptrace" not in classify((control.stdout + control.stderr).encode()):
+                print("No ptrace marker in the restricted control summary", control.stderr[-1800:], flush=True)
+                expected = "unverified"
+        assert report["preflight"] == {"result": expected, "scope": scope}, (report, proc.stderr)
         assert proc.stderr.count("bst-doctor --probe") == 1, proc.stderr
         assert run("bst-trace", "--replay", path)[1] == report
         assert not run("bst-usage", path, "--only-unobserved")[1]["attempts"]
