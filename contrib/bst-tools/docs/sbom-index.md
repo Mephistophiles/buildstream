@@ -57,6 +57,11 @@ in different bundles and multiple producers of the same bytes remain
 distinct. Import resolution and traversal use the current inputs every time.
 Missing or stale evidence cannot be recovered from a previous run.
 
+[Tool and snapshot declarations](release-review.md#declared-build-metadata)
+are read from each pinned manifest on every query. A compiler change can
+therefore appear with zero imported inventories. The stored inventory
+format and its reader version are unchanged. Existing indexes need no migration.
+
 For simple inventories the lookup uses file paths and SHA-256 digests.
 For containment it also retains opaque archive boundaries, candidate child
 archives and the requested destination. This preserves original file

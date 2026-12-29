@@ -91,6 +91,13 @@ bst-sbom --release-scope scope.json --bundle base base-dir \
 
 ## Read the evidence
 
+For a scoped output, use `outputs[id].build` to look up its optional entry
+in `build_metadata.builds`. This v1 section records each accepted build's
+declared tool pairs and snapshot digest and size once. `conflicts` lists
+tool names with multiple versions. Text output shows declarations for
+starts and returned routes. See [comparing build metadata](release-review.md#declared-build-metadata)
+for how missing declarations affect a review.
+
 Choose one starting point with `--from-release ALIAS`, `--output ALIAS:ID`,
 `--source-revision REPO FULL_COMMIT`, `--element QUALIFIED_NAME` or
 `--digest TRANSPORT_SHA256`. The digest selects all matching outputs.

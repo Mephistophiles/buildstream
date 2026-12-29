@@ -51,10 +51,14 @@ def publish(
     variant="arm64",
     rev="a",
     release_id=None,
+    metadata=None,
 ):
     image = root / (name + ".tar")
     image.write_bytes(data)
     job = dict(build("job-img", repo, variant), revision=rev * 40, run="example", attempt=1)
+    if metadata is not None:
+        job.pop("tools", None)
+        job.update(metadata)
     artifact = dict(output("img"), element="app.bst", key="a" * 64)
     spec = save(
         root / (name + ".json"),

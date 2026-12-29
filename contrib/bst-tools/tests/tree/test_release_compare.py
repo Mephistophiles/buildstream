@@ -31,10 +31,10 @@ from .test_release_scope import declaration, publish
 evidence = test_sbom.evidence
 
 
-def collection(root, *, repo="platform/base", rev="a", name="old", variant="arm64", verified=True):
+def collection(root, *, repo="platform/base", rev="a", name="old", variant="arm64", verified=True, metadata=None):
     root.mkdir()
     data = pack([("binary", b"package")])
-    publish(root, "base", repo, data, rev=rev)
+    publish(root, "base", repo, data, rev=rev, metadata=metadata)
     dep = declaration(repo, "base", data, rev=rev)
     image = pack([(name, data)] if name else [("unknown", b"other")])
     publish(

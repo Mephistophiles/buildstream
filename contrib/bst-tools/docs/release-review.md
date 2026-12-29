@@ -80,6 +80,48 @@ a comparison. When evidence is incomplete, one-sided paths are marked
 `missing-evidence`. A previously observed consumer missing from the
 collection cannot count as a removal, even if its pin was dropped.
 
+### Declared build metadata
+
+If the base release changes only the declared clang version from 17.0.6
+to 22.1.3, the SDK archive still reads `unchanged`. The detail for that
+file shows the producer, both versions and the affected routes. In
+`bst-review`, look for `tools` or `snapshot` in the **Build metadata**
+column. The same comparison covers an intermediate SDK and the final
+product, including files copied through assembly plans.
+
+To list affected builds from the example above, run
+
+```bash
+jq '.build_metadata.changes[]? | {before, after, tools, missing_tools, snapshot, routes}' review.json
+```
+
+The optional `build_metadata` section has its own `format_version` of 1.
+Each entry compares two build IDs. The same scoped output must occur in
+the same role on both sides of a file comparison, with matching repository,
+producer, element, architecture, configuration and slot. Build IDs may
+change. An unrelated build or a new provider with identical bytes cannot
+supply the other half of a comparison.
+
+- Each `routes[]` entry names the output and its role as `producer`,
+  `intermediate` or `consumer`. Its `change` indexes the top-level file
+  rows. Its `before` and `after` arrays index that row's respective witness
+  routes. All indices start at zero. Check each route's `verified` flag,
+  especially for alternative producers of identical bytes.
+- Tools are compared by name. Reordering and repeating a pair have no
+  effect. Multiple distinct versions of one name produce `conflict`
+  with all versions retained, even if both declarations agree.
+- With two explicit lists, an absent name has versions `[]` and can
+  yield `added` or `removed`. An omitted list sets `missing_tools` to the
+  affected side. Its versions are `null` and the comparison is `unknown`
+  unless there is a conflict.
+- A saved snapshot changes when either its SHA-256 or byte size changes.
+  A snapshot present on only one side yields `unknown`.
+
+The declarations come from the [release manifest](releases.md). They
+cannot prove that a tool ran or that a specific snapshot produced a file.
+They leave inclusion evidence, coverage and CI policy decisions unchanged.
+If both collections lack declarations the section is omitted.
+
 ### Partial packaging plans
 
 For assembled comparisons, each destination on a selected route is checked

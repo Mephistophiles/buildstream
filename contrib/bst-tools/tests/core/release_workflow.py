@@ -45,7 +45,7 @@ def pack(path, files):
             archive.addfile(entry, io.BytesIO(data))
 
 
-def publish(root):
+def publish(root, metadata=None):
     files = {"codec.dat": b"codec-v1\n", "config": b"defaults\n"}
     bundles = []
     steps = []
@@ -67,6 +67,8 @@ def publish(root):
             "run": "ci-42",
             "attempt": 1,
         }
+        if metadata:
+            build.update(metadata.get(alias, {}))
         spec = {
             "format_version": 1,
             "release": alias + "-42",

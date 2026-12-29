@@ -2,7 +2,7 @@
 
 The [P37 architecture audit](ARCHITECTURE.md) covers the 33 commands and
 explains the [next seven stages](#next-stages).
-P25–P42 are complete. The tools now show **which repositories and releases consume an
+P25–P43 are complete. The tools now show **which repositories and releases consume an
 output, where its bytes survive, and what evidence supports each hop**.
 Start with the [three-image exercise](docs/sbom.md#three-image-exercise).
 Continue with the [cross-repository release exercise](docs/release-scope.md)
@@ -12,9 +12,9 @@ and [compare two releases](docs/release-review.md).
 
 ## Priorities after the P37 audit
 
-**Next milestone.** P43 will show compiler and snapshot changes along
-release routes even when the shipped files have identical bytes. P42
-checks required product destinations independently of assembly plans.
+**Next milestone.** P44 will bound memory use for live path queries and
+align scope rules with saved snapshots. P43 now shows declared compiler
+and snapshot changes along release routes even for identical files.
 
 | Phase | Deliverable | Depends on | Status |
 | --- | --- | --- | --- |
@@ -23,8 +23,8 @@ checks required product destinations independently of assembly plans.
 | [P40](#p40) | Reproducible project plugins and diagnostics | P38, P39 | Complete |
 | [P41](#p41) | Recoverable pipx updates and offline installation | P40 | Complete |
 | [P42](#p42) | Independent checks for required release destinations | P37 | Complete |
-| [P43](#p43) | Compiler and snapshot changes in release reviews | P37 | Next |
-| [P44](#p44) | Shared scope rules and bounded live path queries | P35, P36 | Planned |
+| [P43](#p43) | Compiler and snapshot changes in release reviews | P37 | Complete |
+| [P44](#p44) | Shared scope rules and bounded live path queries | P35, P36 | Next |
 
 The order above is the suggested delivery order. The dependency column
 allows the release work to proceed independently. Preserve the base
@@ -157,16 +157,16 @@ and preserves the unchanged SDK result.
 
 [Finding A19](ARCHITECTURE.md#a19-a-compiler-change-can-disappear-from-the-release-diff)
 
-- [ ] Retain validated tool name/version pairs and saved snapshot
+- [x] Retain validated tool name/version pairs and saved snapshot
   digest and size in release queries. Track declarations for producers,
   intermediate builds and final consumers along the selected routes.
-- [ ] Show metadata differences separately from content, provider and
+- [x] Show [metadata differences](docs/release-review.md#declared-build-metadata) separately from content, provider and
   verified inclusion changes. Normalize tool ordering, handle conflicting
   entries explicitly and distinguish missing metadata from tool removal.
-- [ ] Preserve old bundles and default policy behavior. Version any changed
+- [x] Preserve old bundles and default policy behavior. Version any changed
   report and index contracts. Share the result across CLI, API and TUI.
 
-**Exit test.** Changing only clang 17.0.6 to 22.1.3 identifies the build
+**[Exit test](tests/tree/test_release_metadata.py).** Changing only clang 17.0.6 to 22.1.3 identifies the build
 and affected route, with no change to file bytes or verified relationships.
 Check snapshot-only changes, reordered tools, missing metadata on one
 side, an unrelated build and a warm index against direct replay.

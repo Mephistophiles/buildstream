@@ -21,6 +21,7 @@ from bst_tools.core.json_input import Budget, bounded, decode
 from .containment import Graph, identity
 from .nested_tar import Stop
 from .release import StaleReport, _open, _paths, read_release
+from .release_metadata import declarations
 from .release_records import fields, relative, require, revision, sha, token
 
 
@@ -105,6 +106,7 @@ class Collection:
         self.index = index
         self.graph = Graph(limits)
         self.outputs = {}
+        self.build_metadata = {}
         self.complete_inventories = set()
         self.inputs = {}
         self.bundles = []
@@ -198,6 +200,10 @@ class Collection:
                 "manifest_sha256": digest,
                 **{k: v for k, v in build.items() if k not in ("id", "snapshot", "tools")},
             }
+        # Keep each accepted build's declarations once even for many output slots.
+        for local_id, build in builds.items():
+            if metadata := declarations(build):
+                self.build_metadata[name + ":" + local_id] = metadata
         self.occurrences.update(occurrences)
         entry.update(status="imported", reason=None)
         for output in pending.values():

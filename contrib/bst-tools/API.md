@@ -180,6 +180,19 @@ to an empty sequence of repository names. A finding or a coverage gap
 can produce a report with a nonzero status. Check `policy.status` even
 when the call succeeds.
 
+Each search can carry an optional `build_metadata` v1 map under
+`build_metadata.builds`, keyed by the scoped build ID in `outputs`.
+The comparison's optional [build_metadata](docs/release-review.md#declared-build-metadata)
+v1 section groups tool and snapshot differences by build pair. For example,
+to find the affected consumers even when the file row is unchanged, use
+
+```python
+for build in report.get("build_metadata", {}).get("changes", []):
+    for ref in build["routes"]:
+        row = report["changes"][ref["change"]]
+        print(build["before"], build["after"], ref["role"], row["output"])
+```
+
 ## Validating reports
 
 The bundled document uses JSON Schema Draft 2020-12. Select an entry

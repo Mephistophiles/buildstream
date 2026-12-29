@@ -21,6 +21,7 @@ from textual.app import App
 from textual.widgets import DataTable, Footer, RichLog, Static
 
 from .release_compare import details, summary
+from .release_metadata import by_change
 from .result_table import ResultTable, compact_name
 
 
@@ -40,6 +41,7 @@ class ReleaseApp(App):
         super().__init__()
         self.report = report
         self.rows = report["changes"]
+        self.metadata = by_change(report)
 
     def compose(self):
         state = next(summary(self.report)) + "   ·   Manual producer associations"
@@ -54,6 +56,8 @@ class ReleaseApp(App):
     def on_mount(self):
         table = self.query_one(ResultTable)
         table.add_columns("Consumer", "Changes", "File")
+        if self.metadata:
+            table.add_column("Build metadata")
         table.set_results(len(self.rows), self.cells)
         table.focus()
         self.show_details()
@@ -61,11 +65,20 @@ class ReleaseApp(App):
     def cells(self, i):
         row = self.rows[i]
         path = (row["after"] or row["before"])["file"]
-        return (
+        cells = (
             compact_name(row["output"], 30),
             Text(", ".join(row["changes"])),
             compact_name(path, 50),
         )
+        if self.metadata:
+            fields = []
+            entries = self.metadata.get(i, ())
+            if any("tools" in diff or "missing_tools" in diff for diff, _ in entries):
+                fields.append("tools")
+            if any("snapshot" in diff for diff, _ in entries):
+                fields.append("snapshot")
+            cells += (Text(", ".join(fields)),)
+        return cells
 
     def action_gaps(self):
         self.write_lines(summary(self.report))
@@ -82,4 +95,4 @@ class ReleaseApp(App):
     @on(DataTable.RowHighlighted)
     def show_details(self):
         i = self.query_one(ResultTable).result_index
-        self.write_lines(details(self.report, i) if i < len(self.rows) else summary(self.report))
+        self.write_lines(details(self.report, i, self.metadata) if i < len(self.rows) else summary(self.report))

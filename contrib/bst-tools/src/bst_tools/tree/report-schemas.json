@@ -1468,11 +1468,75 @@
         }}
       }
     },
+    "releaseBuildDeclarations": {
+      "type": "object", "additionalProperties": false, "required": ["format_version", "builds"],
+      "properties": {
+        "format_version": {"const": 1},
+        "builds": {
+          "type": "object", "minProperties": 1, "propertyNames": {"$ref": "#/$defs/scopeId"},
+          "additionalProperties": {
+            "type": "object", "additionalProperties": false,
+            "anyOf": [{"required": ["tools"]}, {"required": ["snapshot"]}],
+            "dependentRequired": {"conflicts": ["tools"]},
+            "properties": {
+              "tools": {"$ref": "#/$defs/releaseBuild/properties/tools", "uniqueItems": true},
+              "conflicts": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"$ref": "#/$defs/releaseToken"}},
+              "snapshot": {"$ref": "#/$defs/releaseBytes"}
+            }
+          }
+        }
+      }
+    },
+    "releaseRouteIndices": {
+      "type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "integer", "minimum": 0}
+    },
+    "releaseToolVersions": {
+      "type": ["array", "null"], "uniqueItems": true, "items": {"$ref": "#/$defs/releaseToken"}
+    },
+    "releaseBuildChanges": {
+      "type": "object", "additionalProperties": false, "required": ["format_version", "changes"],
+      "properties": {
+        "format_version": {"const": 1},
+        "changes": {"type": "array", "items": {
+          "type": "object", "additionalProperties": false, "required": ["before", "after", "routes"],
+          "anyOf": [{"required": ["tools"]}, {"required": ["missing_tools"]}, {"required": ["snapshot"]}],
+          "properties": {
+            "before": {"$ref": "#/$defs/scopeId"}, "after": {"$ref": "#/$defs/scopeId"},
+            "routes": {"type": "array", "minItems": 1, "items": {
+              "type": "object", "additionalProperties": false, "required": ["change", "output", "role", "before", "after"],
+              "properties": {
+                "change": {"type": "integer", "minimum": 0}, "output": {"$ref": "#/$defs/scopeId"},
+                "role": {"enum": ["producer", "intermediate", "consumer"]},
+                "before": {"$ref": "#/$defs/releaseRouteIndices"}, "after": {"$ref": "#/$defs/releaseRouteIndices"}
+              }
+            }},
+            "missing_tools": {"enum": ["before", "after"]},
+            "tools": {"type": "array", "minItems": 1, "items": {
+              "type": "object", "additionalProperties": false, "required": ["name", "status", "before", "after"],
+              "properties": {
+                "name": {"$ref": "#/$defs/releaseToken"},
+                "status": {"enum": ["added", "removed", "changed", "unknown", "conflict"]},
+                "before": {"$ref": "#/$defs/releaseToolVersions"}, "after": {"$ref": "#/$defs/releaseToolVersions"}
+              }
+            }},
+            "snapshot": {
+              "type": "object", "additionalProperties": false, "required": ["status", "before", "after"],
+              "properties": {
+                "status": {"enum": ["changed", "unknown"]},
+                "before": {"anyOf": [{"type": "null"}, {"$ref": "#/$defs/releaseBytes"}]},
+                "after": {"anyOf": [{"type": "null"}, {"$ref": "#/$defs/releaseBytes"}]}
+              }
+            }
+          }
+        }}
+      }
+    },
     "sbomReleaseComparison": {
       "type": "object", "additionalProperties": false,
       "required": ["format_version", "query", "selector", "before", "after", "changes", "coverage", "policy"],
       "properties": {
         "format_version": {"const": 1}, "query": {"const": "sbom-release-comparison"},
+        "build_metadata": {"$ref": "#/$defs/releaseBuildChanges"},
         "selector": {"type": "object", "minProperties": 1, "maxProperties": 1,
           "propertyNames": {"enum": ["output", "from_release", "element", "digest"]}, "additionalProperties": {"type": "string"}},
         "before": {"$ref": "#/$defs/sbomReleaseSearch"}, "after": {"$ref": "#/$defs/sbomReleaseSearch"},
@@ -1526,6 +1590,7 @@
       "properties": {
         "assembly": {"$ref": "#/$defs/assemblyReplay"},
         "query": {"const": "sbom-release-search"}, "format_version": {"const": 1},
+        "build_metadata": {"$ref": "#/$defs/releaseBuildDeclarations"},
         "scope_sha256": {"$ref": "#/$defs/sha256"}, "provenance": {"const": "manual"},
         "direction": {"enum": ["upstream", "downstream"]},
         "relation": {"enum": ["all", "declared", "verified", "build-use", "contained", "assembled"]},

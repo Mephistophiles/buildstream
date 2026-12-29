@@ -19,6 +19,7 @@ from bst_tools.core.paths import normalize_path
 
 from .containment import ref
 from .nested_tar import Limits, Stop
+from .release_metadata import describe
 from .release_records import relative, require, revision, sha
 from .release_scope import Collection
 
@@ -265,6 +266,7 @@ def query(
         "destination": destination,
         "starts": starts,
         "outputs": scope.outputs,
+        **({"build_metadata": {"format_version": 1, "builds": scope.build_metadata}} if scope.build_metadata else {}),
         "inputs": scope.inputs,
         "alternatives": {
             ref(key): node["outputs"] for key, node in scope.graph.nodes.items() if len(node["outputs"]) > 1
@@ -298,6 +300,14 @@ def render(report):
     for start in report["starts"]:
         row = report["outputs"][start]
         lines.append(f"Start   {start}   {row['repository']}   {row['revision'] or 'unknown'}")
+    builds = report.get("build_metadata", {}).get("builds", {})
+    selected = set(report["starts"])
+    for match in report["matches"]:
+        for path in match["paths"]:
+            for hop in path:
+                selected.update((hop["source"], hop["consumer"]))
+    for build in sorted({report["outputs"][key]["build"] for key in selected} & builds.keys()):
+        lines.extend(describe(build, builds[build]))
     assembly = report.get("assembly")
     if assembly:
         starts = set(report["starts"])

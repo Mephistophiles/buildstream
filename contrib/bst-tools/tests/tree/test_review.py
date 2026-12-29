@@ -444,3 +444,26 @@ async def test_required_paths_in_review_without_any_matching_route(tmp_path, mon
         await pilot.press("g")
         for label in ("before", "after"):
             assert f"unmapped-destination   sdk:img   {label}   '/x'" in detail(app)
+
+
+async def test_declared_tools_in_release_review(tmp_path, monkeypatch, capsys):
+    from bst_tools.tree.review_releases import ReleaseApp
+    from .test_release_compare import arguments, collection, run
+
+    before = collection(tmp_path / "a", metadata={"tools": [{"name": "clang", "version": "17.0.6"}]})
+    after = collection(tmp_path / "b")
+    args = arguments(before, after)
+    result = run(capsys, args)
+    apps = []
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
+    monkeypatch.setattr(sys.stdout, "isatty", lambda: True)
+    monkeypatch.setattr(ReleaseApp, "run", lambda app: apps.append(app))
+    assert main(args) == 0
+    (app,) = apps
+    assert app.report == result
+    async with app.run_test(size=(140, 32)) as pilot:
+        await pilot.pause()
+        assert str(app.cells(0)[-1]) == "tools"
+        assert "producer base:img" in detail(app)
+        assert "17.0.6 -> 22.1.3" in detail(app)
+        assert "verified import sdk:dep" in detail(app)

@@ -16,6 +16,7 @@
 from collections import defaultdict
 
 from .release_expectations import ABSENT, GAPS
+from .release_metadata import by_change, compare_builds, describe_changes
 from .release_records import relative
 
 _VARIANT = ("architecture", "configuration", "slot")
@@ -36,6 +37,10 @@ _BUILD = (
 
 def _identity(output, fields):
     return tuple(tuple(sorted(v.items())) if isinstance(v, dict) else v for v in (output.get(k) for k in fields))
+
+
+def _same_provider(old, new):
+    return _identity(old, _PROVIDER) == _identity(new, _PROVIDER)
 
 
 def _paths(report):
@@ -280,6 +285,7 @@ def compare(
         "before": before,
         "after": after,
         "changes": changes,
+        **compare_builds(before, after, changes, same_provider=_same_provider),
         "coverage": {"complete": not coverage_gaps, "gaps": coverage_gaps},
         "policy": {
             "fail_on_new": fail_on_new,
@@ -296,6 +302,8 @@ def summary(result):
     state = "complete" if result["coverage"]["complete"] else "missing evidence"
     yield f"Release comparison   {result['before']['relation']}   {state}   status {policy['status']}"
     yield "Manual producer associations. Verified imports check declared input bytes."
+    if count := len(result.get("build_metadata", {}).get("changes", ())):
+        yield f"Declared builds with differences or conflicts   {count}   Tool execution is unverified."
     for side in ("before", "after"):
         search = result[side]
         yield f"  {side}   {len(search['starts'])} starts   {len(search['matches'])} consumers   scope {search['scope_sha256']}"
@@ -318,9 +326,12 @@ def summary(result):
             yield f"  {finding['policy']}   #{finding['change']}   {finding.get('repository', '')}"
 
 
-def details(result, index):
+def details(result, index, metadata=None):
     item = result["changes"][index]
     yield f"#{index}   {item['output']}   {', '.join(item['changes'])}"
+    if metadata is None:
+        metadata = by_change(result)
+    yield from describe_changes(metadata.get(index, ()))
     for side in ("before", "after"):
         report = result[side]
         witness = item[side]
@@ -357,6 +368,7 @@ def details(result, index):
 
 def render(result):
     lines = list(summary(result))
+    metadata = by_change(result)
     for i in range(len(result["changes"])):
-        lines.extend(details(result, i))
+        lines.extend(details(result, i, metadata))
     return "\n".join(lines)
