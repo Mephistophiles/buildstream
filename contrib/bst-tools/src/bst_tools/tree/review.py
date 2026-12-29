@@ -75,11 +75,8 @@ def configure(parser):
 
 def run(args):
     require_terminal(args)
-    comparison_options = (
-        release_args.OPTIONS | set(release_args.SELECTORS) | {"member", "source_path", "relation"}
-    )
     if args.compare_releases:
-        allowed = comparison_options | {"compare_releases", "scope", "group_by"}
+        allowed = release_args.COMPARISON | {"compare_releases", "scope", "group_by"}
         if (
             args.scope != "all"
             or args.group_by != "element"
@@ -91,7 +88,7 @@ def run(args):
         from .review_releases import ReleaseApp
 
         return ReleaseApp(release_args.comparison(args)).run() or 0
-    if any(getattr(args, k) is not None for k in comparison_options):
+    if any(getattr(args, k) is not None and getattr(args, k) is not False for k in release_args.COMPARISON):
         raise ValueError("Release options require --compare-releases")
     if (args.cas_directory or args.cas_index) and not args.cas_trees:
         raise ValueError("CAS options require --cas-trees ELEMENT OLD_DIGEST NEW_DIGEST")

@@ -1,7 +1,7 @@
 # BuildStream tools roadmap
 
 The [P24 architecture audit](ARCHITECTURE.md) covered the 32 commands available then.
-P25–P36 are complete. The tools now show **which repositories and releases consume an
+P25–P37 are complete. The tools now show **which repositories and releases consume an
 output, where its bytes survive, and what evidence supports each hop**.
 Start with the [three-image exercise](docs/sbom.md#three-image-exercise).
 Continue with the [cross-repository release exercise](docs/release-scope.md)
@@ -21,7 +21,7 @@ correctness of CI decisions before optimizing large graphs and journals.
 | P34 | Explain missing file evidence and check the output of traced attempts | Complete |
 | P35 | Separate graph queries from saved declarations | Complete |
 | P36 | Bound repeated traversal and filtered trace retention | Complete |
-| P37 | Separate SBOM command modes and exercise cross-repository CI | Next |
+| P37 | Separate SBOM command modes and exercise cross-repository CI | Complete |
 
 ## P34 — Check evidence for each destination and build attempt
 
@@ -79,16 +79,24 @@ proportional to the evidence.
 
 ## P37 — Separate SBOM modes and test the complete release workflow
 
-- [ ] Move mode-specific option checks and handlers out of `sbom_cli`
-  incrementally. Keep CLI syntax, exit codes, report schemas and TUI parity.
-- [ ] Use the same headless comparison in both frontends. Evaluate a
-  supported Python interface once the inputs and policy semantics are stable.
-- [ ] Run the [three-repository exercise](docs/release-scope.md) from
-  export through CI, including incomplete packaging evidence.
+- [x] Separate [inventory and ELF options](src/bst_tools/tree/sbom_inventory_cli.py),
+  [release modes](src/bst_tools/tree/sbom_release_cli.py), [index handling](src/bst_tools/tree/sbom_index_cli.py)
+  and [text rendering](src/bst_tools/tree/sbom_render.py). Preserve
+  `bst-sbom` syntax, report schemas and exit codes.
+- [x] Use [one offline comparison](src/bst_tools/tree/release_review.py)
+  for both frontends. Expose `ReleaseInputs` and `compare_releases` in
+  [Python API v1](API.md#offline-release-comparisons). Share selection,
+  evidence limits and policy options with `bst-review`.
+- [x] Run the [three-repository exercise](docs/release-review.md#three-repository-check)
+  from export through CI, including incomplete packaging evidence.
 
-**Exit test.** Direct and indexed searches agree for three repositories.
-CLI and TUI explain the same missing step. The base wheel replays the
-release comparison without a project, network, BuildStream or Textual.
+**Exit test.** The [base wheel](tests/core/headless_smoke.py) runs the
+[installed commands](tests/core/release_workflow.py) without a project,
+BuildStream or Textual. Direct and indexed results agree for verified
+imports, nested archives and assembled files. With the original tars
+removed, CLI, Python and [interactive review](tests/tree/test_review.py)
+identify the missing copy to `product:img` at `/opt/codec.dat`. The
+strict gate exits 2 and the unchanged SDK remains accounted for.
 
 ## Release tracking and shared analysis
 

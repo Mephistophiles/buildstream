@@ -23,7 +23,7 @@ SOURCE = Path(__file__).resolve().parents[2] / "src/bst_tools"
 # Only these headless library interfaces cross application boundaries.
 SERVICES = {
     "tree/sbom.py": {"bst_tools.elf.analysis.analyze_image"},
-    "tree/sbom_cli.py": {
+    "tree/sbom_inventory_cli.py": {
         "bst_tools.elf.analysis.MAX_CONTEXTS",
         "bst_tools.elf.analysis.MAX_ELF_SIZE",
         "bst_tools.elf.analysis.load_profile",

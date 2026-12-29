@@ -28,7 +28,11 @@ Both commands revalidate the bundles locally and run the same downstream
 search twice. No original tar files or running BuildStream project are needed.
 In `bst-review` use the arrow keys to select a file, Tab to scroll details,
 `g` to see coverage, Enter on the row to return to its paths and `q` to exit.
-Only the UI requires the TUI extra.
+Only the UI requires the TUI extra. Both commands accept the same
+[policy options](#ci-policies) and traversal limits. Use `bst-sbom` for the
+CI exit code. `bst-review` displays the decision and exits normally on
+`q`. Python callers can use [compare_releases](../API.md#offline-release-comparisons)
+to inspect the same report.
 
 ## Compare the same question
 
@@ -109,3 +113,28 @@ findings exit 1, and invalid or required-but-incomplete evidence exits 2.
 Status 2 takes precedence over findings. Preserve the report even on a
 nonzero exit. The separate [ELF baseline check](../README.md#exporting-spdx-and-checking-image-regressions)
 still checks newly unresolved runtime requirements.
+
+
+## Three-repository check
+
+Run the [executable exercise](../tests/core/release_workflow.py) from the
+repository root with the base wheel installed in the active environment.
+
+```sh
+python3 contrib/bst-tools/tests/core/release_workflow.py
+```
+
+The exercise creates a temporary collection for `platform/base`,
+`sdk/bundle` and `product/device`. It extends the [three images](sbom.md#three-image-exercise)
+with two loose files copied through the SDK. It verifies each import,
+removes the original tars and producer specs, and freezes the scope.
+Direct and indexed searches must return identical JSON for verified
+imports, containment and assembly.
+
+Three comparisons use the same pinned bytes. Complete copy records
+pass with status 0. Forbidding the verified provider `platform/base`
+returns 1. Removing only the product's codec copy from the candidate
+plan leaves `/opt/codec.dat` in the image inventory. The strict
+comparison returns 2 with `unmapped-destination` on the after side.
+The SDK copy stays unchanged. Press `g` in interactive review to find
+the affected side, output and path.

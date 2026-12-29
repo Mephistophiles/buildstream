@@ -393,3 +393,29 @@ async def test_release_review_uses_cli_witnesses(tmp_path, monkeypatch, capsys):
         assert "missing-evidence" in detail(app)
         await pilot.press("g")
         assert "missing-repository" in detail(app)
+
+
+async def test_three_repository_missing_copy_in_review(tmp_path, monkeypatch, capsys):
+    from core.release_workflow import exercise
+
+    from bst_tools.tree.review_releases import ReleaseApp
+    from bst_tools.tree.sbom_cli import main as sbom
+
+    args, result = exercise(tmp_path)
+    assert sbom(args) == 2
+    text = capsys.readouterr().out
+    gap = "unmapped-destination   product:img   after   '/opt/codec.dat'"
+    assert gap in text and "missing-evidence" in text
+    apps = []
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
+    monkeypatch.setattr(sys.stdout, "isatty", lambda: True)
+    monkeypatch.setattr(ReleaseApp, "run", lambda app: apps.append(app))
+    assert main(args) == 0
+    (app,) = apps
+    assert app.report == result
+    async with app.run_test(size=(140, 32)) as pilot:
+        await pilot.pause()
+        assert "product:img   missing-evidence" in detail(app)
+        assert "copy '/share/codec.dat' -> '/opt/codec.dat'" in detail(app)
+        await pilot.press("g")
+        assert gap in detail(app) and "missing evidence   status 2" in detail(app)

@@ -164,6 +164,9 @@ with tempfile.TemporaryDirectory() as temporary:
     assert compared.returncode == 0, compared.stderr
     change, = json.loads(compared.stdout)["changes"]
     assert change["changes"] == ["unchanged"] and change["after"]["file"] == "/vendor/base.tar"
+    # Exercise export, direct and indexed replay, and all three CI outcomes
+    # with the same three-repository fixture used by the interactive review.
+    subprocess.run([sys.executable, Path(__file__).with_name("release_workflow.py")], check=True)
     direct = run_tool("bst-sbom", "--image", archives[0], "--analyze-elf")
     assert direct.returncode == 2 and "bst-tools[elf]" in direct.stderr, direct
     assert artifact_diff([*archives, "--archives", "--format", "json", "--check"]) == 1

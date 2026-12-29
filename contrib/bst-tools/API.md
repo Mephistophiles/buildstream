@@ -76,6 +76,8 @@ report changes to the requested target set where applicable.
 | `plan(graph, targets=None, *, deps="run", cold=False, retry_failed=False, history=None, jobs=None)` | Predicted jobs and optional timing. Capture cache state or request a cold plan. A worker count requires history. |
 | `analyze_runs(pairs, ...)`, `audit(pairs, ...)` | Timing and cache reports. Supply chronological pairs of snapshot paths and distinct main log paths. |
 | `optimize(graph, targets=None, ...)`, `trends(paths, targets=(), ...)` | Single-graph rankings or trends across ordered strict snapshots. Both accept `history`, `limit`, `explain` and explicit removals. Single graphs support `suggest=True` or `suggest_build=consumer`. With the latter, pass `traces` as an iterable of open binary JSONL streams to constrain edits by recorded usage. The caller owns the streams. |
+| `ReleaseInputs(scope, bundles, *, assembly=None, attachments=(), traces=())` | Bind one pinned scope to local directories and optional packaging evidence. |
+| `compare_releases(before, after, *, ...)` | [Compare two offline collections](#offline-release-comparisons) and return the v1 report with its CI decision. |
 | `report_schema(command, version=1, *, mode=None, framing="json")` | An independent JSON Schema with local references. Unknown or ambiguous combinations raise `ValueError`. |
 | `output_contracts()` | Additional document and JSON Lines modes. See [output modes](#output-modes-and-streams). |
 | `validate_stream(command, stream, *, mode=None, version=1, record_limit=None, total_limit=None, validate_record=None)` | Check a binary JSONL stream and return its terminal summary. An optional callable can validate each decoded record. |
@@ -125,6 +127,49 @@ report. Every named root and endpoint must exist. Scope `all` still includes
 the entire loaded graph. The file contains no results, snapshot location,
 project options or build history. Supply the same snapshot for reproducible
 results or a newer one to check how the answer changed.
+
+## Offline release comparisons
+
+Use the same [local collections](docs/release-review.md) as `bst-sbom`.
+The base wheel includes both calls.
+
+```python
+from pathlib import Path
+from bst_tree.api import ReleaseInputs, compare_releases
+
+def inputs(directory):
+    root = Path(directory)
+    bundles = [(alias, root / (alias + "-dir")) for alias in ("base", "sdk", "product")]
+    return ReleaseInputs(root / "scope.json", bundles)
+
+report = compare_releases(
+    inputs("release-42"), inputs("release-43"),
+    output="base:img", forbidden=["other/base"], require_complete=True,
+)
+for gap in report["coverage"]["gaps"]:
+    print(gap)
+raise SystemExit(report["policy"]["status"])
+```
+
+Each side supplies a scope file and a sequence of `(alias, directory)` pairs.
+Supply `assembly=plan_path` on both sides for an assembled comparison.
+Optional `attachments` and `traces` are sequences of `(alias:output, report_path)`
+and `(alias:input, journal_path)` pairs. File and directory paths accept
+strings or `pathlib.Path`. Each call revalidates the supplied evidence.
+
+Choose exactly one of `output`, `from_release`, `element` or `digest`. The
+optional `relation` must agree with the inputs, `contained` for intact
+archives or `assembled` for two plans. Assembly searches also accept
+`source_path` and `member`. Both sides start with independent budgets
+using the same `max_depth` (default 16, maximum 64), `max_entries`
+(100,000), `max_paths` (default 100, maximum 1,000) and `timeout` (30 seconds).
+
+The returned `sbom-release-comparison` includes both searches, changes,
+coverage and [policy results](docs/release-review.md#ci-policies).
+`fail_on_new` and `require_complete` default to false. `forbidden` defaults
+to an empty sequence of repository names. A finding or a coverage gap
+can produce a report with a nonzero status. Check `policy.status` even
+when the call succeeds.
 
 ## Validating reports
 
@@ -267,7 +312,7 @@ For commands with `--check`, omit the flag for an informational report.
 | `bst-lint` | `lint` with `failed`, `findings`, optional `baseline`, `usage` and `metrics` | 1 when the configured threshold is reached. Only new non-advisory findings count against a baseline. [Trace warnings](README.md#checking-build-usage-in-ci) are advisory. |
 | `bst-optimize` | `optimize` with rankings, optional `suggestions`, `usage` and `scenario`, or `optimize-series` with `intervals` | `--check` exits 1 for redundant roles on the original single graph. Trace review excludes `--check`. |
 | `bst-build-history` | `measurements` of successful build jobs | Empty history is valid and produces a warning for unrecognized input |
-| `bst-sbom` | `sbom` with image `files`, `members`, `transforms`, root-scoped ELF `requirements`, `coverage` and optional `lto`, `scripts`, `selection`, `trace` and `comparison`. [Multi-image search](README.md#searching-multiple-images) and `--needed` emit `sbom-search` with per-image `matches` and `possible`. Release export and validation emit [`sbom-release` v1](docs/releases.md) with manual producer records, archive and native report bindings and input checks. Bundled `sbom` inventories also carry `transport`. An [archive containment query](docs/containment.md) emits `sbom-containment` v1 with per-hop evidence, alternative producers, paths and coverage. [Cross-repository queries](docs/release-scope.md) freeze `sbom-release-scope` v1 and emit `sbom-release-search` v1 with bundle statuses, resolved inputs, alternative producers, grouped paths and coverage. With [`--assembly`](docs/assembly.md), each assembled hop indexes `assembly.history` by `record`. Check `survival` and `controls` separately. The [local index](docs/sbom-index.md) preserves the answer format. Saved reports expose `limits`, release queries include `coverage.limits`. Partial results may exit 0 with `result: "unknown"`. The [SPDX 2.3 export](README.md#exporting-spdx-and-checking-image-regressions) uses its own schema. | Valid reports exit 0. `--baseline FILE --check` exits 1 for new unresolved requirements or 2 for incomplete or incompatible audits. Invalid evidence exits 2. |
+| `bst-sbom` | `sbom` with image `files`, `members`, `transforms`, root-scoped ELF `requirements`, `coverage` and optional `lto`, `scripts`, `selection`, `trace` and `comparison`. [Multi-image search](README.md#searching-multiple-images) and `--needed` emit `sbom-search` with per-image `matches` and `possible`. Release export and validation emit [`sbom-release` v1](docs/releases.md) with manual producer records, archive and native report bindings and input checks. Bundled `sbom` inventories also carry `transport`. An [archive containment query](docs/containment.md) emits `sbom-containment` v1 with per-hop evidence, alternative producers, paths and coverage. [Cross-repository queries](docs/release-scope.md) freeze `sbom-release-scope` v1 and emit `sbom-release-search` v1 with bundle statuses, resolved inputs, alternative producers, grouped paths and coverage. With [`--assembly`](docs/assembly.md), each assembled hop indexes `assembly.history` by `record`. Check `survival` and `controls` separately. The [local index](docs/sbom-index.md) preserves the answer format. Saved reports expose `limits`, release queries include `coverage.limits`. Partial results may exit 0 with `result: "unknown"`. A [release comparison](#offline-release-comparisons) emits `sbom-release-comparison` v1 with both searches and a policy decision. The [SPDX 2.3 export](README.md#exporting-spdx-and-checking-image-regressions) uses its own schema. | Release comparisons exit with `policy.status` (0, 1 or 2). Other valid reports normally exit 0. `--baseline FILE --check` exits 1 for new unresolved requirements or 2 for incomplete or incompatible audits. Invalid evidence exits 2. |
 | `bst-usage` | `usage` with per-attempt `dependencies`, ordered `staged_owners` for `--file`, action and file witnesses, `ambiguous` inputs, coverage and gaps. [Provider statuses](README.md#reviewing-build-dependency-usage) describe one attempt. | Valid journals exit 0 including unobserved inputs and recorded build failures. Invalid inputs and snapshot key mismatches exit 2. |
 | [`bst-doctor`](docs/doctor.md) | `doctor` v1 with version and platform metadata, fixed checks and optional redacted journal counters. | Report generation exits 0. With `--check`, blocked or inconclusive tracing exits 1. Input or output errors exit 2. |
 | `bst-trace` | `trace` with `attempts`, `inputs` per attempt, `dropped` and `exit_code`. [The JSONL journal](BUILD_TRACE.md#trace-v1) is separate from the JSON report. | Live capture returns the build exit code. Valid replay exits 0 even for a failed build. Invalid inputs exit 2. |

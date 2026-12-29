@@ -13,10 +13,31 @@
 #
 """Common inputs for release review and CI."""
 
+from bst_tools.core.cli import positive_float, positive_int
+
+from .release_review import ReleaseInputs, compare_releases
+
 SIDES = ("before", "after")
 SELECTORS = ("output", "from_release", "element", "digest")
 OPTIONS = {f"{side}_{name}" for side in SIDES for name in ("bundle", "assembly", "report", "trace")}
 POLICIES = {"fail_on_new", "forbid_provider", "require_complete"}
+LIMITS = ("max_depth", "max_entries", "max_paths", "timeout")
+COMPARISON = OPTIONS | POLICIES | set(SELECTORS) | set(LIMITS) | {"member", "source_path", "relation"}
+
+
+def traversal_options(group, *, nested=False):
+    group.add_argument("--max-depth", type=positive_int, metavar="N", help="Maximum hops (default 16, up to 64)")
+    group.add_argument(
+        "--max-entries", type=positive_int, metavar="N", help="Shared file and header limit (default 100000)"
+    )
+    if nested:
+        group.add_argument(
+            "--max-expanded-bytes", type=positive_int, metavar="N", help="Shared scan byte limit (default 128 MiB)"
+        )
+    group.add_argument(
+        "--max-paths", type=positive_int, metavar="N", help="Path and frontier limit (default 100, up to 1000)"
+    )
+    group.add_argument("--timeout", type=positive_float, metavar="SECONDS", help="Traversal time (default 30)")
 
 
 def selectors(start):
@@ -39,23 +60,23 @@ def configure(parser, source, *, review=False):
         group.add_argument("--relation", choices=("contained", "assembled"))
         group.add_argument("--source-path", metavar="PATH")
         group.add_argument("--member", metavar="NAME")
-    else:
-        group.add_argument(
-            "--fail-on-new",
-            action="store_true",
-            help="Fail for a new confirmed file or consumer",
-        )
-        group.add_argument(
-            "--forbid-provider",
-            action="append",
-            metavar="REPO",
-            help="Reject verified imports from this repository",
-        )
-        group.add_argument(
-            "--require-complete",
-            action="store_true",
-            help="Require complete comparison evidence",
-        )
+        traversal_options(group)
+    group.add_argument(
+        "--fail-on-new",
+        action="store_true",
+        help="Fail for a new confirmed file or consumer",
+    )
+    group.add_argument(
+        "--forbid-provider",
+        action="append",
+        metavar="REPO",
+        help="Reject verified imports from this repository",
+    )
+    group.add_argument(
+        "--require-complete",
+        action="store_true",
+        help="Require complete comparison evidence",
+    )
     for side in SIDES:
         group.add_argument(
             f"--{side}-bundle",
@@ -85,41 +106,25 @@ def configure(parser, source, *, review=False):
         )
 
 
-def comparison(args, *, limits=None):
-    from .release_compare import compare
-    from .release_search import query
-
-    start = {k: getattr(args, k) for k in SELECTORS if getattr(args, k) is not None}
-    if len(start) != 1:
-        raise ValueError("Select --output, --from-release, --element or --digest for both scopes")
-    if (args.before_assembly is None) != (args.after_assembly is None):
-        raise ValueError("Supply both --before-assembly and --after-assembly")
-    relation = "assembled" if args.before_assembly is not None else "contained"
-    if getattr(args, "relation", None) not in (None, relation):
-        raise ValueError(f"Expected --relation {relation} for this comparison")
-    searches = []
-    inventories = {side: {} for side in SIDES}
-    for side, scope in zip(SIDES, args.compare_releases):
-        searches.append(
-            query(
-                scope,
-                getattr(args, side + "_bundle") or (),
-                **start,
-                relation=relation,
-                assembly=getattr(args, side + "_assembly"),
-                attachments=getattr(args, side + "_report") or (),
-                traces=getattr(args, side + "_trace") or (),
-                source_path=args.source_path,
-                member=args.member,
-                limits=limits(args) if limits else None,
-                inventory_paths=inventories[side],
-            )
+def comparison(args):
+    def inputs(side, scope):
+        return ReleaseInputs(
+            scope,
+            getattr(args, side + "_bundle") or (),
+            assembly=getattr(args, side + "_assembly"),
+            attachments=getattr(args, side + "_report") or (),
+            traces=getattr(args, side + "_trace") or (),
         )
-    return compare(
-        *searches,
-        selector=start,
-        inventories=inventories,
-        fail_on_new=getattr(args, "fail_on_new", False),
-        forbidden=getattr(args, "forbid_provider", None) or (),
-        require_complete=getattr(args, "require_complete", False),
+
+    before, after = args.compare_releases
+    return compare_releases(
+        inputs("before", before),
+        inputs("after", after),
+        **{key: getattr(args, key) for key in (*SELECTORS, *LIMITS)},
+        relation=args.relation,
+        source_path=args.source_path,
+        member=args.member,
+        fail_on_new=args.fail_on_new,
+        forbidden=args.forbid_provider or (),
+        require_complete=args.require_complete,
     )

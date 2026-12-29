@@ -32,6 +32,7 @@ from .model import Graph, read_snapshot, write_snapshot
 from .optimization import optimize
 from .output_contracts import output_contracts, output_schema, validate_stream
 from .plan import plan
+from .release_review import ReleaseInputs, compare_releases
 from .saved_query import replay_query, write_query
 from .semantic import SemanticDiff, has_semantic_changes
 from .trends import trends
@@ -41,12 +42,14 @@ API_VERSION = 1
 __all__ = (
     "API_VERSION",
     "Graph",
+    "ReleaseInputs",
     "SemanticDiff",
     "analyze_runs",
     "audit",
     "capture",
     "compare",
     "compare_impact",
+    "compare_releases",
     "consumers",
     "estimate",
     "explain_keys",

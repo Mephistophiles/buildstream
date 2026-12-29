@@ -174,6 +174,7 @@ def test_invalid_options_and_bound_spdx(tmp_path, capsys):
     for extra in (
         ["--check"],
         ["--upstream"],
+        ["--native-output", str(tmp_path / "unexpected.json")],
         ["--before-assembly", "a"],
         ["--relation", "declared"],
     ):
@@ -339,3 +340,28 @@ def test_unexplained_old_copy_is_not_a_move(tmp_path, capsys):
     result = run(capsys, assembled_args(old, new) + ["--require-complete"], 2)
     assert result["changes"][0]["changes"] == ["missing-evidence"]
     assert {(gap["side"], gap["path"]) for gap in result["coverage"]["gaps"]} == {("before", "/z"), ("after", "/x")}
+
+
+def test_headless_comparison_uses_independent_limits_and_same_policies(tmp_path, capsys):
+    from bst_tree.api import ReleaseInputs, compare_releases
+
+    side = collection(tmp_path / "side")
+    inputs = ReleaseInputs(*side)
+    cli = run(capsys, arguments(side, side) + ["--forbid-provider", "platform/base", "--max-entries", "5"], 1)
+    report = compare_releases(inputs, inputs, output="base:img", forbidden=["platform/base"], max_entries=5)
+    assert report == cli and report["before"] == report["after"]
+    assert compare_releases(inputs, inputs, from_release="base")["policy"]["status"] == 0
+    for changes in (
+        {"element": "app.bst"},
+        {"max_depth": 65},
+        {"max_paths": 1001},
+        {"max_entries": False},
+        {"timeout": float("nan")},
+        {"require_complete": 1},
+        {"forbidden": "platform/base"},
+        {"relation": "assembled"},
+    ):
+        with pytest.raises(ValueError):
+            compare_releases(inputs, inputs, output="base:img", **changes)
+    with pytest.raises(ValueError, match="both"):
+        compare_releases(inputs, ReleaseInputs(*side, assembly="absent"), output="base:img")
