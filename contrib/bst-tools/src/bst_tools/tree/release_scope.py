@@ -105,6 +105,7 @@ class Collection:
         self.index = index
         self.graph = Graph(limits)
         self.outputs = {}
+        self.complete_inventories = set()
         self.inputs = {}
         self.bundles = []
         self.by_build = defaultdict(list)
@@ -204,8 +205,11 @@ class Collection:
             self.by_build[output["build"]].append(key)
             if not output["revision"] or output["source_state"] != "clean":
                 self.gap("uncertain-source", key)
-            if identity(output["transport"]) not in local.members:
+            transport = identity(output["transport"])
+            if transport not in local.members:
                 self.gap("missing-report", key)
+            elif transport not in local.gaps:
+                self.complete_inventories.add(key)
         self.outputs.update(pending)
         for transport, inventory in local.members.items():
             # A later duplicate may hit the shared entry limit. Keep the first inventory.

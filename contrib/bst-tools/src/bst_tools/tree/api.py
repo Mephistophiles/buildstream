@@ -32,7 +32,8 @@ from .model import Graph, read_snapshot, write_snapshot
 from .optimization import optimize
 from .output_contracts import output_contracts, output_schema, validate_stream
 from .plan import plan
-from .release_review import ReleaseInputs, compare_releases
+from .release_review import ReleaseInputs
+from .release_review import compare_releases as _compare_releases
 from .saved_query import replay_query, write_query
 from .semantic import SemanticDiff, has_semantic_changes
 from .trends import trends
@@ -75,6 +76,17 @@ __all__ = (
     "write_query",
     "write_snapshot",
 )
+
+
+def compare_releases(before: ReleaseInputs, after: ReleaseInputs, *, index=None, **options):
+    """Compare two release scopes, optionally caching both inventories in a local database."""
+    if index is None:
+        return _compare_releases(before, after, **options)
+    from .sbom_index import open_index
+
+    roots = [directory for inputs in (before, after) for _, directory in inputs.bundles]
+    with open_index(index, "release", roots=roots) as cache:
+        return _compare_releases(before, after, index=cache, **options)
 
 
 def report_schema(command: str, version: int = 1, *, mode=None, framing="json") -> dict:

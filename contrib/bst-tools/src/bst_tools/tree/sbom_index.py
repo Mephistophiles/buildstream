@@ -79,11 +79,14 @@ def _begin(db):
 
 
 @contextmanager
-def open_index(path, kind):
+def open_index(path, kind, *, roots=()):
     """Publish one complete selection or roll back, including on Ctrl-C."""
     if path is None:
         yield None
         return
+    target = Path(path).resolve()
+    if any(target.is_relative_to(Path(root).resolve()) for root in roots):
+        raise ValueError("Keep the local index outside release directories")
     try:
         db = _connect(path)
         try:
@@ -194,7 +197,10 @@ class Index:
             graph.members[key] = (digest, rows)
         for name, key in graph.outputs.items():
             if key in graph.members:
-                self.current[_key(name)] = self.ids[graph.members[key][0]]
+                # A comparison may bind the same scoped name to different
+                # inventories. Retain both until the transaction commits.
+                digest = graph.members[key][0]
+                self.current[_key(name + "\0" + digest)] = self.ids[digest]
         db.execute("CREATE TEMP TABLE active(report INTEGER PRIMARY KEY, cutoff INTEGER)")
         db.executemany("INSERT INTO active VALUES(?,?)", ((n, v[0]) for n, v in parents.items()))
         if full:
@@ -221,6 +227,9 @@ class Index:
         for number, ordinal, path, sha, size in db.execute(query, args):
             parents[number][1].append((ordinal, path.decode("utf-8", "surrogatepass"), (sha, int(size))))
             self.stats["postings"] += 1
+        db.execute("DROP TABLE temp.active")
+        if not full:
+            db.execute("DROP TABLE temp.wanted")
 
     def finish(self):
         # Never use yesterday's occurrence bindings as input to today's search.

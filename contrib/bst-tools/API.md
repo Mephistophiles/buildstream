@@ -76,7 +76,7 @@ report changes to the requested target set where applicable.
 | `plan(graph, targets=None, *, deps="run", cold=False, retry_failed=False, history=None, jobs=None)` | Predicted jobs and optional timing. Capture cache state or request a cold plan. A worker count requires history. |
 | `analyze_runs(pairs, ...)`, `audit(pairs, ...)` | Timing and cache reports. Supply chronological pairs of snapshot paths and distinct main log paths. |
 | `optimize(graph, targets=None, ...)`, `trends(paths, targets=(), ...)` | Single-graph rankings or trends across ordered strict snapshots. Both accept `history`, `limit`, `explain` and explicit removals. Single graphs support `suggest=True` or `suggest_build=consumer`. With the latter, pass `traces` as an iterable of open binary JSONL streams to constrain edits by recorded usage. The caller owns the streams. |
-| `ReleaseInputs(scope, bundles, *, assembly=None, attachments=(), traces=())` | Bind one pinned scope to local directories and optional packaging evidence. |
+| `ReleaseInputs(scope, bundles, *, assembly=None, expectations=None, attachments=(), traces=())` | Bind one pinned scope to local directories and optional packaging evidence. |
 | `compare_releases(before, after, *, ...)` | [Compare two offline collections](#offline-release-comparisons) and return the v1 report with its CI decision. |
 | `report_schema(command, version=1, *, mode=None, framing="json")` | An independent JSON Schema with local references. Unknown or ambiguous combinations raise `ValueError`. |
 | `output_contracts()` | Additional document and JSON Lines modes. See [output modes](#output-modes-and-streams). |
@@ -153,6 +153,11 @@ raise SystemExit(report["policy"]["status"])
 
 Each side supplies a scope file and a sequence of `(alias, directory)` pairs.
 Supply `assembly=plan_path` on both sides for an assembled comparison.
+Set `expectations=path` independently on either input to check
+[required destinations](docs/release-review.md#required-destinations)
+against that scope. `compare_releases(..., index=path)` optionally reuses
+a local SQLite index outside both sets of bundle directories. The two
+sides share a transaction and keep independent traversal budgets.
 Optional `attachments` and `traces` are sequences of `(alias:output, report_path)`
 and `(alias:input, journal_path)` pairs. File and directory paths accept
 strings or `pathlib.Path`. Each call revalidates the supplied evidence.
@@ -166,6 +171,10 @@ using the same `max_depth` (default 16, maximum 64), `max_entries`
 
 The returned `sbom-release-comparison` includes both searches, changes,
 coverage and [policy results](docs/release-review.md#ci-policies).
+When requested, `expectations` maps each supplied side to its manifest
+identity and path results. Check `coverage.gaps` for unknown origins.
+A `required-path-absent` policy finding has `side`, `output` and `path`
+and can occur without a matching change row.
 `fail_on_new` and `require_complete` default to false. `forbidden` defaults
 to an empty sequence of repository names. A finding or a coverage gap
 can produce a report with a nonzero status. Check `policy.status` even

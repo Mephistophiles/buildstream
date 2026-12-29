@@ -25,7 +25,11 @@ search_indexed --index scope.db --output product:img --destination /recovery/sdk
 ```
 
 The same option works with [packaging plans](assembly.md), single-release
-[containment](containment.md) and independent image reports.
+[containment](containment.md) and independent image reports. With
+[`--compare-releases`](release-review.md#required-destinations), both
+sides use one transaction. Equal aliases can identify different reports.
+Keep the database outside every bundle on both sides. The commands
+reread the plans and expectations on every run.
 
 ```sh
 bst-sbom --containment base-dir --contents-of img --index base.db

@@ -15,6 +15,7 @@
 
 from collections import defaultdict
 
+from .release_expectations import ABSENT, GAPS
 from .release_records import relative
 
 _VARIANT = ("architecture", "configuration", "slot")
@@ -160,7 +161,9 @@ def _coverage(before, after):
     return gaps
 
 
-def compare(before, after, *, selector, inventories=None, fail_on_new=False, forbidden=(), require_complete=False):
+def compare(
+    before, after, *, selector, inventories=None, expectations=None, fail_on_new=False, forbidden=(), require_complete=False
+):
     """A missing witness cannot resolve a policy violation."""
     forbidden = sorted(set(forbidden))
     for repo in forbidden:
@@ -168,9 +171,24 @@ def compare(before, after, *, selector, inventories=None, fail_on_new=False, for
     previous, current = _paths(before), _paths(after)
     gaps = _coverage(before, after)
     missing = list(_destination_gaps(before, after, inventories)) if "assembly" in before else []
+    findings = []
+    if expectations:
+        # A required destination may also be reached by the opposite route.
+        # Report it once, using the side's own inventory and final writer.
+        checked = set()
+        required_gaps = []
+        for side, evidence in expectations.items():
+            for item in evidence["paths"]:
+                output, path, reason = item["output"], item["path"], item["reason"]
+                checked.add((side, output, path))
+                if reason in GAPS:
+                    required_gaps.append({"reason": reason, "side": side, "record": output, "path": path})
+                elif reason == ABSENT:
+                    findings.append({"policy": ABSENT, "side": side, "output": output, "path": path})
+        missing = [g for g in missing if (g["side"], g["record"], g["path"]) not in checked] + required_gaps
     unmapped = {(gap["record"], gap["path"]) for gap in missing}
     incompatible = {key for reason, key in gaps if reason in ("variant-drift", "profile-drift")}
-    changes, findings = [], []
+    changes = []
     for key in sorted(previous.keys() | current.keys()):
         old, new = previous.get(key, {}), current.get(key, {})
         for src, dst in _pairs(old, new):
@@ -258,6 +276,7 @@ def compare(before, after, *, selector, inventories=None, fail_on_new=False, for
         "format_version": 1,
         "query": "sbom-release-comparison",
         "selector": selector,
+        **({"expectations": expectations} if expectations else {}),
         "before": before,
         "after": after,
         "changes": changes,
@@ -286,8 +305,17 @@ def summary(result):
     for side in ("before", "after"):
         for gap in result[side]["coverage"]["gaps"]:
             yield f"  {side}   {gap['reason']}   {gap['record']}   {gap['path'] or ''!r}"
+    for side, evidence in result.get("expectations", {}).items():
+        for item in evidence["paths"]:
+            if item["reason"] in GAPS or item["reason"] == ABSENT:
+                continue
+            detail = f"step {item['step']}" if "step" in item else item["generated"]["reason"]
+            yield f"  {item['reason']}   {item['output']}   {side}   {item['path']!r}   {detail}"
     for finding in policy["findings"]:
-        yield f"  {finding['policy']}   #{finding['change']}   {finding.get('repository', '')}"
+        if finding["policy"] == ABSENT:
+            yield f"  {ABSENT}   {finding['output']}   {finding['side']}   {finding['path']!r}"
+        else:
+            yield f"  {finding['policy']}   #{finding['change']}   {finding.get('repository', '')}"
 
 
 def details(result, index):

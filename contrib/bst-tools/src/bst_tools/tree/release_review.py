@@ -20,6 +20,7 @@ from pathlib import Path
 
 from .nested_tar import Limits
 from .release_compare import compare
+from .release_expectations import DestinationReview
 from .release_search import query
 
 _Bindings = Sequence[tuple[str, str | Path]]
@@ -32,6 +33,7 @@ class ReleaseInputs:
     scope: str | Path
     bundles: _Bindings
     assembly: str | Path | None = field(default=None, kw_only=True)
+    expectations: str | Path | None = field(default=None, kw_only=True)
     attachments: _Bindings = field(default=(), kw_only=True)
     traces: _Bindings = field(default=(), kw_only=True)
 
@@ -72,6 +74,7 @@ def compare_releases(
     fail_on_new=False,
     forbidden=(),
     require_complete=False,
+    index=None,
     max_depth=None,
     max_entries=None,
     max_paths=None,
@@ -96,7 +99,9 @@ def compare_releases(
     ):
         raise ValueError("Supply forbidden repositories as a sequence of names")
 
-    inventories = {"before": {}, "after": {}}
+    if before.assembly is None and (before.expectations is not None or after.expectations is not None):
+        raise ValueError("Destination expectations require assembly plans")
+    reviews = {"before": DestinationReview(before.expectations), "after": DestinationReview(after.expectations)}
 
     def search(inputs, side):
         return query(
@@ -110,14 +115,18 @@ def compare_releases(
             source_path=source_path,
             member=member,
             limits=search_limits(max_depth=max_depth, max_entries=max_entries, max_paths=max_paths, timeout=timeout),
-            inventory_paths=inventories[side],
+            review=reviews[side],
+            index=index,
         )
 
+    baseline = search(before, "before")
+    candidate = search(after, "after")
     return compare(
-        search(before, "before"),
-        search(after, "after"),
+        baseline,
+        candidate,
         selector=start,
-        inventories=inventories,
+        inventories={side: review.inventories for side, review in reviews.items()},
+        expectations={side: review.checks for side, review in reviews.items() if review.checks is not None},
         fail_on_new=fail_on_new,
         forbidden=forbidden,
         require_complete=require_complete,

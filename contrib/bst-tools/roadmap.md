@@ -2,7 +2,7 @@
 
 The [P37 architecture audit](ARCHITECTURE.md) covers the 33 commands and
 explains the [next seven stages](#next-stages).
-P25–P41 are complete. The tools now show **which repositories and releases consume an
+P25–P42 are complete. The tools now show **which repositories and releases consume an
 output, where its bytes survive, and what evidence supports each hop**.
 Start with the [three-image exercise](docs/sbom.md#three-image-exercise).
 Continue with the [cross-repository release exercise](docs/release-scope.md)
@@ -12,9 +12,9 @@ and [compare two releases](docs/release-review.md).
 
 ## Priorities after the P37 audit
 
-**Next milestone.** P42 will check required product destinations even
-when both release plans omit them. P38–P41 cover live runtime selection,
-trace compatibility, project plugin profiles and recoverable updates.
+**Next milestone.** P43 will show compiler and snapshot changes along
+release routes even when the shipped files have identical bytes. P42
+checks required product destinations independently of assembly plans.
 
 | Phase | Deliverable | Depends on | Status |
 | --- | --- | --- | --- |
@@ -22,8 +22,8 @@ trace compatibility, project plugin profiles and recoverable updates.
 | [P39](#p39) | Consistent trace eligibility for dependency decisions | P37 | Complete |
 | [P40](#p40) | Reproducible project plugins and diagnostics | P38, P39 | Complete |
 | [P41](#p41) | Recoverable pipx updates and offline installation | P40 | Complete |
-| [P42](#p42) | Independent checks for required release destinations | P37 | Next |
-| [P43](#p43) | Compiler and snapshot changes in release reviews | P37 | Planned |
+| [P42](#p42) | Independent checks for required release destinations | P37 | Complete |
+| [P43](#p43) | Compiler and snapshot changes in release reviews | P37 | Next |
 | [P44](#p44) | Shared scope rules and bounded live path queries | P35, P36 | Planned |
 
 The order above is the suggested delivery order. The dependency column
@@ -133,17 +133,17 @@ Repeat offline and verify that unrelated links and legacy rollback survive.
 
 [Finding A18](ARCHITECTURE.md#a18-two-incomplete-plans-can-agree-on-every-reported-destination)
 
-- [ ] Accept an optional list of expected outputs and paths, bound to
+- [x] Accept an [optional list](docs/release-review.md#required-destinations) of expected outputs and paths, bound to
   each release scope independently of its assembly plan. Reject ambiguous
   bindings and stale input. Keep existing route comparisons unchanged
   when expectations are absent.
-- [ ] Check each expected path against that side's inventory and final
+- [x] Check each expected path against that side's inventory and final
   writes. Distinguish an absent required file, unknown origin, verified
   replacement and an explicitly documented generated file. Never assign
   a producer from digest equality alone.
-- [ ] Report side, output, path and reason through the shared review API,
+- [x] Report side, output, path and reason through the shared review API,
   CLI and TUI. Keep incomplete evidence distinct from a policy violation.
-  Test direct and indexed execution with the original archives removed.
+  [Test direct and indexed execution](tests/core/release_workflow.py) with the original archives removed.
 
 **Exit test.** Require `product:img /opt/codec.dat` in the
 [three-repository exercise](docs/release-review.md#three-repository-check).

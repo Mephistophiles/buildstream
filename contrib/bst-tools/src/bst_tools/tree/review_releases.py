@@ -42,7 +42,11 @@ class ReleaseApp(App):
         self.rows = report["changes"]
 
     def compose(self):
-        yield Static(next(summary(self.report)) + "   ·   Manual producer associations", id="state", markup=False)
+        state = next(summary(self.report)) + "   ·   Manual producer associations"
+        if "expectations" in self.report:
+            count = sum(len(e["paths"]) for e in self.report["expectations"].values())
+            state += f"   ·   {count} required path checks (g)"
+        yield Static(state, id="state", markup=False)
         yield ResultTable(cursor_type="row", zebra_stripes=True)
         yield RichLog(wrap=True, auto_scroll=False, min_width=1, highlight=False, markup=False)
         yield Footer()

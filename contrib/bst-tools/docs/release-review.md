@@ -69,7 +69,9 @@ The v1 `sbom-release-comparison` JSON embeds both searches. For each
 the corresponding side's `matches[match].paths[path]`. Each hop points
 to archive evidence or an assembly history record. The side's `outputs`
 and `inputs` retain the manifest digests, producer identities and declarations.
-`policy.findings[].change` indexes the same change rows.
+Route findings use `policy.findings[].change` to index the same change
+rows. A missing required path has its own side, output and path even if
+there is no route to reference.
 
 Check `coverage.complete` before using absence as evidence. Missing
 outputs, incomplete searches, exhausted budgets, lost verification, changed
@@ -95,9 +97,77 @@ another provider can explain a replacement. A confirmed absence from
 the inventory can explain a removal. Equal bytes alone cannot explain
 a file left at the old path of an apparent move.
 
-These checks cover destinations reached on at least one side. Operations
-omitted from both plans are outside this comparison. Preserve the full
-packaging records alongside the inventories.
+With no expectations file these checks cover only destinations reached
+on at least one side. Preserve the full packaging records alongside the
+inventories.
+
+## Required destinations
+
+A missing copy can disappear from **both** plans. Define required regular
+files from the product specification independently of the packaging
+steps. Use one JSON file per side and pin it to the SHA-256 of that side's
+exact scope bytes. For example, run this in the same shell as the
+`inputs` example above.
+
+```bash
+for dir in "$old" "$new"; do
+    scope_sha=$(sha256sum "$dir/scope.json" | cut -d' ' -f1)
+    cat > "$dir/expected.json" <<EOF
+{
+  "format_version": 1,
+  "scope_sha256": "$scope_sha",
+  "paths": [{"output": "product:img", "path": "/opt/codec.dat"}]
+}
+EOF
+done
+checks=(
+    --before-assembly "$old/plan.json" --after-assembly "$new/plan.json"
+    --before-expectations "$old/expected.json" --after-expectations "$new/expected.json"
+    --source-path /usr/share/codec.dat --require-complete
+)
+bst-sbom "${inputs[@]}" "${checks[@]}" --json > review.json
+bst-review "${inputs[@]}" "${checks[@]}" --index review.db
+```
+
+Either side can have expectations. Use both for requirements that apply
+to both releases. Keep the two assembly plans even for a one-sided check.
+Supply 1 to 100,000 distinct pairs of scoped output ID and canonical
+absolute path. Unknown outputs, duplicate pairs, duplicate file bindings
+and stale scope pins are invalid. The checks use the entire inventory
+and final writes regardless of route filters. A matching digest elsewhere
+does not establish who wrote this file.
+
+Press `g` in review or inspect `expectations.before.paths` and
+`expectations.after.paths` in JSON. Each side retains the digest and
+size of its expectations file under `manifest`.
+
+| Reason | Interpretation |
+| --- | --- |
+| `verified-write` | All sources of the final write passed assembly checks. See the zero-based `step` in that side's history. |
+| `verified-replacement` | A later verified write superseded an earlier write to this exact destination. |
+| `documented-generated` | The release owner documented local generation and its bytes match the inventory. No producer route is inferred. |
+| `required-path-absent` | A complete inventory contains no regular file at that path. This is a policy finding, even without route changes. |
+| `unmapped-destination` | The file exists without a verified final writer or documented generation. |
+| `missing-output`, `missing-inventory`, `incomplete-assembly` | Evidence is missing or a traversal stopped. The check cannot establish a delivery. |
+
+For a file generated during packaging, add a `generated` object to
+its path entry. For example, an empty marker could use
+
+```json
+{
+  "output": "product:img",
+  "path": "/opt/installed",
+  "generated": {
+    "reason": "The installer creates this empty marker after configuration",
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "size": 0
+  }
+}
+```
+
+Use a printable explanation of up to 512 characters. A conflicting
+assembly writer or a mismatched identity invalidates the declaration.
+The explanation is a manual assertion and appears in the review report.
 
 ## CI policies
 
@@ -107,8 +177,9 @@ packaging records alongside the inventories.
 | `--forbid-provider REPO` | A verified chain in the candidate includes this exact repository. Repeat for more repositories. A file with only byte matches lacks the required provider evidence. |
 | `--require-complete` | Require full evidence even when no inclusion or provider rule is set. |
 
-With no rules, valid partial reports are available for inspection and exit
-0. Each policy requires complete evidence. Success exits 0, confirmed
+A confirmed missing required file exits 1. Incomplete evidence appears
+in `coverage.gaps` and by itself exits 0 unless one of the three options
+above requires complete evidence. Success exits 0, confirmed
 findings exit 1, and invalid or required-but-incomplete evidence exits 2.
 Status 2 takes precedence over findings. Preserve the report even on a
 nonzero exit. The separate [ELF baseline check](../README.md#exporting-spdx-and-checking-image-regressions)
@@ -136,5 +207,7 @@ pass with status 0. Forbidding the verified provider `platform/base`
 returns 1. Removing only the product's codec copy from the candidate
 plan leaves `/opt/codec.dat` in the image inventory. The strict
 comparison returns 2 with `unmapped-destination` on the after side.
-The SDK copy stays unchanged. Press `g` in interactive review to find
-the affected side, output and path.
+The SDK copy stays unchanged. The exercise then requires the product path
+on both sides. Omitting both copies yields two localized gaps and strict
+status 2. Restoring either clears only its own gap. Restoring both exits
+0. Direct and indexed results agree after the archives have been deleted.

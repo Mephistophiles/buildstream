@@ -184,6 +184,38 @@ def exercise(root):
         "product:img": ["missing-evidence"],
         "sdk:img": ["unchanged"],
     }
+    # The required destination is independent of either plan. Only pinned
+    # bundles remain. Equal bytes at the SDK do not explain the product.
+    expected = root / "expected.json"
+    target = {"output": "product:img", "path": "/opt/codec.dat"}
+    expected.write_text(json.dumps({"format_version": 1, "scope_sha256": plan["scope_sha256"], "paths": [target]}))
+    required = [*args, "--before-expectations", expected, "--after-expectations", expected]
+    index = root / "review.db"
+    for old, new in ((partial, partial), (full, partial), (partial, full), (full, full)):
+        command = required.copy()
+        command[command.index("--before-assembly") + 1] = old
+        command[command.index("--after-assembly") + 1] = new
+        gaps = [
+            {"side": side, "record": target["output"], "path": target["path"], "reason": "unmapped-destination"}
+            for side, file in (("before", old), ("after", new)) if file == partial
+        ]
+        status = 2 if gaps else 0
+        direct = sbom(root, *command, status=status)
+        assert sbom(root, *command, "--index", index, status=status) == direct
+        review = json.loads(direct)
+        assert review == compare_releases(
+            ReleaseInputs(scope, bundles, assembly=old, expectations=expected),
+            ReleaseInputs(scope, bundles, assembly=new, expectations=expected),
+            output="base:img", source_path="/usr/share/codec.dat", require_complete=True, index=index,
+        )
+        assert review["coverage"] == {"complete": not gaps, "gaps": gaps}
+        assert not review["policy"]["findings"]
+        changes = {row["output"]: row["changes"] for row in review["changes"]}
+        assert changes["sdk:img"] == ["unchanged"]
+        if len(gaps) == 2:
+            assert "product:img" not in changes
+        else:
+            assert changes["product:img"] == ["missing-evidence" if gaps else "unchanged"]
     return list(map(str, args)), result
 
 

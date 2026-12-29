@@ -103,8 +103,10 @@ class Assembly:
             self.report["controls"][key] = comparison
             if not comparison["same_inventory"]:
                 scope.gap("control-inventory-mismatch", key)
+        self.replayed = False
         try:
             self._replay(steps)
+            self.replayed = True
         except Stop as exc:
             scope.gap(str(exc), "assembly")
 

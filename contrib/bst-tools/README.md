@@ -1974,6 +1974,9 @@ For unpacked files and linked libraries, add [`--assembly plan.json`](docs/assem
 to follow renames, overlays, archive members and strip or objcopy steps.
 Use [`--compare-releases`](docs/release-review.md) to review both sets of
 paths and gate new inclusions, forbidden providers or incomplete evidence.
+Supply [required destinations](docs/release-review.md#required-destinations)
+with `--before-expectations` and `--after-expectations` to catch a file
+left unexplained by both assembly plans.
 
 `bst-sbom` builds an offline evidence report for **one final image**. Supply
 a tar checkout with the bytes you intend to ship. The command scans the

@@ -16,13 +16,16 @@
 from bst_tools.core.cli import positive_float, positive_int
 
 from .release_review import ReleaseInputs, compare_releases
+from .sbom_index_cli import query_index
 
 SIDES = ("before", "after")
 SELECTORS = ("output", "from_release", "element", "digest")
-OPTIONS = {f"{side}_{name}" for side in SIDES for name in ("bundle", "assembly", "report", "trace")}
+OPTIONS = {f"{side}_{name}" for side in SIDES for name in ("bundle", "assembly", "expectations", "report", "trace")}
 POLICIES = {"fail_on_new", "forbid_provider", "require_complete"}
 LIMITS = ("max_depth", "max_entries", "max_paths", "timeout")
-COMPARISON = OPTIONS | POLICIES | set(SELECTORS) | set(LIMITS) | {"member", "source_path", "relation"}
+COMPARISON = (
+    OPTIONS | POLICIES | set(SELECTORS) | set(LIMITS) | {"member", "source_path", "relation", "index", "index_stats"}
+)
 
 
 def traversal_options(group, *, nested=False):
@@ -56,6 +59,8 @@ def configure(parser, source, *, review=False):
     )
     group = parser.add_argument_group("Release comparison")
     if review:
+        group.add_argument("--index", metavar="DB", help="Reuse release inventories in a local index")
+        group.add_argument("--index-stats", action="store_true", help="Print index counters as JSON on stderr")
         selectors(group.add_mutually_exclusive_group())
         group.add_argument("--relation", choices=("contained", "assembled"))
         group.add_argument("--source-path", metavar="PATH")
@@ -91,6 +96,12 @@ def configure(parser, source, *, review=False):
             help="Replay a bound assembly plan on this side",
         )
         group.add_argument(
+            f"--{side}-expectations",
+            metavar="JSON",
+            action="append",
+            help="Check required destinations bound to this side's scope",
+        )
+        group.add_argument(
             f"--{side}-report",
             nargs=2,
             action="append",
@@ -108,23 +119,31 @@ def configure(parser, source, *, review=False):
 
 def comparison(args):
     def inputs(side, scope):
+        paths = getattr(args, side + "_expectations") or ()
+        if len(paths) > 1:
+            raise ValueError(f"Supply only one --{side}-expectations file")
         return ReleaseInputs(
             scope,
             getattr(args, side + "_bundle") or (),
             assembly=getattr(args, side + "_assembly"),
+            expectations=paths[0] if paths else None,
             attachments=getattr(args, side + "_report") or (),
             traces=getattr(args, side + "_trace") or (),
         )
 
     before, after = args.compare_releases
-    return compare_releases(
-        inputs("before", before),
-        inputs("after", after),
-        **{key: getattr(args, key) for key in (*SELECTORS, *LIMITS)},
-        relation=args.relation,
-        source_path=args.source_path,
-        member=args.member,
-        fail_on_new=args.fail_on_new,
-        forbidden=args.forbid_provider or (),
-        require_complete=args.require_complete,
-    )
+    if args.index_stats and args.index is None:
+        raise ValueError("--index-stats requires --index DB")
+    with query_index(args) as index:
+        return compare_releases(
+            inputs("before", before),
+            inputs("after", after),
+            **{key: getattr(args, key) for key in (*SELECTORS, *LIMITS)},
+            relation=args.relation,
+            source_path=args.source_path,
+            member=args.member,
+            fail_on_new=args.fail_on_new,
+            forbidden=args.forbid_provider or (),
+            require_complete=args.require_complete,
+            index=index,
+        )

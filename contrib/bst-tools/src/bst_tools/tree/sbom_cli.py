@@ -45,7 +45,7 @@ def configure(parser):
     source.add_argument("--make-scope", action="store_true", help="Print portable JSON pins for the supplied bundles")
     source.add_argument("--release-scope", metavar="JSON", help="Search a pinned cross-repository collection offline")
     parser.add_argument(
-        "--index", metavar="DB", help="Reuse verified local postings with --report, --containment or --release-scope"
+        "--index", metavar="DB", help="Reuse local postings for reports, containment, release scopes and comparisons"
     )
     parser.add_argument("--index-stats", action="store_true", help="Print index counters as JSON on stderr")
     sbom_release_cli.configure(parser, source)

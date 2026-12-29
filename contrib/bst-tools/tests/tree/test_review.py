@@ -419,3 +419,28 @@ async def test_three_repository_missing_copy_in_review(tmp_path, monkeypatch, ca
         assert "copy '/share/codec.dat' -> '/opt/codec.dat'" in detail(app)
         await pilot.press("g")
         assert gap in detail(app) and "missing evidence   status 2" in detail(app)
+
+
+async def test_required_paths_in_review_without_any_matching_route(tmp_path, monkeypatch, capsys):
+    from bst_tools.tree.review_releases import ReleaseApp
+    from .test_release_compare import assembled_args, assembled_pair, run
+    from .test_release_expectations import expected, omit
+
+    side = omit(assembled_pair(tmp_path / "side"))
+    pins = str(expected(side))
+    args = assembled_args(side, side) + [
+        "--before-expectations", pins, "--after-expectations", pins, "--require-complete",
+        "--index", str(tmp_path / "review.db"),
+    ]
+    result = run(capsys, args, 2)
+    apps = []
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
+    monkeypatch.setattr(sys.stdout, "isatty", lambda: True)
+    monkeypatch.setattr(ReleaseApp, "run", lambda app: apps.append(app))
+    assert main(args) == 0
+    (app,) = apps
+    assert app.report == result and not result["changes"]
+    async with app.run_test(size=(132, 30)) as pilot:
+        await pilot.press("g")
+        for label in ("before", "after"):
+            assert f"unmapped-destination   sdk:img   {label}   '/x'" in detail(app)
