@@ -1,6 +1,7 @@
 # BuildStream tools roadmap
 
-The [P24 architecture audit](ARCHITECTURE.md) covered the 32 commands available then.
+The [P37 architecture audit](ARCHITECTURE.md) covers the 33 commands and
+explains the [next seven stages](#next-stages).
 P25–P37 are complete. The tools now show **which repositories and releases consume an
 output, where its bytes survive, and what evidence supports each hop**.
 Start with the [three-image exercise](docs/sbom.md#three-image-exercise).
@@ -8,6 +9,191 @@ Continue with the [cross-repository release exercise](docs/release-scope.md)
 and [compare two releases](docs/release-review.md).
 
 <a id="next-stages"></a>
+
+## Priorities after the P37 audit
+
+**Next milestone.** Install once with pipx on Linux and run a live
+snapshot using the included BuildStream when no external `bst` exists.
+Keep existing PATH-based projects working. Make version differences
+visible before using a trace to suggest removing a dependency.
+
+| Phase | Deliverable | Depends on | Status |
+| --- | --- | --- | --- |
+| [P38](#p38) | Single runtime selection for live commands | P37 | Next |
+| [P39](#p39) | Consistent trace eligibility for dependency decisions | P37 | Planned |
+| [P40](#p40) | Reproducible project plugins and diagnostics | P38, P39 | Planned |
+| [P41](#p41) | Recoverable pipx updates and offline installation | P40 | Planned |
+| [P42](#p42) | Independent checks for required release destinations | P37 | Planned |
+| [P43](#p43) | Compiler and snapshot changes in release reviews | P37 | Planned |
+| [P44](#p44) | Shared scope rules and bounded live path queries | P35, P36 | Planned |
+
+The order above is the suggested delivery order. The dependency column
+allows the release work to proceed independently. Preserve the base
+wheel, API v1 readers and deterministic offline operation throughout.
+
+<a id="p38"></a>
+
+## P38 — Resolve BuildStream once per live operation
+
+[Finding A14](ARCHITECTURE.md#a14-a-fresh-installation-can-record-with-an-engine-it-cannot-find-for-queries)
+
+- [ ] Give the project adapter one lazy resolver. Support an explicit
+  executable or a request for the private engine. In automatic mode prefer
+  a runnable `bst` on PATH for compatibility, then try the tools environment's
+  own executable. An unavailable explicit choice is an error. Never retry
+  a failed project command with another engine.
+- [ ] Use the selection for version checks, graph capture, source queries,
+  artifact access, interactive operations and the early blame/grep checks.
+  Keep trace recording pinned and preserve the fork-specific provenance
+  launcher. Show the selected source, version and any mismatch in doctor.
+  Keep local executable paths out of portable reports.
+- [ ] Extend the [pipx job](../../.github/workflows/bst-tools-core.yml)
+  with a real minimal project, a PATH without `bst` and a second case
+  with an external engine. Check explicit choices, option forwarding,
+  an absent engine on a fresh `--no-trace` install and offline replay.
+
+**Exit test.** On a capable Linux runner, install from the checkout into
+a clean pipx home. Capture `app.bst`, inspect a built artifact and run
+the trace probe without publishing `bst` or `strace`, modifying system
+Python or adding the private bin directory to PATH. An external engine
+that rejects the project must return its original diagnostic.
+
+<a id="p39"></a>
+
+## P39 — Apply one trace compatibility rule before suggesting removals
+
+[Finding A15](ARCHITECTURE.md#a15-a-trace-rejected-by-lint-can-still-support-a-suggestion)
+
+- [ ] Separate valid journal events from evidence sufficient for a
+  negative conclusion. Share the decision and reason codes across usage,
+  impact, optimization and lint. Preserve existing strict key, attempt,
+  loss, observer and output checks.
+- [ ] Compare known BuildStream versions and available project context.
+  Distinguish a contradiction from unavailable context. Document which
+  fields are required for each decision. Keep historical replay and
+  positive observations available when suggestions are withheld.
+- [ ] Define a versioned extension for project identity, options and
+  plugin context with explicit handling of missing fields. Avoid storing
+  secrets, absolute host paths or the full environment. Preserve v1 input.
+
+**Exit test.** With the A15 journal, all decision paths exclude
+`lib.bst` from actionable candidates and explain the version mismatch.
+Replay still shows recorded events. Test matching versions, an old
+journal, conflicting options, mixed runs and a compatible control that
+still produces a candidate. Check both single-revision and baseline CI.
+
+<a id="p40"></a>
+
+## P40 — Reproduce the project's plugin environment
+
+[Finding A16](ARCHITECTURE.md#a16-host-checks-cannot-establish-project-plugin-readiness)
+
+- [ ] Support a user-selected set of pinned plugin requirements and
+  constraints for the tools environment. Preview changes and detect
+  conflicts with the recorder pin. Never install packages just because
+  a project references them. Leave external and provenance environments
+  under their respective owners' control.
+- [ ] Let doctor explain which environment supplies each capability,
+  including plugin versions, missing distributions and native prerequisites.
+  Offer an explicit, time-limited target load to test project plugins.
+  Default checks must not run project code.
+- [ ] Record available plugin identity through P39. Document how to
+  diagnose a project that loads in external `bst` but fails in the recorder.
+  Include fresh Linux, headless, no-trace and provenance installation cases.
+
+**Exit test.** A fixture using a pip plugin fails the requested probe
+with a precise missing-package diagnostic. Installing the selected profile
+makes both private snapshot and recording work. A conflicting pin fails
+before mutation. System Python and a separate pipx `bst` stay unchanged.
+
+<a id="p41"></a>
+
+## P41 — Keep a working installation through failed updates
+
+[Finding A17](ARCHITECTURE.md#a17-link-rollback-and-environment-recovery-have-different-boundaries)
+
+- [ ] Prepare and verify a candidate before switching existing commands,
+  preserving executable shebangs and pipx ownership. Define recovery for
+  interrupted publication, repeated upgrades, uninstall, legacy migration
+  and a separately failing provenance installation.
+- [ ] Reapply the chosen plugin and strace profile. Validate supplied
+  wheels against a trusted digest and platform, and key locally built
+  wheels by source and recipe. Make private versus system strace selection
+  observable on upgrades.
+- [ ] Document a wheelhouse procedure covering the package, build
+  requirements, extras, plugins and native wheel. Test with network
+  disabled after preparation. Run dependency and command checks before
+  switching links.
+
+**Exit test.** Inject failures at wheel preparation, plugin installation,
+dependency validation and link publication. The previous commands and
+plugin versions remain runnable or are restored by documented recovery.
+Repeat offline and verify that unrelated links and legacy rollback survive.
+
+<a id="p42"></a>
+
+## P42 — Check required product paths even when both plans omit them
+
+[Finding A18](ARCHITECTURE.md#a18-two-incomplete-plans-can-agree-on-every-reported-destination)
+
+- [ ] Accept an optional list of expected outputs and paths, bound to
+  each release scope independently of its assembly plan. Reject ambiguous
+  bindings and stale input. Keep existing route comparisons unchanged
+  when expectations are absent.
+- [ ] Check each expected path against that side's inventory and final
+  writes. Distinguish an absent required file, unknown origin, verified
+  replacement and an explicitly documented generated file. Never assign
+  a producer from digest equality alone.
+- [ ] Report side, output, path and reason through the shared review API,
+  CLI and TUI. Keep incomplete evidence distinct from a policy violation.
+  Test direct and indexed execution with the original archives removed.
+
+**Exit test.** Require `product:img /opt/codec.dat` in the
+[three-repository exercise](docs/release-review.md#three-repository-check).
+Omitting the copy on both sides produces two localized gaps and strict
+status 2. Restoring one side clears only its gap. Restoring both passes
+and preserves the unchanged SDK result.
+
+<a id="p43"></a>
+
+## P43 — Explain build metadata changes even with identical bytes
+
+[Finding A19](ARCHITECTURE.md#a19-a-compiler-change-can-disappear-from-the-release-diff)
+
+- [ ] Retain validated tool name/version pairs and saved snapshot
+  digest and size in release queries. Track declarations for producers,
+  intermediate builds and final consumers along the selected routes.
+- [ ] Show metadata differences separately from content, provider and
+  verified inclusion changes. Normalize tool ordering, handle conflicting
+  entries explicitly and distinguish missing metadata from tool removal.
+- [ ] Preserve old bundles and default policy behavior. Version any changed
+  report and index contracts. Share the result across CLI, API and TUI.
+
+**Exit test.** Changing only clang 17.0.6 to 22.1.3 identifies the build
+and affected route, with no change to file bytes or verified relationships.
+Check snapshot-only changes, reordered tools, missing metadata on one
+side, an unrelated build and a warm index against direct replay.
+
+<a id="p44"></a>
+
+## P44 — Bound live path storage and align scope semantics
+
+[Finding A20](ARCHITECTURE.md#a20-live-paths-retain-a-full-predecessor-map-per-root)
+
+- [ ] Share pure scope transitions below both adapters. Preserve the
+  distinction between a build root and a runtime revisit, deterministic
+  tie breaking, existing result shapes and the acyclic import graph.
+- [ ] Defer witness construction until requested. Bound retained traversal
+  state independently of the number of roots for a single destination,
+  excluding input and emitted results. Measure repeated queries separately.
+- [ ] Compare live and saved answers on generated DAGs, diamonds, multiple
+  roots and synthetic cycles in every scope. Track peak memory, visits,
+  retained entries and output size on shared and disjoint closures.
+
+**Exit test.** The 1,000-root A20 case returns the same 1,000 shortest
+paths without retaining 1,001,000 predecessor entries. Demonstrate linear
+retained state as that fixture doubles. The cycle case agrees across both
+adapters and P36 usage benchmarks still pass.
 
 ## Priorities after the P33 audit
 

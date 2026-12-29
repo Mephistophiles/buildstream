@@ -1,4 +1,192 @@
-# Architecture review of bst-tools after P24
+# Architecture review of bst-tools after P37
+
+Reviewed 2026-12-29 at [a2da1d2](https://github.com/Mephistophiles/buildstream/tree/a2da1d271ecd1e5f0196b70335ac7c6c9378a889/contrib/bst-tools).
+[Roadmap P38–P44](roadmap.md#next-stages) · [P24 review](#architecture-review-of-bst-tools-after-p24) ·
+[P14 review](#historical-review-after-p14)
+
+**Start with runtime selection.** On Linux a fresh pipx install already
+contains the BuildStream needed for recording. A live snapshot can still
+fail to find `bst`. With a second installation on PATH the snapshot and
+the trace can use different versions and plugins. That matters because the
+commands that suggest dependency changes disagree on which traces to trust.
+
+Keep one distribution, standalone commands, the headless Python API and
+offline replay. Keep the version pin around the recorder's private
+BuildStream interfaces. A shared decision about which executable to run
+belongs in the live adapter. Evidence checks belong in the readers and
+analysis code so they also work on machines with no BuildStream installation.
+
+## P37 baseline and verification
+
+- Counted 33 [entry points](pyproject.toml). The static graph from the
+  [import tests](tests/tree/test_imports.py) has 147 `bst_tools` modules,
+  493 internal import edges and no cycles. Including `bst_tree` gives 149
+  modules and 494 edges. The project adapter is reachable from 25 entry
+  points including local imports. This measures potential impact, not
+  which invocations start a process. The trace worker starts separately.
+- P34 checks the output of traced attempts and gaps on known assembly
+  routes. P35 keeps scoped queries separate from declarations. P36
+  reduces repeated usage analysis. P37 splits SBOM command modes and
+  [shares release comparison](src/bst_tools/tree/release_review.py) between
+  frontends. Extend those boundaries instead of adding another frontend.
+- Ran the suite on Linux with Python 3.12 (1,186 passed, 20 skipped) and
+  the [base wheel exercise](tests/core/headless_smoke.py) separately.
+  Used an isolated pipx home for the installation test below. Live builds,
+  the fork's provenance backend and a private strace rebuild were outside
+  this local run. The release and graph probes use synthetic data.
+
+## Which environment runs each operation today?
+
+| Operation | Runtime at P37 | What the user must supply |
+| --- | --- | --- |
+| Saved graph, journal replay, offline release comparison | Base wheel, no live engine | Saved inputs. Python callers need the package in their own environment. |
+| Live snapshot, source query, artifact checkout | [Project commands](src/bst_tools/core/project.py) and [inspection](src/bst_tools/tree/inspection.py) invoke `bst` on PATH | An accessible CLI with the project's plugins |
+| Record a build | [Recorder](src/bst_tools/tree/trace_cli.py) starts [its worker](src/bst_tools/tree/trace_backend.py) with its own Python and BuildStream 2.8.2 | Project plugins in that environment, a usable local backend and tracing prerequisites |
+| YAML history | [Provenance selection](src/bst_tools/tree/adapter.py) prefers the [private fork launcher](install-provenance.sh), then tries `bst` | A backend supporting the provenance extension and its own plugins |
+
+None of these requires installing Python packages into system Python.
+A separate pipx installation of BuildStream can supply the PATH command.
+Injecting a plugin into that installation does not make it importable by
+the recorder. The Linux installer enables recording by default. System
+call collection still needs `--syscalls` or `--file-access`. Native tools
+such as `rg`, sandbox support and a working strace for file observations
+remain separate requirements for the modes that use them.
+
+## Findings after P37
+
+### A14. A fresh installation can record with an engine it cannot find for queries
+
+**Reproduced · P38.** On Linux x86-64, use a fresh pipx home with its bin
+directory on PATH, no other `bst`, and an installed system strace. From
+the checkout root, with an absolute path to an empty scratch directory in `$project`, run
+
+```sh
+./contrib/install-bst-tools.sh --system-strace
+"$(pipx environment --value PIPX_LOCAL_VENVS)/bst-tools/bin/bst" --version
+mkdir -p "$project/elements"
+printf 'name: runtimecheck\nmin-version: 2.0\nelement-path: elements\n' > "$project/project.conf"
+printf 'kind: manual\n' > "$project/elements/app.bst"
+(cd "$project" && bst-snapshot app.bst)
+```
+
+The private command printed 2.8.2. The snapshot exited 2 with
+`[Errno 2] No such file or directory: 'bst'`. Temporarily adding the
+private bin directory for that process reached BuildStream, where this
+host denied an AF_UNIX socket. That second failure is independent. A
+successful live snapshot still needs a capable CI runner.
+
+[Link publication](pipx_links.py) deliberately keeps `bst` private.
+[CI](../../.github/workflows/bst-tools-core.yml) verifies that property
+and the recorder pin. Neither check exercises this live query.
+`command_base()` uses a literal command name. [Blame](src/bst_tools/blame/cli.py)
+and [grep](src/bst_tools/grep/cli.py) also check PATH themselves. Changing
+only the command builder would leave those checks inconsistent.
+
+### A15. A trace rejected by lint can still support a suggestion
+
+**Reproduced · P39.** Load [after.json](tests/tree/contracts/after.json),
+set snapshot metadata to project `probe`, version `2.8.2`, options `{}`,
+and keep its strict flag and keys. Read a fresh copy of
+[tool-only.jsonl](tests/tree/contracts/tool-only.jsonl) for each operation.
+The journal reports BuildStream 2.8.0.
+
+| Operation on `app.bst` | Observed result |
+| --- | --- |
+| [Replay](src/bst_tools/tree/trace.py) and [usage](src/bst_tools/tree/usage.py) | Replay accepted. Usage labels `lib.bst` unobserved. |
+| [Impact](src/bst_tools/tree/usage_review.py) and [optimization](src/bst_tools/tree/optimization.py) | Both include `lib.bst` in `usage.eligible`. |
+| [Single-revision lint](src/bst_tools/tree/lint_usage.py) | Rejects the journal because the BuildStream version differs. |
+
+Reading historical events is useful. The risk arises when a missing
+observation becomes a suggestion to remove a dependency. Matching keys
+and strictness alone do not satisfy lint's version rule. The v1 run
+header also lacks project options and plugin identity. Keep positive
+observations visible and make eligibility a shared, explicit decision.
+This probe does not establish that the dependency is actually unused.
+
+### A16. Host checks cannot establish project plugin readiness
+
+**Coverage gap · P40.** The clean tools environment contained BuildStream
+2.8.2 and no additional BuildStream plugin distributions. The optional
+provenance installer pins two plugin packages separately.
+[Doctor](src/bst_tools/tree/doctor.py) warns about missing host tools.
+Its `--check` concerns tracing and its [probe](src/bst_tools/tree/doctor_probe.py)
+uses a disposable project. Neither verifies that the user's target loads
+with the selected engine. Report separate results for runtime availability,
+project loading and actual build observation. Project loading can execute
+plugin code and should require an explicit request.
+
+### A17. Link rollback and environment recovery have different boundaries
+
+**Code inspection · P41.** The [installer](../install-bst-tools.sh) stages
+public links, but `--force` updates the named pipx environment before
+strace preparation, injection and the dependency check. Existing links
+may already point there. `--rollback` restores retained legacy `bst-cas`
+links. It cannot restore a previous version of that same environment.
+Optional provenance installation runs after publication.
+
+[Wheel selection](build_strace.py) checks the supplied wheel's filename
+and existence and reuses a cache entry by name. That does not identify
+the build recipe or authenticate a supplied file. Treat supplied wheels
+as operator inputs and test recovery with injected failures. No damaged
+user installation was observed.
+
+### A18. Two incomplete plans can agree on every reported destination
+
+**Reproduced, documented limit · P42.** Reuse the
+[three-repository fixture](tests/core/release_workflow.py). Leave the
+archives and config steps intact. Omit the copy to `/opt/codec.dat` from
+**both** plans. Compare `base:img` at `/usr/share/codec.dat` with
+`require_complete=True`. The only row is the unchanged SDK, coverage is
+complete and status is 0. Querying the product destination directly gives
+`unmapped-destination`.
+
+[P34 checks paths reached on either side](docs/release-review.md#partial-packaging-plans).
+A release owner asking whether all required product paths were explained
+needs an independent list of destinations. Inferring a copy from equal
+bytes would hide precisely the missing evidence.
+
+### A19. A compiler change can disappear from the release diff
+
+**Reproduced · P43.** Publish two copies of the
+[comparison fixture](tests/tree/test_release_compare.py) with only the
+declared clang version changed from 17.0.6 to 22.1.3. Keep the same
+archives, revisions and runs. The pinned scopes differ. Comparing
+`base:img` returns one unchanged row, complete coverage and status 0.
+
+[Build records](src/bst_tools/tree/release_records.py) validate optional
+`tools` and `snapshot`. [Scope collection](src/bst_tools/tree/release_scope.py)
+drops both from the output projection, and [comparison](src/bst_tools/tree/release_compare.py)
+does not include them in build identity. Expose declared metadata changes
+separately from changed bytes and verified input relations. A declared
+compiler version alone cannot prove which binary produced a file.
+
+### A20. Live paths retain a full predecessor map per root
+
+**Measured on synthetic graphs · P44.** Give each of N roots a build
+edge to the first of N libraries connected by run edges. Construct
+[`Paths.for_scope`](src/bst_tools/core/project.py) in build scope and
+request only the first library. Count entries in the predecessor maps
+before rendering the N two-node answers.
+
+| N | Stored entries | Returned paths |
+| ---: | ---: | ---: |
+| 250 | 62,750 | 250 |
+| 500 | 250,500 | 500 |
+| 1,000 | 1,001,000 | 1,000 |
+
+This is N × (N + 1) retained entries for that shape. P36 optimized a
+different caller. There is also semantic drift. On a synthetic cycle
+with A building against B, B requiring A at runtime and A requiring C
+at runtime, [snapshot traversal](src/bst_tools/tree/traversal.py) reaches
+C via A → B → A → C in build scope. The live helper visits A only once
+and returns no path. This tests traversal state, without assuming that
+BuildStream accepts such a project. Share scope transitions below both
+callers and keep their output contracts independent.
+
+---
+
+
+## Architecture review of bst-tools after P24
 
 Reviewed 2026-12-28 at [8e191b8](https://github.com/Mephistophiles/buildstream/tree/8e191b8b28818a54f873735e7c39491d62c8a744/contrib/bst-tools).
 [P25–P33](roadmap.md#release-tracking-and-shared-analysis) · [Three-image SBOM exercise](docs/sbom.md#three-image-exercise) ·
