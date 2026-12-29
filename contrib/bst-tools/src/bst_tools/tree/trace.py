@@ -24,9 +24,10 @@ from bst_tools.core.json_input import Budget
 from bst_tools.core.json_input import records as json_records
 from bst_tools.core.ownership import Owner, PathOwners
 
+from . import plugin_profile
 from .trace_context import validate_context
 
-LIVE_BST_VERSION = "2.8.2"
+LIVE_BST_VERSION = plugin_profile.LIVE_BST_VERSION
 FILE_OPERATIONS = ("read", "pread64", "access", "faccessat", "newfstatat", "statx")
 DEFAULT_LIMIT = 64 * 1024 * 1024
 RECORD_LIMIT = 64 * 1024

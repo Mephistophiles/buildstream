@@ -2,7 +2,7 @@
 
 The [P37 architecture audit](ARCHITECTURE.md) covers the 33 commands and
 explains the [next seven stages](#next-stages).
-P25–P37 are complete. The tools now show **which repositories and releases consume an
+P25–P40 are complete. The tools now show **which repositories and releases consume an
 output, where its bytes survive, and what evidence supports each hop**.
 Start with the [three-image exercise](docs/sbom.md#three-image-exercise).
 Continue with the [cross-repository release exercise](docs/release-scope.md)
@@ -12,16 +12,16 @@ and [compare two releases](docs/release-review.md).
 
 ## Priorities after the P37 audit
 
-**Next milestone.** P38 selects the BuildStream executable and P39
-checks its recorded context before suggesting dependency changes. P40
-will make the required project plugins reproducible in that environment.
+**Next milestone.** P41 will preserve a working installation through
+failed pipx updates and support offline installation. P38–P40 cover
+runtime selection, trace compatibility and project plugin profiles.
 
 | Phase | Deliverable | Depends on | Status |
 | --- | --- | --- | --- |
 | [P38](#p38) | Single runtime selection for live commands | P37 | Complete |
 | [P39](#p39) | Consistent trace eligibility for dependency decisions | P37 | Complete |
-| [P40](#p40) | Reproducible project plugins and diagnostics | P38, P39 | Next |
-| [P41](#p41) | Recoverable pipx updates and offline installation | P40 | Planned |
+| [P40](#p40) | Reproducible project plugins and diagnostics | P38, P39 | Complete |
+| [P41](#p41) | Recoverable pipx updates and offline installation | P40 | Next |
 | [P42](#p42) | Independent checks for required release destinations | P37 | Planned |
 | [P43](#p43) | Compiler and snapshot changes in release reviews | P37 | Planned |
 | [P44](#p44) | Shared scope rules and bounded live path queries | P35, P36 | Planned |
@@ -85,20 +85,20 @@ compares a real recording with its snapshot.
 
 [Finding A16](ARCHITECTURE.md#a16-host-checks-cannot-establish-project-plugin-readiness)
 
-- [ ] Support a user-selected set of pinned plugin requirements and
+- [x] Support a [user-selected set](docs/core.md#project-plugin-profiles) of pinned plugin requirements and
   constraints for the tools environment. Preview changes and detect
   conflicts with the recorder pin. Never install packages just because
   a project references them. Leave external and provenance environments
   under their respective owners' control.
-- [ ] Let doctor explain which environment supplies each capability,
+- [x] Let [doctor](docs/doctor.md#check-a-project) explain which environment supplies each capability,
   including plugin versions, missing distributions and native prerequisites.
   Offer an explicit, time-limited target load to test project plugins.
   Default checks must not run project code.
-- [ ] Record available plugin identity through P39. Document how to
+- [x] Record available plugin identity through P39. Document how to
   diagnose a project that loads in external `bst` but fails in the recorder.
   Include fresh Linux, headless, no-trace and provenance installation cases.
 
-**Exit test.** A fixture using a pip plugin fails the requested probe
+**Exit test.** A [pip plugin fixture](tests/core/pipx_plugins.sh) fails the requested probe
 with a precise missing-package diagnostic. Installing the selected profile
 makes both private snapshot and recording work. A conflicting pin fails
 before mutation. System Python and a separate pipx `bst` stay unchanged.

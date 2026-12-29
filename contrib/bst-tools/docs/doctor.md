@@ -31,7 +31,7 @@ build exit code and dropped record count still describe the entire run.
 
 **Share only the reviewed doctor report.** The journal and task logs can
 contain project names, credentials and other private data. The doctor
-uses fixed check IDs, explanations and suggested actions. It includes
+uses structured check IDs, explanations and suggested actions. It includes
 package versions, OS and CPU family, counters and up to eight numeric
 attempt IDs per gap category. It excludes element names, keys, command
 lines, environment values, host and artifact paths and raw tool output.
@@ -44,6 +44,43 @@ can also occur in messages printed by a project.
 To map the sample attempt numbers back to project elements locally, use
 `bst-trace --replay run.jsonl`.
 
+## Check a project
+
+First check the [profile](core.md#project-plugin-profiles) without
+loading a target. Then, only for a trusted checkout, test a real target.
+
+```sh
+bst-doctor --plugins plugins.txt --check
+bst-doctor --probe-project app.bst -C /path/to/project --timeout 30 --check
+BST_TOOLS_BST=private bst-doctor --plugins plugins.txt --probe-project app.bst -C /path/to/project
+```
+
+By default `plugins.private` counts distributions advertising BuildStream
+entry points in the tools interpreter. With either option the report
+includes their names and numeric releases. A profile adds a
+`plugins.pin.<name>` check for each distribution. A missing-package
+diagnostic can also include the distribution name. Review these identifiers
+before sharing a report. The doctor never installs packages.
+
+`--probe-project TARGET` runs strict, non-interactive `bst show --deps none`
+with a separate timeout and a 256 KiB output limit per invocation.
+Pass project options with repeated `--option NAME VALUE`. Loading can
+execute plugin code and use BuildStream caches. It does not build the
+target. The probe reports `project.live` for the selected executable and
+`project.recorder` for the pinned Linux interpreter. A shared executable
+needs one load. An unavailable recorder is marked skipped. External
+plugin inventories are unknown. A successful load tests this target
+and these options only.
+
+If the external CLI loads the target but the recorder reports a missing
+distribution, check the plugin package and compatible version in the
+project's pip origin. Add the approved pin to your profile, preview it,
+install it and repeat the check. Changing PATH alone leaves the recorder
+unchanged. If only the external CLI fails, select `BST_TOOLS_BST=private`
+or fix the external installation. After changing plugins, capture a new
+private snapshot and recording so their plugin fingerprints agree.
+Use `--probe` separately to test actual file observation and native tools.
+
 ## Interpret the checks
 
 For live project queries, `host.bst` reports the
@@ -51,7 +88,7 @@ For live project queries, `host.bst` reports the
 with bounded output and a timeout of at most ten seconds. `versions.bst`
 is the selected CLI release. `versions.BuildStream` is the package in the
 Linux recorder environment. A mismatch is advisory and does not change
-the trace-only `--check` policy. Version checks do not load a target or
+the default trace check. Version checks do not load a target or
 test its plugins. Use `--offline` with a journal or log to skip host checks.
 
 | Signal | What to check next |
@@ -105,6 +142,9 @@ by default). Short helper checks use at most 5 or 10 seconds each.
 `--max-bytes` limits each evidence file to 64 MiB by default.
 Exit 0 means the report was produced, including when a feature is missing.
 With `--check`, blocked or inconclusive trace checks and log findings exit 1.
+When only a profile or project load is requested, the exit code covers
+plugin and target checks only. Adding a trace, log or synthetic probe
+also checks the trace environment.
 Missing optional analyzers and unresolved syscall lines alone do not fail
 that check. Invalid options, unreadable evidence and write errors exit 2.
 The doctor still produces a report for invalid evidence when possible.

@@ -13,7 +13,6 @@
 #
 """Collect context at capture time without importing any project plugin."""
 
-import re
 import sysconfig
 from importlib.metadata import distributions
 from pathlib import Path
@@ -21,14 +20,27 @@ from pathlib import Path
 from ruamel.yaml import YAML
 from ruamel.yaml.error import YAMLError
 
+from .plugin_profile import normalize
 from .trace_context import fingerprint
+
+
+def own_bst(executable):
+    try:
+        return (Path(sysconfig.get_path("scripts")) / "bst").samefile(executable)
+    except OSError:
+        return False
 
 
 def plugin_digest(executable=None):
     """Only describe this interpreter's plugin distributions for its own bst."""
+    if executable is not None and not own_bst(executable):
+        return None
+    inventory = plugin_inventory()
+    return fingerprint(inventory) if inventory is not None else None
+
+
+def plugin_inventory():
     try:
-        if executable is not None and not (Path(sysconfig.get_path("scripts")) / "bst").samefile(executable):
-            return None
         plugins = []
         for dist in distributions():
             entries = sorted(
@@ -38,8 +50,8 @@ def plugin_digest(executable=None):
                 name, version = dist.metadata["Name"], dist.version
                 if not name or not version:
                     return None
-                plugins.append((re.sub(r"[-_.]+", "-", name).lower(), version, entries))
-        return fingerprint(sorted(plugins))
+                plugins.append((normalize(name), version, entries))
+        return sorted(plugins)
     except (OSError, KeyError, TypeError, ValueError):
         return None
 

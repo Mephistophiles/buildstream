@@ -56,11 +56,52 @@ keep the generic name `bst`. To run a raw command with the pipx copy, use
 
 `bst-trace` always uses its pinned Python adapter. The optional private
 YAML history launcher still takes precedence for provenance queries.
-Each engine must have the plugins your project uses. For example, if
-your project needs `buildstream-plugins` 2.7.0 in the private environment,
-use `pipx inject bst-tools 'buildstream-plugins==2.7.0'` followed by
-`pipx runpip bst-tools check`. This does not change an external installation.
-Matching versions in [doctor](doctor.md) do not establish plugin parity.
+Each engine needs its own project plugins.
+
+## Project plugin profiles
+
+Keep a reviewed [list of pins](../examples/plugins.txt) alongside your
+project. Select it explicitly when installing the tools. The installer
+never reads plugin requirements from `project.conf`. From the checkout
+root, preview and install the example with optional
+[constraints](../examples/plugin-constraints.txt).
+
+```sh
+pins=contrib/bst-tools/examples/plugins.txt
+limits=contrib/bst-tools/examples/plugin-constraints.txt
+./contrib/install-bst-tools.sh --plugins "$pins" --constraints "$limits" --dry-run
+./contrib/install-bst-tools.sh --plugins "$pins" --constraints "$limits"
+bst-doctor --plugins "$pins" --check
+```
+
+Use one exact `distribution==version` per line. Blank lines and `#`
+comments are allowed. Each UTF-8 file is limited to 64 KiB. Constraints
+can also specify ranges such as `requests>=2.32,<3`. Use a single line
+per normalized name. URLs, extras, markers, nested files and pip options
+are rejected. Put index configuration in your trusted pip settings.
+
+| Installation | What to select |
+| --- | --- |
+| Fresh Linux worker | Add `--plugins FILE` to the normal install. The private recorder requires BuildStream 2.8.2. |
+| Headless worker | Add `--headless` on first install or a suite update. The private engine remains available. |
+| Existing tools with tracing | Use `--plugins FILE` alone to inject or update the selected pins. Omitted plugins stay installed. Add `--force` and repeat desired flags to update the suite too. |
+| Fresh `--no-trace` | Manage plugins with the external engine. To use profiles, install the suite with `--force --trace --plugins FILE`. |
+| YAML history | `--provenance` separately installs its own runtime. Manage [additional history plugins](../README.md#configuration-provenance) in that runtime. Profiles affect only bst-tools. |
+
+The preview asks pip to resolve the requested set together with the
+recorder pin before pipx changes the environment. Fresh installations
+and suite updates resolve the checkout in a temporary venv. Plugin-only
+updates resolve against the installed tools. Use a Python with venv and
+pip supporting `install --dry-run --report`. Resolution may download
+packages and run build backends, so use trusted inputs even for previews.
+A preview covers Python dependencies. Native tracer preparation and
+provenance installation are separate. Applying the profile resolves it
+again, constrains pipx to the resulting versions and runs `pip check`.
+A later installation failure can still require manual recovery.
+
+Next, [check a trusted target](doctor.md#check-a-project) to compare
+the live engine and recorder. Neither the system Python nor a separate
+pipx installation of BuildStream is a destination for these plugins.
 
 ## Private strace wheel on Linux
 

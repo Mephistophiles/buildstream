@@ -13,25 +13,26 @@
 #
 """Diagnose bst-tools without returning host paths, project data or raw tool output."""
 
-from importlib.metadata import PackageNotFoundError, version
-from importlib.util import find_spec
 import json
 import os
-from pathlib import Path
 import platform
 import re
 import shutil
 import socket
 import sys
 import tempfile
+from importlib.metadata import PackageNotFoundError, version
+from importlib.util import find_spec
+from pathlib import Path
 
 from bst_tools.core import cli
 from bst_tools.core.cli import positive_float, positive_int
 from bst_tools.core.process import CommandRunner
 from bst_tools.core.runtime import resolve_bst
 
-from . import doctor_probe, doctor_trace
+from . import doctor_probe, doctor_project, doctor_trace
 from .cli_common import command
+from .plugin_profile import read_profile
 from .trace import DEFAULT_LIMIT, LIVE_BST_VERSION
 from .trace_host import bundled_strace, system_strace
 
@@ -45,6 +46,12 @@ def configure(parser):
     mode.add_argument(
         "--probe", action="store_true", help="Test --file-access on a disposable local project with private cache"
     )
+    mode.add_argument(
+        "--probe-project", metavar="TARGET",
+        help="Load a trusted target via bst show in the live and recorder environments. May execute plugin code.",
+    )
+    cli.project_options(parser, output_file=True)
+    parser.add_argument("--plugins", metavar="FILE", help="Check pinned plugin distributions in bst-tools without installing")
     mode.add_argument("--offline", action="store_true", help="Analyze supplied evidence only, without host checks")
     parser.add_argument(
         "--timeout", type=positive_float, default=60, help="Timeout per probe subprocess in seconds (default 60)"
@@ -58,7 +65,7 @@ def configure(parser):
     parser.add_argument(
         "-o", "--output", "--report", metavar="FILE", help="Write a new private JSON report, never overwrite"
     )
-    parser.add_argument("--check", action="store_true", help="Exit 1 for blocked or inconclusive trace checks")
+    parser.add_argument("--check", action="store_true", help="Exit 1 for blocked or inconclusive requested checks")
     cli.output_options(parser)
 
 
@@ -120,7 +127,7 @@ def _live_bst(add, versions, timeout):
     # can print arbitrary project names, paths and secrets on either stream.
     detail = f"Live queries use bst ({runtime.source})."
     try:
-        result = CommandRunner()([runtime.executable, "--version"], timeout=min(10, timeout), limit=4096)
+        result = CommandRunner()([runtime.executable, "--version"], timeout=min(10, timeout), limit=4096, cwd=sys.prefix)
         if not (result.returncode or result.truncated or result.timed_out):
             match = re.fullmatch(
                 r"(?:(?:bst|BuildStream) )?([0-9]{1,5}(?:\.[0-9]{1,5}){1,3})(?:\+[a-zA-Z0-9_.-]+)?",
@@ -141,9 +148,10 @@ def _live_bst(add, versions, timeout):
         )
     else:
         add("host.bst", "ok", detail + " Version matches the recorder pin.")
+    return runtime
 
 
-def host(add, versions, timeout):
+def host(add, versions, timeout, args):
     add("offline", "ok", "Snapshot queries, SBOM inventory, release checks and trace replay use the base wheel.")
     for name, packages, feature in [
         ("cas", [("protobuf", "google.protobuf")], "CAS index and local artifact readers"),
@@ -166,7 +174,9 @@ def host(add, versions, timeout):
                 feature + " dependencies missing.",
                 f"Install bst-tools[{name}] in this environment if needed.",
             )
-    _live_bst(add, versions, timeout)
+    runtime = _live_bst(add, versions, timeout)
+    expected = read_profile(args.plugins) if args.plugins else {}
+    doctor_project.plugins(add, versions, expected, show_names=bool(expected or args.probe_project))
     for tool, feature in [
         ("rg", "Text search"),
         ("abidiff", "ABI comparisons"),
@@ -230,6 +240,13 @@ def host(add, versions, timeout):
             "bst-trace on PATH is in a different directory from bst-doctor.",
             "Run both commands from the same bst-tools installation to compare their environments.",
         )
+    versions["BuildStream"] = _version("BuildStream")
+    try:
+        pinned = version("BuildStream") == LIVE_BST_VERSION
+    except PackageNotFoundError:
+        pinned = False
+    if args.probe_project is not None:
+        doctor_project.probe(add, args, runtime, recorder=pinned and sys.platform == "linux")
     if sys.platform != "linux":
         add(
             "trace.platform",
@@ -239,11 +256,6 @@ def host(add, versions, timeout):
         )
         return False
     _temp_checks(add)
-    versions["BuildStream"] = _version("BuildStream")
-    try:
-        pinned = version("BuildStream") == LIVE_BST_VERSION
-    except PackageNotFoundError:
-        pinned = False
     if not pinned:
         add(
             "trace.adapter",
@@ -258,6 +270,10 @@ def host(add, versions, timeout):
 def diagnose(args):
     if args.max_bytes >= sys.maxsize or args.timeout > 3600:
         raise ValueError("Invalid byte limit or --timeout above 3600 seconds")
+    if (args.directory is not None or args.option) and args.probe_project is None:
+        raise ValueError("-C and --option require --probe-project TARGET")
+    if args.plugins is not None and (args.offline or not args.plugins):
+        raise ValueError("--plugins requires a profile and host checks")
     if args.element is not None and (not args.trace or not args.element):
         raise ValueError("--element requires a trace and a nonempty element name")
     if args.trace == args.log == "-":
@@ -286,7 +302,7 @@ def diagnose(args):
             invalid = True
             add("log.input", "blocked", "Cannot read the supplied log.", "Check file access and --max-bytes.")
     if not args.offline:
-        runner = host(add, versions, args.timeout)
+        runner = host(add, versions, args.timeout, args)
         if args.probe:
             preflight = {"trace.temp", "trace.fifo", "trace.socket"}
             if runner and not any(c["id"] in preflight and c["status"] == "blocked" for c in checks):
@@ -324,6 +340,8 @@ def diagnose(args):
         "checks": checks,
         "journal": journal,
     }
+    # A target-only check should work on workers without syscall tracing.
+    project_only = (args.probe_project or args.plugins) and not (args.probe or args.log or args.trace)
     inconclusive = any(
         c["status"] in ("blocked", "unknown")
         or (
@@ -332,6 +350,7 @@ def diagnose(args):
             and c["id"] != "trace.unresolved-syscalls"
         )
         for c in checks
+        if not project_only or c["id"].startswith(("project.", "plugins."))
     )
     status = 2 if invalid else int(args.check and inconclusive)
     return result, status

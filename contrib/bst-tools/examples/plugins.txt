@@ -1,0 +1,3 @@
+# Example only. Select the distributions and versions required by your project.
+buildstream-plugins==2.7.0
+buildstream-plugins-community==2.3.0

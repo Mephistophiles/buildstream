@@ -110,6 +110,9 @@ jobs:
           done
           pipx runpip bst-tools check
 
+      - name: Check pinned project plugins in the live and recorder environments
+        run: bash contrib/bst-tools/tests/core/pipx_plugins.sh
+
       - name: Check out the last seven-package suite
         uses: actions/checkout@v7
         with:

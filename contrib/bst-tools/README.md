@@ -39,7 +39,11 @@ On Linux the default pipx installation includes BuildStream 2.8.2.
 Run `bst-doctor` to see which version live commands select. Use
 `BST_TOOLS_BST=private bst-snapshot app.bst` to select the included
 version even when another `bst` is on PATH. No system Python install
-of BuildStream is required.
+of BuildStream is required. For pip-origin plugins, preview a reviewed
+[plugin profile](docs/core.md#project-plugin-profiles) with
+`./contrib/install-bst-tools.sh --plugins FILE --dry-run`, then repeat
+without `--dry-run`. On a trusted project, `bst-doctor --probe-project app.bst`
+checks loading in both the selected engine and the recorder.
 
 In a dedicated virtual environment, install from the same checkout.
 
@@ -1725,7 +1729,7 @@ python3 -m pip install './contrib/bst-tools[trace]'
 
 On Linux the [pipx installer](docs/core.md#private-strace-wheel-on-linux)
 includes live tracing by default. Update with `./contrib/install-bst-tools.sh --force`
-and inject the required plugins there too. Offline replay needs only the base
+and include `--plugins FILE` for the required project plugins. Offline replay needs only the base
 wheel. It never imports BuildStream or runs a build.
 
 ```sh
