@@ -188,6 +188,11 @@ with tempfile.TemporaryDirectory() as temporary:
     convert = run_tool("bst-snapshot", "--from-snapshot", str(updated), "-o", str(packed))
     assert convert.returncode == 0, convert.stderr
     assert read_snapshot(packed).as_dict() == graph.as_dict()
+    query = str(root / "paths.json")
+    saved = run_tool("bst-paths", library, "--snapshot", str(snapshot), "--scope", "run", "--save-query", query, "--json")
+    assert saved.returncode == 0 and json.loads(saved.stdout)["paths"][0]["nodes"] == [app, library], saved
+    replay = run_tool("bst-paths", "--snapshot", str(packed), "--replay-query", query, "--json")
+    assert replay.returncode == 0 and json.loads(replay.stdout)["paths"] == [], replay
     equivalent = run_tool("bst-graph-diff", str(packed), str(updated), "--check")
     assert equivalent.returncode == 0, equivalent.stderr
 

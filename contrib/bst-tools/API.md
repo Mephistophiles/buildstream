@@ -65,6 +65,7 @@ report changes to the requested target set where applicable.
 | `Graph.from_dict(data)`, `graph.as_dict()`, `graph.format_version` | Validate a decoded snapshot, get its JSON representation, or inspect its loaded version. Use full reads for conversion. Writing a projection omits the unloaded evidence. |
 | `graph.scoped(scope)`, `graph.paths_to(element)`, `graph.edge_evidence(parent, child)` | Scoped graph, one shortest path per reaching root, or a declaration with roles and optional origin. |
 | `query_graph(graph, command, *, scope="all", ...)` | `tree` accepts `match`. `rdeps` accepts `direct`. All except `tree` require `element`. `path`, `chains` and `rebuild` also require `source`. `chains` accepts a positive `max_chains`. |
+| `write_query(report, path)`, `replay_query(graph, path, *, command=None)` | Save a request from `query_graph` or rerun it against a full graph. An optional command must match the saved query. |
 | `compare(old, new, fields=None)`, `has_changes(delta)` | Declared graph difference and its CI predicate. |
 | `SemanticDiff(old, new, targets=None).report(scope="all")`, `has_semantic_changes(report)` | Closure comparison and its CI predicate. Optional `show_all` includes unchanged members. |
 | `explain_keys(old, new, *, history=False, grouped=False, ...)`, `explain_why(graph, element, *, targets=None, scope="all")` | Candidate key-change evidence or dependency paths and introducing declarations. |
@@ -96,6 +97,34 @@ Python calls return data. Catch `ValueError`
 for invalid data, unsupported versions and failed analyses, and `OSError`
 for file access failures. Keep programmer errors visible. Pass valid names,
 scopes and positive limits. Some analyses require an acyclic graph.
+
+## Saved graph queries
+
+```python
+report = api.query_graph(before, "paths", scope="build", element="lib.bst")
+api.write_query(report, "paths.json")
+updated = api.replay_query(after, "paths.json", command="paths")
+```
+
+Pass an unscoped graph to `query_graph`, `replay_query` and `write_snapshot`.
+These calls raise `ValueError` for a `graph.scoped("build")` or
+`graph.scoped("run")` view. A rejected snapshot write leaves its destination
+untouched. Use `scope=` on the query. A view's `as_dict()` and a report's
+embedded `graph` describe declarations only. Older snapshots of filtered
+views carry no information from which to recover their original scope.
+
+A saved request is a separate UTF-8 JSON file. Use a filename other than
+`-`. The v1 fields are `kind` (`graph-query`), `format_version` (1),
+`query`, `scope`, a nonempty list of unique `requested_targets` and the
+command parameters listed for `query_graph` above. Only `match` is optional
+for its command. Pair queries use `[source]` as their targets. Unknown fields,
+duplicate keys and unsupported versions are errors.
+
+Replay selects the saved roots from the supplied nodes and recomputes the
+report. Every named root and endpoint must exist. Scope `all` still includes
+the entire loaded graph. The file contains no results, snapshot location,
+project options or build history. Supply the same snapshot for reproducible
+results or a newer one to check how the answer changed.
 
 ## Validating reports
 

@@ -108,6 +108,7 @@ def dependencies(graph, root):
         "lint_checks",
         "optimization",
         "graph_query",
+        "saved_query",
         "graph_why",
         "cache_analysis",
         "review_analysis",

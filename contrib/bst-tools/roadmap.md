@@ -1,7 +1,7 @@
 # BuildStream tools roadmap
 
 The [P24 architecture audit](ARCHITECTURE.md) covered the 32 commands available then.
-P25–P34 are complete. The tools now show **which repositories and releases consume an
+P25–P35 are complete. The tools now show **which repositories and releases consume an
 output, where its bytes survive, and what evidence supports each hop**.
 Start with the [three-image exercise](docs/sbom.md#three-image-exercise).
 Continue with the [cross-repository release exercise](docs/release-scope.md)
@@ -19,8 +19,8 @@ correctness of CI decisions before optimizing large graphs and journals.
 | Phase | Outcome | Status |
 | --- | --- | --- |
 | P34 | Explain missing file evidence and check the output of traced attempts | Complete |
-| P35 | Separate graph queries from saved declarations | Next |
-| P36 | Bound repeated traversal and filtered trace retention | Planned |
+| P35 | Separate graph queries from saved declarations | Complete |
+| P36 | Bound repeated traversal and filtered trace retention | Next |
 | P37 | Separate SBOM command modes and exercise cross-repository CI | Planned |
 
 ## P34 — Check evidence for each destination and build attempt
@@ -45,15 +45,20 @@ conflicting journal cannot publish a build-use claim. See the
 
 ## P35 — Preserve the meaning of scoped graph queries
 
-- [ ] Define how to persist a query separately from its full snapshot.
-  Make the behavior of writing a scoped view explicit in API v1.
-  Keep snapshot formats 1–3 readable.
-- [ ] Compare paths, reverse dependencies, impact and semantic roles against
-  an independent per-root traversal on generated mixed-role graphs.
+- [x] Save graph query parameters in a separate versioned JSON file.
+  [Six commands](README.md#saving-and-replaying-graph-queries) and
+  [API v1](API.md#saved-graph-queries) replay them against an explicit
+  full graph. Reject scoped snapshot writes before opening the destination.
+  Keep snapshot versions 1–3 readable.
+- [x] Compare paths, reverse dependencies, impact and semantic roles with
+  an independent per-root traversal on 80 generated graphs with shared
+  roots, dual roles and cycles.
 
 **Exit test.** A and B are roots with build edges A → B and B → C.
-Replaying the saved build query reaches C only from B across JSON, gzip
-and packed storage. Cover shared roots, dual roles and cycles.
+[Replaying the saved build query](tests/tree/test_saved_query.py) reaches
+C only from B across JSON, gzip and packed storage. Changing the second
+edge to runtime makes C reachable only from A. The [base wheel smoke
+test](tests/core/headless_smoke.py) also replays across snapshots offline.
 
 ## P36 — Reduce repeated work in usage analysis
 

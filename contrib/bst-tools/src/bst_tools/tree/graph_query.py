@@ -74,6 +74,8 @@ def subset(graph, names, roots, edges=None):
 
 
 def query_graph(graph, command, *, scope="all", element=None, match=None, direct=False, source=None, max_chains=1000):
+    if graph.scope != "all":
+        raise ValueError("query_graph requires an unscoped graph. Pass scope as a query argument.")
     if command not in QUERIES:
         raise ValueError(f"Unknown graph query: {command}")
     if command != "tree" and element is None:

@@ -108,6 +108,7 @@ class Graph:
         return paths
 
     def as_dict(self):
+        """Project declarations for reports. Traversal scope is not encoded here."""
         result = {
             "format_version": self.format_version,
             "targets": sorted(set(self.targets)),
@@ -228,6 +229,9 @@ def read_snapshot(path, *, level="full"):
 
 
 def write_snapshot(graph, path, *, storage=None):
+    """Persist unscoped declarations without losing query context."""
+    if graph.scope != "all":
+        raise ValueError("Cannot write a scoped graph as a snapshot. Save the full graph and use write_query separately.")
     write_data(graph.as_dict(), path, storage)
 
 

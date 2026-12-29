@@ -1191,6 +1191,32 @@ details); the edge direction remains **consumer → dependency**, even for `rdep
 results, not snapshots to pass back to `bst-browse --snapshot`. Use `bst-snapshot` to
 produce a complete portable graph.
 
+### Saving and replaying graph queries
+
+Use the same question on two snapshots, even if their default targets differ.
+
+```sh
+bst-paths lib.bst --snapshot before.json --scope build --save-query paths.json
+bst-paths --snapshot after.bstsnap --replay-query paths.json --json
+```
+
+`bst-print`, `bst-rdeps`, `bst-paths`, `bst-path`, `bst-chains` and
+`bst-rebuild-select` can save a live or offline query. The command still
+prints its usual result. The [query file](API.md#saved-graph-queries)
+records the resolved roots, scope and command-specific arguments. Keep
+the full snapshot separately.
+
+Replay with the same command and an explicit `--snapshot`. Omit positional
+arguments and query options. You can change the output format or supply
+fresh `--build-history` for rebuild estimates. A missing root or element
+is an error. A changed path is a fresh result under the usual exit rules.
+
+For example, suppose A and B are roots and both A → B and B → C are build
+edges. A tree can display both edges. Only B reaches C in build scope
+because the second step from A would need a runtime edge.
+
+### Inspecting elements
+
 ```sh
 bst-inputs app.bst -C /project --format json
 bst-source-files app.bst -C /project --format json

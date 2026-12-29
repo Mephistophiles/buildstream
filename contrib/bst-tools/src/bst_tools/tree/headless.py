@@ -16,6 +16,7 @@
 import json
 import sys
 from functools import partial
+from pathlib import Path
 
 from bst_tools.core.cli import positive_int
 from bst_tools.core.process import CliRunner
@@ -25,6 +26,7 @@ from .cli_common import command, project_arguments
 from .graph_query import dependency_chains, query_graph, subset
 from .graph_render import render_graph, render_rebuild, tree_lines
 from .model import read_snapshot
+from .saved_query import replay_query, write_query
 
 # Keep the original query helpers available to existing command users.
 __all__ = (
@@ -56,19 +58,21 @@ def configure_parser(parser, query):
     parser.description = DESCRIPTIONS[query]
     pair = query in ("path", "chains", "rebuild")
     if pair:
-        parser.add_argument("source", metavar="FROM", help="Exact starting element name")
-        parser.add_argument("element", metavar="TO", help="Exact destination element name")
+        parser.add_argument("source", nargs="?", metavar="FROM", help="Exact starting element name")
+        parser.add_argument("element", nargs="?", metavar="TO", help="Exact destination element name")
         parser.set_defaults(targets=[])
     else:
         if query != "tree":
-            parser.add_argument("element", help="Exact element name to query in the loaded graph")
+            parser.add_argument("element", nargs="?", help="Exact element name to query in the loaded graph")
         parser.add_argument("targets", nargs="*", metavar="TARGET", help="Explicit graph roots for live projects")
 
     parser.add_argument("--snapshot", metavar="FILE", help="Read a saved graph without bst (- reads stdin)")
+    saved = parser.add_mutually_exclusive_group()
+    saved.add_argument("--save-query", metavar="FILE", help="Save query parameters in a separate JSON file")
+    saved.add_argument("--replay-query", metavar="FILE", help="Run a saved query against --snapshot")
     parser.add_argument(
         "--scope",
         choices=("all", "run", "build"),
-        default="all",
         help="Dependency scope (default: all)",
     )
     if query == "tree":
@@ -79,7 +83,6 @@ def configure_parser(parser, query):
         parser.add_argument(
             "--max-chains",
             type=positive_int,
-            default=1000,
             metavar="N",
             help="Maximum chains to print (default: 1000; truncation exits 3)",
         )
@@ -106,33 +109,53 @@ main_chains = partial(query_main, "chains")
 main_rebuild = partial(query_main, "rebuild")
 
 
-def run_graph_query(args):
+def _validate_arguments(args):
     if args.snapshot and (args.targets or args.directory or args.option):
         raise ValueError("--snapshot cannot be combined with live targets or project arguments")
+    if args.replay_query is not None:
+        if not args.snapshot:
+            raise ValueError("--replay-query requires --snapshot")
+        overrides = ("source", "element", "scope", "match", "max_chains")
+        if any(getattr(args, key, None) is not None for key in overrides) or getattr(args, "direct", False):
+            raise ValueError("--replay-query cannot be combined with query arguments")
+        return
+    if args.command != "tree" and args.element is None:
+        raise ValueError(f"Missing required element for {args.command}")
     if not args.snapshot and not args.targets and args.command not in ("path", "chains", "rebuild"):
         raise ValueError(args.command + " requires graph targets or --snapshot")
-    targets = (
-        list(dict.fromkeys([args.source, args.element]))
-        if args.command in ("path", "chains", "rebuild")
-        else args.targets
-    )
+    if args.save_query is not None:
+        for path in (args.snapshot, getattr(args, "build_history", None)):
+            if path and Path(path).resolve() == Path(args.save_query).resolve():
+                raise ValueError("--save-query requires a separate output file")
+
+
+def run_graph_query(args):
+    _validate_arguments(args)
     runner = CliRunner(args.timeout, args.output_limit)
     try:
         if args.snapshot:
             embedded = args.format == "json" and args.command in ("tree", "rdeps")
             graph = read_snapshot(args.snapshot, level="full" if embedded else "graph")
         else:
+            targets = args.targets
+            if args.command in ("path", "chains", "rebuild"):
+                targets = list(dict.fromkeys([args.source, args.element]))
             graph = capture(targets, args.directory, args.option, run=runner)
-        report = query_graph(
-            graph,
-            args.command,
-            scope=args.scope,
-            element=getattr(args, "element", None),
-            match=getattr(args, "match", None),
-            direct=getattr(args, "direct", False),
-            source=getattr(args, "source", None),
-            max_chains=getattr(args, "max_chains", 1000),
-        )
+        if args.replay_query is not None:
+            report = replay_query(graph, args.replay_query, command=args.command)
+        else:
+            report = query_graph(
+                graph,
+                args.command,
+                scope=args.scope or "all",
+                element=getattr(args, "element", None),
+                match=getattr(args, "match", None),
+                direct=getattr(args, "direct", False),
+                source=getattr(args, "source", None),
+                max_chains=getattr(args, "max_chains", None) or 1000,
+            )
+            if args.save_query is not None:
+                write_query(report, args.save_query)
         if args.command == "rebuild":
             return render_rebuild(report, args, graph)
         if args.command in ("tree", "rdeps") and args.format == "text":
