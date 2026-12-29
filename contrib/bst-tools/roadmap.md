@@ -2,7 +2,7 @@
 
 The [P37 architecture audit](ARCHITECTURE.md) covers the 33 commands and
 explains the [next seven stages](#next-stages).
-P25–P40 are complete. The tools now show **which repositories and releases consume an
+P25–P41 are complete. The tools now show **which repositories and releases consume an
 output, where its bytes survive, and what evidence supports each hop**.
 Start with the [three-image exercise](docs/sbom.md#three-image-exercise).
 Continue with the [cross-repository release exercise](docs/release-scope.md)
@@ -12,17 +12,17 @@ and [compare two releases](docs/release-review.md).
 
 ## Priorities after the P37 audit
 
-**Next milestone.** P41 will preserve a working installation through
-failed pipx updates and support offline installation. P38–P40 cover
-runtime selection, trace compatibility and project plugin profiles.
+**Next milestone.** P42 will check required product destinations even
+when both release plans omit them. P38–P41 cover live runtime selection,
+trace compatibility, project plugin profiles and recoverable updates.
 
 | Phase | Deliverable | Depends on | Status |
 | --- | --- | --- | --- |
 | [P38](#p38) | Single runtime selection for live commands | P37 | Complete |
 | [P39](#p39) | Consistent trace eligibility for dependency decisions | P37 | Complete |
 | [P40](#p40) | Reproducible project plugins and diagnostics | P38, P39 | Complete |
-| [P41](#p41) | Recoverable pipx updates and offline installation | P40 | Next |
-| [P42](#p42) | Independent checks for required release destinations | P37 | Planned |
+| [P41](#p41) | Recoverable pipx updates and offline installation | P40 | Complete |
+| [P42](#p42) | Independent checks for required release destinations | P37 | Next |
 | [P43](#p43) | Compiler and snapshot changes in release reviews | P37 | Planned |
 | [P44](#p44) | Shared scope rules and bounded live path queries | P35, P36 | Planned |
 
@@ -109,21 +109,21 @@ before mutation. System Python and a separate pipx `bst` stay unchanged.
 
 [Finding A17](ARCHITECTURE.md#a17-link-rollback-and-environment-recovery-have-different-boundaries)
 
-- [ ] Prepare and verify a candidate before switching existing commands,
-  preserving executable shebangs and pipx ownership. Define recovery for
+- [x] Prepare and verify a candidate before switching existing commands,
+  preserving executable shebangs and pipx ownership. Define [recovery](docs/core.md#updates-and-recovery) for
   interrupted publication, repeated upgrades, uninstall, legacy migration
   and a separately failing provenance installation.
-- [ ] Reapply the chosen plugin and strace profile. Validate supplied
+- [x] Reapply the chosen plugin and strace profile. Validate supplied
   wheels against a trusted digest and platform, and key locally built
   wheels by source and recipe. Make private versus system strace selection
   observable on upgrades.
-- [ ] Document a wheelhouse procedure covering the package, build
+- [x] Document a [wheelhouse procedure](docs/core.md#offline-installation) covering the package, build
   requirements, extras, plugins and native wheel. Test with network
   disabled after preparation. Run dependency and command checks before
   switching links.
 
-**Exit test.** Inject failures at wheel preparation, plugin installation,
-dependency validation and link publication. The previous commands and
+**Exit test.** [Inject failures](tests/core/pipx_recovery.sh) at wheel preparation, plugin installation,
+dependency validation and [link publication](tests/core/test_pipx_links.py). The previous commands and
 plugin versions remain runnable or are restored by documented recovery.
 Repeat offline and verify that unrelated links and legacy rollback survive.
 

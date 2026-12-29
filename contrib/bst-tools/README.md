@@ -32,7 +32,9 @@ From the repository root, choose the command for your environment.
 
 See the [installation and rollback guide](docs/core.md) for `--headless`,
 `--no-trace`, `--provenance`, the prebuilt static strace wheels and safe
-handling of existing command links. The first default Linux install builds
+handling of existing command links. Use [`--recover`](docs/core.md#updates-and-recovery)
+after an interrupted update and [`--wheelhouse DIR`](docs/core.md#offline-installation)
+on disconnected workers. The first default Linux install builds
 the private tracer locally if no prebuilt wheel is supplied.
 
 On Linux the default pipx installation includes BuildStream 2.8.2.

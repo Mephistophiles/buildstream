@@ -48,7 +48,10 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends musl-tools linux-libc-dev
       - name: Package native musl tracer with matching sources
         run: |
-          CC=musl-gcc python -I contrib/bst-tools/build_strace.py "$RUNNER_TEMP/wheels"
+          mkdir -p "$RUNNER_TEMP/wheels"
+          wheel=$(CC=musl-gcc python -I contrib/bst-tools/build_strace.py "$RUNNER_TEMP/cache-strace")
+          cp "$wheel" "$RUNNER_TEMP/wheels/"
+          sha256sum "$wheel"
           python -m pip install "$RUNNER_TEMP"/wheels/*.whl
           tracer=$(python -I -c 'from importlib.metadata import distribution; print(distribution("bst-tools-strace").locate_file("bst_tools_strace/strace"))')
           "$tracer" -f -z -qq -xx -s 0 -y -e trace=execve,openat,read -o "$RUNNER_TEMP/calls" -- /bin/cat /etc/os-release >/dev/null
@@ -112,6 +115,17 @@ jobs:
 
       - name: Check pinned project plugins in the live and recorder environments
         run: bash contrib/bst-tools/tests/core/pipx_plugins.sh
+
+      - name: Prepare offline wheelhouse and test recovery without network access
+        run: |
+          house="$RUNNER_TEMP/house"
+          python -m pip wheel --wheel-dir "$house" 'pip>=23.1' 'setuptools>=77' wheel \
+            './contrib/bst-tools[cas,elf,trace]' ./contrib/bst-tools/tests/core/plugin_fixture
+          tracer=("$PIPX_HOME"/bst-tools-wheels/local/*/*.whl)
+          sha=$(sha256sum "${tracer[0]}" | cut -d' ' -f1)
+          sudo unshare --net -- sudo -u "$(id -un)" env PATH="$PATH" \
+            BST_TOOLS_STRACE_WHEEL="${tracer[0]}" BST_TOOLS_STRACE_SHA256="$sha" \
+            bash contrib/bst-tools/tests/core/pipx_recovery.sh "$house"
 
       - name: Check out the last seven-package suite
         uses: actions/checkout@v7

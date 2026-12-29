@@ -15,14 +15,15 @@
 
 import hashlib
 import os
-from pathlib import Path
 import platform
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
+from pathlib import Path
 from urllib.request import urlopen
-
+from zipfile import ZipFile
 
 VERSION = "6.13"
 ARCHIVE = f"strace-{VERSION}.tar.xz"
@@ -101,26 +102,74 @@ bst_tools_strace = ["strace", "{ARCHIVE}", "build_strace.py"]
     )
 
 
-def main(cache):
+def digest(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def validate(wheel, expected, arch):
+    if not expected or digest(wheel) != expected.lower():
+        raise SystemExit("Wrong or missing trusted SHA-256 for strace wheel (BST_TOOLS_STRACE_SHA256)")
+    with ZipFile(wheel) as package:
+        info = package.read(f"bst_tools_strace-{VERSION}.dist-info/WHEEL").decode().splitlines()
+        if f"Tag: py3-none-linux_{arch}" not in info:
+            raise SystemExit("Unexpected strace wheel platform")
+        binary = package.read("bst_tools_strace/strace")
+    # ELF64 little-endian. Check the actual payload as well as both tags.
+    machine = {"x86_64": 62, "aarch64": 183}[arch]
+    if len(binary) < 64 or binary[:6] != b"\x7fELF\x02\x01" or struct.unpack_from("<H", binary, 18)[0] != machine:
+        raise SystemExit("Unexpected strace ELF architecture")
+    offset, = struct.unpack_from("<Q", binary, 32)
+    size, count = struct.unpack_from("<HH", binary, 54)
+    if size != 56 or not count or offset + size * count > len(binary):
+        raise SystemExit("Invalid strace ELF headers")
+    for index in range(count):
+        if struct.unpack_from("<I", binary, offset + index * size)[0] in (2, 3):
+            raise SystemExit("Expected a fully static strace wheel")
+    return wheel
+
+
+def recipe():
+    inputs = [SHA256, digest(Path(__file__)), os.environ.get("CC", "cc")]
+    return hashlib.sha256("\0".join(inputs).encode()).hexdigest()
+
+
+def main(cache, *, offline=False):
     arch = platform.machine()
     if sys.platform != "linux" or arch not in ("x86_64", "aarch64"):
         raise SystemExit("Bundled strace requires Linux x86_64 or aarch64. Use --system-strace.")
     name = f"bst_tools_strace-{VERSION}-py3-none-linux_{arch}.whl"
-    if supplied := os.environ.get("BST_TOOLS_STRACE_WHEEL"):
-        wheel = Path(supplied).resolve()
-        if wheel.name != name or not wheel.is_file():
-            raise SystemExit(f"Expected a local {name} wheel")
-        return wheel
+    supplied = os.environ.get("BST_TOOLS_STRACE_WHEEL")
+    expected = os.environ.get("BST_TOOLS_STRACE_SHA256", "").lower()
+    if supplied or expected:
+        if len(expected) != 64 or any(c not in "0123456789abcdef" for c in expected):
+            raise SystemExit("Supply a trusted BST_TOOLS_STRACE_SHA256 with BST_TOOLS_STRACE_WHEEL")
+        cache = cache / "supplied" / expected
+    else:
+        cache = cache / "local" / recipe()
     cache.mkdir(parents=True, mode=0o700, exist_ok=True)
     wheel = cache / name
-    if not wheel.exists():
-        print(f"Building {name} from verified upstream source...", file=sys.stderr)
-        with tempfile.TemporaryDirectory(dir=cache) as tmp:
-            work = Path(tmp)
+    checksum = wheel.with_suffix(".sha256")
+    if not supplied and wheel.is_file():
+        return validate(wheel, expected or checksum.read_text().strip(), arch)
+    with tempfile.TemporaryDirectory(dir=cache) as tmp:
+        work = Path(tmp)
+        if supplied:
+            source_wheel = Path(supplied).resolve()
+            if source_wheel.name != name or not source_wheel.is_file():
+                raise SystemExit(f"Expected a local {name} wheel")
+            shutil.copyfile(source_wheel, work / name)
+        else:
+            if expected or offline and not os.getenv("BST_TOOLS_STRACE_SOURCE"):
+                raise SystemExit("Missing cached private tracer. Supply a verified wheel or use --system-strace.")
+            print(f"Building {name} from verified upstream source...", file=sys.stderr)
             build(work, arch)
-            (work / name).replace(wheel)
+            expected = digest(work / name)
+        validate(work / name, expected, arch)
+        (work / checksum.name).write_text(expected + "\n")
+        (work / checksum.name).replace(checksum)
+        (work / name).replace(wheel)
     return wheel
 
 
 if __name__ == "__main__":
-    print(main(Path(sys.argv[1]).resolve()))
+    print(main(Path(sys.argv[1]).resolve(), offline="--offline" in sys.argv[2:]))

@@ -17,9 +17,57 @@ to omit the TUI. On Linux the installer also enables live tracing and
 installs the private static strace wheel described below. The old
 `--trace` spelling still works. Use `--no-trace` to skip both on a fresh
 install. Add `--provenance` for the separate private provenance runtime.
-Repeat desired flags on updates.
 Use `pipx ensurepath` if the bin directory is missing from PATH.
-Remove the new environment with `pipx uninstall bst-tools`.
+
+## Updates and recovery
+
+Use `--force` to update the suite. By default the installer keeps the
+installed TUI, recorder and private or system strace choices. It reads
+injected package versions from pipx metadata and replays the selected
+plugin pins and saved constraints. To change the selection, pass explicit
+flags such as `--tui`, `--headless`, `--trace`, `--system-strace` or
+`--private-strace`. A full `--no-trace` update omits the recorder,
+its plugins and the native wheel. Keep your profile files for re-enabling
+them later. Older installations without saved constraints need
+`--plugins FILE --constraints FILE` once. The supported profile covers
+pip-origin plugins without exposed apps. Manually installed packages
+outside pipx metadata are not copied on a full update.
+
+The [installer](../install_suite.py) takes an exclusive lock in
+`$PIPX_HOME/.bst-tools-installer`. Allow space for both installations
+on the same filesystem. Avoid concurrent manual pipx operations.
+The candidate uses its own pipx home and private command directory.
+Plugin-only changes start from a copy of the active environment.
+The installer runs `pip check`, compares entry points with pipx metadata,
+executes every tool's `--help` and checks selected plugins and the private
+tracer. It then rewrites candidate script paths and pipx metadata for the
+final location. The old directory stays available for recovery until the
+new commands are published and the final `bst-print --help` succeeds.
+
+The directory renames and individual link changes have a short switch
+window. Pause workers during updates. A failure during preparation leaves
+the old commands in place. A publication error triggers immediate recovery.
+After a killed installer the next invocation replays the pending journal
+first. To recover without starting another update, use the same pipx home
+and run
+
+```sh
+./contrib/install-bst-tools.sh --recover
+pipx runpip bst-tools check
+bst-print --help
+```
+
+If another process replaced a managed link, inspect that conflict and
+retry recovery. Keep the journal and staged directory until it succeeds.
+The recovery command is safe to repeat. A committed update discards the
+old candidate backup. Only [legacy migration](#migrate-from-the-bst-cas-environment)
+uses `--rollback`. After recovery, `pipx uninstall bst-tools` removes the
+active environment and its owned links. The wheel cache, retained legacy
+environment and independent history runtime have separate lifetimes.
+
+`--provenance` runs after the suite commits. A failure there exits nonzero
+and leaves the new suite active. Fix the backend prerequisites and retry
+`./contrib/bst-tools/install-provenance.sh` separately.
 
 ## Choosing BuildStream
 
@@ -97,7 +145,7 @@ packages and run build backends, so use trusted inputs even for previews.
 A preview covers Python dependencies. Native tracer preparation and
 provenance installation are separate. Applying the profile resolves it
 again, constrains pipx to the resulting versions and runs `pip check`.
-A later installation failure can still require manual recovery.
+See [updates and recovery](#updates-and-recovery) for interrupted publication.
 
 Next, [check a trusted target](doctor.md#check-a-project) to compare
 the live engine and recorder. Neither the system Python nor a separate
@@ -117,27 +165,84 @@ an ELF with an interpreter or dynamic segment. It needs a native C
 compiler, static libc, Linux headers, make, binutils, tar and xz.
 The wheel contains the executable, matching source, build recipe and
 license files. Updates reuse the wheel in the `bst-tools-wheels`
-directory next to the pipx venv directory. Remove the cached wheel
-to force a rebuild. For offline source builds set
+directory next to the pipx venv directory. The local cache key includes
+the pinned source digest, complete builder script and compiler selection.
+The builder checks the cached checksum on reuse. Remove that local cache
+entry to force a rebuild. For offline source builds set
 `BST_TOOLS_STRACE_SOURCE` to the verified upstream tarball.
 
 For a worker without a compiler, download and unpack the matching
 `bst-tools-strace-X64` or `bst-tools-strace-ARM64` artifact from a
 trusted **bst-tools-core** Actions run. Those wheels use musl.
-Pass the path to the wheel, keeping the file available to pipx.
+Take the SHA-256 from the trusted build log or a separately authenticated
+manifest. A checksum computed only from an untrusted download provides
+no assurance of its origin. The installer checks the digest, filename,
+internal platform tag and static ELF payload before injection.
 
 ```sh
 export BST_TOOLS_STRACE_WHEEL=/path/to/bst_tools_strace-6.13-py3-none-linux_x86_64.whl
-./contrib/install-bst-tools.sh --force
+export BST_TOOLS_STRACE_SHA256="$trusted_digest"
+./contrib/install-bst-tools.sh --force --trace --private-strace
 bst-doctor --probe
 ```
 
-Use `--system-strace` to skip building and injecting the wheel, for
-example on another Linux architecture. It leaves any previously injected
-wheel in place. Use `pipx uninject bst-tools bst-tools-strace` to remove it.
+The supplied wheel is copied to a digest-specific cache. After unsetting
+both variables, plain `--force` rechecks the saved digest and cached file.
+Use `--force --system-strace` to remove the private wheel on an update.
+Use `--force --private-strace` to select the local build again. The installer
+prints the selected mode. Check `trace.bundled-strace` or `host.strace` in
+`bst-doctor` and use `--probe` to exercise the sandbox.
 Direct pip installs of the base package remain lightweight. The `trace`
 extra installs BuildStream, and the native wheel can be installed from
 a trusted file with pip in the same environment.
+
+## Offline installation
+
+Prepare on a trusted connected machine with matching Linux architecture,
+Python minor version and ABI. From the repository root, use a temporary
+virtual environment and an empty wheel directory. This example includes
+pipx, its shared pip, the build requirements, all runtime extras and
+the example plugins. Keep the source checkout for the installer scripts.
+
+```sh
+python3 -m venv /tmp/bst-prep
+house="$PWD/wheelhouse"
+pins=contrib/bst-tools/examples/plugins.txt
+limits=contrib/bst-tools/examples/plugin-constraints.txt
+/tmp/bst-prep/bin/python -m pip wheel --wheel-dir "$house" \
+  'pipx==1.4.3' 'pip>=23.1' 'setuptools>=77' wheel \
+  './contrib/bst-tools[cas,elf,tui,trace]' -r "$pins" -c "$limits"
+tracer=$(/tmp/bst-prep/bin/python -I contrib/bst-tools/build_strace.py /tmp/bst-wheels)
+cp "$tracer" "$house/"
+(cd "$house" && sha256sum ./*.whl > SHA256SUMS)
+```
+
+Transfer the checkout, pins and wheelhouse. Authenticate the manifest
+independently before using it. On the offline machine with Python and
+venv support, verify the files, then use an existing pipx or bootstrap
+one in its own venv. Keep exactly one suite wheel in the directory.
+
+```sh
+house="$PWD/wheelhouse"
+(cd "$house" && sha256sum -c SHA256SUMS)
+python3 -m venv "$HOME/.local/venvs/pipx"
+export PATH="$HOME/.local/venvs/pipx/bin:$PATH"
+python -m pip install --no-index --find-links "$house" 'pipx==1.4.3'
+export BST_TOOLS_STRACE_WHEEL="$house/bst_tools_strace-6.13-py3-none-linux_$(uname -m).whl"
+export BST_TOOLS_STRACE_SHA256=$(awk '/bst_tools_strace-/ {print $1}' "$house/SHA256SUMS")
+./contrib/install-bst-tools.sh --wheelhouse "$house" \
+  --plugins contrib/bst-tools/examples/plugins.txt \
+  --constraints contrib/bst-tools/examples/plugin-constraints.txt
+```
+
+For system strace, omit tracer preparation and both tracer variables
+and add `--system-strace`. For headless installations omit `tui` during
+preparation and pass `--headless`. Repeat `--wheelhouse DIR` on offline
+updates. This mode disables pip indexes, caches and source distributions,
+and prevents tracer downloads. Use trusted wheels with local dependencies.
+Network isolation remains the worker's responsibility. The separate
+provenance build is outside this procedure. The [CI exercise](../tests/core/pipx_recovery.sh)
+runs after preparation in a network namespace without external interfaces.
 
 ## Migrate from the bst-cas environment
 
