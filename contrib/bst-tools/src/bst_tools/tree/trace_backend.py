@@ -17,7 +17,6 @@ import itertools
 import os
 import re
 import select
-import shutil
 import sys
 import tempfile
 import threading
@@ -190,22 +189,6 @@ def observer_gaps(sandbox, env):
     elif not sandbox._has_command("strace", env):
         gaps.append("missing-sandbox-strace")
     return gaps
-
-
-def runner_info():
-    """Resolve the same runner as the pinned adapter, in a short-lived child."""
-    from buildstream.sandbox._sandboxbuildboxrun import SandboxBuildBoxRun
-    from buildstream import utils
-
-    # Exercise imports and method lookup without patching the parent process.
-    install(None, True, True)
-    try:
-        runner = SandboxBuildBoxRun._SandboxBuildBoxRun__buildbox_run()
-    except utils.ProgramNotFoundError:
-        print("missing")
-        return
-    print("path" if shutil.which("buildbox-run") else "bundled")
-    print(os.path.abspath(runner))
 
 
 def run_probe():

@@ -27,6 +27,20 @@ from .doctor_trace import GAPS, classify, log_checks
 from .trace import replay
 
 
+def runner_info():
+    """Resolve the same runner as the pinned adapter, in a short-lived child."""
+    from buildstream.sandbox._sandboxbuildboxrun import SandboxBuildBoxRun
+    from buildstream import utils
+
+    try:
+        runner = SandboxBuildBoxRun._SandboxBuildBoxRun__buildbox_run()
+    except utils.ProgramNotFoundError:
+        print("missing")
+        return
+    print("path" if shutil.which("buildbox-run") else "bundled")
+    print(os.path.abspath(runner))
+
+
 def yama_scope():
     try:
         value = Path("/proc/sys/kernel/yama/ptrace_scope").read_bytes().strip()
@@ -39,7 +53,12 @@ def capabilities(add, versions, timeout):
     run = CommandRunner()
     try:
         result = run(
-            [sys.executable, "-c", "from bst_tools.tree.trace_backend import runner_info; runner_info()"],
+            [
+                sys.executable,
+                "-c",
+                "from bst_tools.tree.trace_backend import install; install(None, True, True); "
+                "from bst_tools.tree.doctor_probe import runner_info; runner_info()",
+            ],
             timeout=timeout,
             limit=8192,
             cwd=sys.prefix,
@@ -219,6 +238,25 @@ config:
 """)
 
 
+def _failure_markers(root, result):
+    # A frontend summary can omit the worker's stderr. Only inspect logs
+    # from our own fresh fixture, never the caller's project or its cache.
+    matches = set(classify(result.stderr.encode())) | set(classify(result.stdout.encode()))
+    logdir = root / "cache/buildstream/logs/doctor"
+    budget = 256 * 1024
+    for path in logdir.glob("*/*.log"):
+        if not budget:
+            break
+        try:
+            with path.open("rb") as stream:
+                block = stream.read(budget)
+        except OSError:
+            continue
+        budget -= len(block)
+        matches.update(classify(block))
+    return sorted(matches)
+
+
 def probe(add, timeout):
     """Run the actual trace worker with a private HOME, config, project and cache."""
     with tempfile.TemporaryDirectory(prefix="bst-doctor-") as directory:
@@ -259,7 +297,7 @@ def probe(add, timeout):
             )
             return "timeout"
         if result.returncode:
-            matches = classify(result.stderr.encode())
+            matches = _failure_markers(root, result)
             log_checks(add, matches, "probe")
             add(
                 "probe.run",

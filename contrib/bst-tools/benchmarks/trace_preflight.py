@@ -73,6 +73,9 @@ def check(root):
         path = label + ".jsonl"
         proc, report = run("bst-trace", "--file-access", "-o", path, "probe.bst", restricted=restricted)
         assert proc.returncode and not report["attempts"] and report["dropped"] == 0, report
+        if report["preflight"]["result"] != "ptrace":
+            _, diagnosis = run("bst-doctor", "--probe", restricted=restricted)
+            print([c for c in diagnosis["checks"] if c["id"].startswith("probe.")], flush=True)
         assert report["preflight"] == {"result": "ptrace", "scope": scope}, (report, proc.stderr)
         assert proc.stderr.count("bst-doctor --probe") == 1, proc.stderr
         assert run("bst-trace", "--replay", path)[1] == report

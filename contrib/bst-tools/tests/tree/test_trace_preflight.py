@@ -40,6 +40,14 @@ def test_scope(monkeypatch, value, expected):
     assert doctor_probe.yama_scope() == expected
 
 
+def test_fixture_log_has_tracer_error_missing_from_summary(tmp_path):
+    directory = tmp_path / "cache/buildstream/logs/doctor/probe"
+    directory.mkdir(parents=True)
+    (directory / "build.log").write_bytes(b"PRIVATE strace: ptrace(PTRACE_TRACEME): Operation not permitted")
+    (tmp_path / "other.log").write_bytes(b"bwrap: namespace denied")
+    assert doctor_probe._failure_markers(tmp_path, Execution(1, stderr="Build failed")) == ["ptrace"]
+
+
 def test_missing_scope(monkeypatch):
     def denied(self):
         raise PermissionError()
