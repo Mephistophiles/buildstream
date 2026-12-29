@@ -17,6 +17,7 @@ import ctypes
 import errno
 import json
 import os
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -41,6 +42,20 @@ def restrict_child():
     os.execvp(sys.argv[2], sys.argv[2:])
 
 
+def restricted_path(root):
+    # Constrain buildbox-run and its sandbox only. Applying no_new_privs
+    # to the independent CAS daemon prevents FUSE staging on some workers.
+    from buildstream.sandbox._sandboxbuildboxrun import SandboxBuildBoxRun
+
+    runner = SandboxBuildBoxRun._SandboxBuildBoxRun__buildbox_run()
+    command = shlex.join([sys.executable, str(Path(__file__).resolve()), "--restrict", os.path.abspath(runner)])
+    wrapper = root / "bin/buildbox-run"
+    wrapper.parent.mkdir()
+    wrapper.write_text(f'#!/bin/sh\nexec {command} "$@"\n')
+    wrapper.chmod(0o700)
+    return str(wrapper.parent) + os.pathsep + os.environ["PATH"]
+
+
 def check(root):
     scope = yama_scope()
     env = dict(
@@ -52,11 +67,8 @@ def check(root):
     )
     _stage(root, env, 5)
 
-    def run(*args, restricted=False):
-        prefix = [sys.executable, str(Path(__file__).resolve()), "--restrict"] if restricted else []
-        proc = subprocess.run(
-            [*prefix, *args, "--json"], cwd=root, env=env, timeout=120, capture_output=True, text=True
-        )
+    def run(*args):
+        proc = subprocess.run([*args, "--json"], cwd=root, env=env, timeout=120, capture_output=True, text=True)
         assert proc.stdout, proc.stderr
         return proc, json.loads(proc.stdout)
 
@@ -71,45 +83,18 @@ def check(root):
         flush=True,
     )
 
-    def denied(label, restricted):
+    def denied(label):
         path = label + ".jsonl"
-        proc, report = run("bst-trace", "--file-access", "-o", path, "probe.bst", restricted=restricted)
+        proc, report = run("bst-trace", "--file-access", "-o", path, "probe.bst")
         assert proc.returncode and not report["attempts"] and report["dropped"] == 0, report
-        expected = "ptrace"
-        if restricted:
-            # Establish which error this runner actually returns. A denied
-            # syscall need not produce a ptrace marker in the task log.
-            control = subprocess.run(
-                [
-                    sys.executable,
-                    str(Path(__file__).resolve()),
-                    "--restrict",
-                    sys.executable,
-                    "-c",
-                    "from bst_tools.tree.trace_backend import run_probe; run_probe()",
-                ],
-                env=dict(env, XDG_CACHE_HOME=str(root / "control")),
-                cwd=root,
-                timeout=90,
-                capture_output=True,
-                text=True,
-            )
-            assert control.returncode, "The restricted control unexpectedly succeeded"
-            with (root / "run.jsonl").open("rb") as stream:
-                failed = replay(stream, element="probe.bst")
-            assert failed["exit_code"] == control.returncode
-            assert any(a["mode"] == "syscalls" for row in failed["attempts"] for a in row["actions"]), control.stderr
-            if "ptrace" not in classify((control.stdout + control.stderr).encode()):
-                print("No ptrace marker in the restricted control summary", control.stderr[-1800:], flush=True)
-                expected = "unverified"
-        assert report["preflight"] == {"result": expected, "scope": scope}, (report, proc.stderr)
+        assert report["preflight"] == {"result": "ptrace", "scope": scope}, (report, proc.stderr)
         assert proc.stderr.count("bst-doctor --probe") == 1, proc.stderr
         assert run("bst-trace", "--replay", path)[1] == report
         assert not run("bst-usage", path, "--only-unobserved")[1]["attempts"]
         print(label, report["preflight"], "no project attempts", flush=True)
 
     if scope == 2 and "probe.ptrace" in checks:
-        denied("worker-denied", False)
+        denied("worker-denied")
     else:
         assert checks["probe.run"]["status"] == "ok", checks
         for role in ("shell", "child"):
@@ -123,10 +108,23 @@ def check(root):
             for a in report["attempts"]
             for e in a.get("file_events", ())
         ), report
-    denied("seccomp-denied", True)
+    env["PATH"] = restricted_path(root)
+    control = subprocess.run(
+        [sys.executable, "-c", "from bst_tools.tree.trace_backend import run_probe; run_probe()"],
+        env=dict(env, XDG_CACHE_HOME=str(root / "control")),
+        cwd=root,
+        timeout=90,
+        capture_output=True,
+        text=True,
+    )
+    assert control.returncode and "ptrace" in classify(control.stderr.encode()), control.stderr
+    with (root / "run.jsonl").open("rb") as stream:
+        failed = replay(stream, element="probe.bst")
+    assert failed["exit_code"] == control.returncode
+    denied("seccomp-denied")
     # A fresh hooks-only build must still work under the same restriction.
     env["XDG_CACHE_HOME"] = str(root / "hooks")
-    proc, hooks = run("bst-trace", "-o", "hooks.jsonl", "probe.bst", restricted=True)
+    proc, hooks = run("bst-trace", "-o", "hooks.jsonl", "probe.bst")
     assert proc.returncode == 0 and "preflight" not in hooks and hooks["attempts"], (hooks, proc.stderr)
     assert scope == yama_scope()
 
