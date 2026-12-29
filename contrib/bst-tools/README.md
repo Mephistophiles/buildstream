@@ -1756,7 +1756,14 @@ bst-trace -C /project --syscalls -o observed.jsonl app.bst
 bst-trace --replay observed.jsonl --element app.bst
 ```
 
-Both `--syscalls` and `--file-access` prefer the sandbox's `strace`.
+Before scheduling a local build, both `--syscalls` and `--file-access`
+run a [disposable permission check](docs/doctor.md#trace-preflight).
+It needs the private or system tracer even when a project stages its own.
+A failed check stops the build with a replayable journal and zero attempts.
+Run `bst-doctor --probe` on that worker. For staging evidence alone, use
+`bst-trace -o staging.jsonl app.bst` without either tracing flag.
+
+Project actions prefer the sandbox's `strace`.
 If it is absent from the sandbox PATH, bst-trace automatically mounts
 a temporary copy of the bundled static tracer. When the wheel is absent,
 it can instead copy system strace with the loader and libraries found by
@@ -1765,8 +1772,9 @@ Both fallbacks require bind-mount support, executable temporary storage
 and permission to trace child processes.
 Run `bst-doctor --probe` to test the fallback on the same worker.
 
-Use `--no-host-strace` to require the sandbox tool. If the observer cannot
-be prepared, the journal records gaps and the original command runs.
+Use `--no-host-strace` to require the sandbox tool in project actions.
+After a successful preflight, an action with missing instrumentation
+records gaps and runs the original command.
 A runtime failure after launch is preserved without a second execution.
 Tracing changes the execution command and can affect timing or the action
 digest. Use an isolated cache for experiments. A cache hit cannot yield

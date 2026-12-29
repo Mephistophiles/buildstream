@@ -30,7 +30,7 @@ from .cli_common import command
 from .live_context import plugin_digest, project_name
 from .model import read_snapshot
 from .trace_context import context
-from .trace import DEFAULT_LIMIT, LIVE_BST_VERSION, RECORD_LIMIT, RESERVE, encode, render, replay
+from .trace import DEFAULT_LIMIT, LIVE_BST_VERSION, RECORD_LIMIT, RESERVE, encode, preflight_error, render, replay
 
 
 def configure(parser):
@@ -55,7 +55,9 @@ def configure(parser):
     )
     parser.add_argument("--syscalls", action="store_true", help="Trace local BuildBox actions with strace")
     parser.add_argument(
-        "--no-host-strace", action="store_true", help="Require staged strace and disable both bundled and host fallbacks"
+        "--no-host-strace",
+        action="store_true",
+        help="Require staged strace for project actions. The private permission test still needs a trusted tracer.",
     )
     parser.add_argument(
         "--file-access", action="store_true", help="Include local syscall tracing, reads and metadata checks"
@@ -176,7 +178,11 @@ def run(args):
     else:
         result = record(args)
     print(json.dumps(result, indent=2, sort_keys=True) if args.format == "json" else render(result))
-    hints.trace(args, result)
+    if error := preflight_error(result):
+        if args.format == "json" and args.output:
+            print("bst-trace: " + error, file=sys.stderr)
+    else:
+        hints.trace(args, result)
     return result["exit_code"] if args.output else 0
 
 

@@ -25,6 +25,7 @@ from pathlib import Path
 
 from assembly_live import check_assembly
 from trace_build import fixture, write
+from trace_preflight import check as check_preflight
 
 
 def check(root):
@@ -323,5 +324,7 @@ config:
 
 
 if __name__ == "__main__":
+    with tempfile.TemporaryDirectory(prefix="bst-preflight-") as directory:
+        check_preflight(Path(directory))
     with tempfile.TemporaryDirectory(prefix="bst-trace-live-") as directory:
         check(Path(directory))

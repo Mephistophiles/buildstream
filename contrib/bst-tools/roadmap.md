@@ -2,8 +2,8 @@
 
 [The P44 architecture audit](ARCHITECTURE.md) covers all 33 commands at
 [498cf88](https://github.com/Mephistophiles/buildstream/tree/498cf8822b4b2f4fa01a4be00b88cb43a30be0f4/contrib/bst-tools).
-P25–P44 are complete. [P45](#p45) is next. It carries forward the reported
-Linux tracing failure and its worker acceptance test.
+P25–P44 are complete. [P45](#p45) adds the Linux tracing preflight.
+Worker acceptance at scope 2 is open. [P46](#p46) is next.
 
 <a id="next-stages"></a>
 
@@ -17,8 +17,8 @@ stages address measured costs in trace, release and graph queries.
 
 | Phase | Outcome | Depends on | Status |
 | --- | --- | --- | --- |
-| [P45](#p45) | Check Linux tracing permissions before project commands run | P39, P40 | Next |
-| [P46](#p46) | Reject foreign SQLite files before a CAS write | Existing CAS and SBOM indexes | Planned |
+| [P45](#p45) | Check Linux tracing permissions before project commands run | P39, P40 | Worker acceptance |
+| [P46](#p46) | Reject foreign SQLite files before a CAS write | Existing CAS and SBOM indexes | Next |
 | [P47](#p47) | Install project plugins when the pipx environment lacks pip | P40, P41 | Planned |
 | [P48](#p48) | Explain ambiguous file ownership after a trace | P39 | Planned |
 | [P49](#p49) | Distinguish gaps that can hide dependency use | P39, P48 | Planned |
@@ -52,22 +52,31 @@ A local build failed across multiple elements when `strace` reported
 `PTRACE_TRACEME: Operation not permitted`. The kernel logged a Yama denial
 at `kernel.yama.ptrace_scope=2`. The same build progressed at scope 1.
 
-- [ ] Extend [bst-doctor](src/bst_tools/tree/doctor_probe.py) to report Yama
+- [x] Extend [bst-doctor](src/bst_tools/tree/doctor_probe.py) to report Yama
   scope, the selected BuildBox runner and version, and the tracer's effective
   `CAP_SYS_PTRACE` in the tracee's user namespace. Mark unavailable evidence
   as unknown. An `EPERM` alone cannot distinguish Yama, AppArmor or seccomp.
-- [ ] Before [bst-trace](src/bst_tools/tree/trace_backend.py) starts a local
+- [x] Before [bst-trace](src/bst_tools/tree/trace_backend.py) starts a local
   traced build, run a disposable command with the selected tracer through
   the same BuildBox and bubblewrap configuration. Verify a file event.
   On denial, report one actionable diagnostic before scheduling elements.
   Keep ordinary builds available and mark missing trace coverage explicitly.
-- [ ] Investigate tracing at scope 2 with privileges confined to the tracer.
+- [x] Investigate tracing at scope 2 with privileges confined to the tracer.
   A direct bubblewrap `--cap-add` test also granted the capability to the
   child. Verify what the runner accepts and test inheritance through exec.
   Never change host sysctls automatically or grant build scripts extra rights.
 
-Share the probe below the recording and diagnostic commands so that
-starting a probe never triggers another preflight.
+The [shared fixture](src/bst_tools/tree/doctor_probe.py) calls the worker
+directly. The [scheduler guard](src/bst_tools/tree/trace_backend.py)
+runs after remote selection and before enqueueing. A failed check leaves
+a replayable journal with no attempts. The check covers the trusted
+fallback. Project-staged binaries and per-action differences remain
+outside its scope. See [diagnostics and limitations](docs/doctor.md#trace-preflight).
+
+The bundled Linux BuildBox 1.4.25 rejected `--cap-add`. No capability
+grant or host policy change is shipped. The [worker test](benchmarks/trace_preflight.py)
+also exercises an isolated seccomp denial. Keep the scope 2 acceptance
+open until tested on a worker configured with that policy.
 
 **Exit test.** On a Linux worker, exercise scope 1 and scope 2 with a real
 local runner. Verify that a denied probe runs no project commands and

@@ -19,7 +19,7 @@ from itertools import chain
 import sys
 from contextlib import nullcontext
 
-from .trace import replay
+from .trace import preflight_error, replay
 
 
 # Gap text and executable names in an imported trace are untrusted. Only
@@ -241,21 +241,24 @@ def journal(add, path, element, limit):
     operations = Counter(
         event["operation"] for row in attempts for event in chain(row["inputs"], row.get("file_events", ()))
     )
-    if report["exit_code"]:
+    blocked = preflight_error(report)
+    if blocked:
+        add("trace.preflight", "blocked", blocked)
+    elif report["exit_code"]:
         add(
             "trace.build",
             "blocked",
             "The recorded build exited unsuccessfully.",
             "Check the first task error in the original build log. A build failure alone does not establish a tracer failure.",
         )
-    if not attempts:
+    if not attempts and not blocked:
         add(
             "trace.empty",
             "unknown",
             "No build attempt was recorded.",
             "Check project loading, worker startup and target selection.",
         )
-    elif all(row["status"] in ("cached", "pulled") for row in attempts):
+    elif attempts and all(row["status"] in ("cached", "pulled") for row in attempts):
         add(
             "trace.cache",
             "unknown",

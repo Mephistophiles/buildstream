@@ -1048,6 +1048,13 @@
         "format_version": {"const": 1},
         "query": {"const": "trace"},
         "context": {"$ref": "#/$defs/traceContext"},
+        "preflight": {
+          "type": "object", "additionalProperties": false, "required": ["result", "scope"],
+          "properties": {
+            "result": {"enum": ["bundled", "host", "ptrace", "timeout", "privileged", "unverified"]},
+            "scope": {"enum": [null, 0, 1, 2, 3]}
+          }
+        },
         "observer": {"$ref": "#/$defs/observer"},
         "run_id": {"type": "string", "minLength": 1},
         "bst_version": {"type": "string", "minLength": 1},
@@ -1870,6 +1877,7 @@
       "properties": {
         "format_version": {"const": 1},
         "query": {"const": "usage"},
+        "preflight": {"$ref": "#/$defs/bst-trace-v1/properties/preflight"},
         "context": {"$ref": "#/$defs/traceContext"},
         "compatibility": {"$ref": "#/$defs/traceCompatibility"},
         "observer": {"$ref": "#/$defs/observer"},

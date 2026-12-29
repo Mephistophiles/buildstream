@@ -174,6 +174,12 @@ def host(add, versions, timeout, args):
                 feature + " dependencies missing.",
                 f"Install bst-tools[{name}] in this environment if needed.",
             )
+    if sys.platform == "linux":
+        scope = doctor_probe.yama_scope()
+        if scope is None:
+            add("trace.yama", "unknown", "Cannot read kernel.yama.ptrace_scope.")
+        else:
+            add("trace.yama", "ok", f"kernel.yama.ptrace_scope={scope}. Use --probe to test actual permission.")
     runtime = _live_bst(add, versions, timeout)
     expected = read_profile(args.plugins) if args.plugins else {}
     doctor_project.plugins(add, versions, expected, show_names=bool(expected or args.probe_project))
@@ -324,6 +330,15 @@ def diagnose(args):
                 "Runtime mount permissions and staged file reads were not tested.",
                 "Use --probe for a disposable local build. Use --trace for evidence from your actual project.",
             )
+        for role in doctor_probe.ROLES:
+            name = f"probe.{role}-cap"
+            if not any(check["id"] == name for check in checks):
+                add(
+                    name,
+                    "unknown" if args.probe else "skipped",
+                    f"Effective CAP_SYS_PTRACE for the {role} in the probe shell's user namespace is unknown.",
+                    "Use --probe. The test needs readable process status and namespace information.",
+                )
     machine = platform.machine().lower()
     result = {
         "format_version": 1,

@@ -34,6 +34,25 @@ RECORD_LIMIT = 64 * 1024
 RESERVE = 512  # Worker statistics and the parent process exit status.
 
 
+PREFLIGHT_ERRORS = {
+    "ptrace": "The disposable tracer reported a permission failure. Check worker tracing policy (Yama, AppArmor, seccomp).",
+    "privileged": "The probe shell or its child had CAP_SYS_PTRACE. Use an unprivileged build sandbox.",
+    "timeout": "The disposable tracer test timed out. Check local BuildBox startup.",
+    "unverified": "Could not verify a safe file read. Check the local runner, tracer and sandbox permissions.",
+}
+
+
+def preflight_error(report):
+    check = report.get("preflight")
+    if not check or check["result"] not in PREFLIGHT_ERRORS:
+        return None
+    scope = check["scope"] if check["scope"] is not None else "unknown"
+    return (
+        f"Trace preflight blocked (Yama ptrace_scope={scope}). {PREFLIGHT_ERRORS[check['result']]} "
+        "No project build was scheduled. Coverage unknown. Run bst-doctor --probe or build without syscall tracing."
+    )
+
+
 def encode(row):
     return json.dumps(row, separators=(",", ":"), allow_nan=False).encode() + b"\n"
 
@@ -52,6 +71,7 @@ class Journal:
         self.remaining = remaining
         self.lock = threading.Lock()
         self.dropped = 0
+        self.preflight = None
 
     def emit(self, kind, attempt, **fields):
         line = encode(dict(kind=kind, attempt=attempt, **fields))
@@ -73,7 +93,10 @@ class Journal:
 
     def finish(self):
         with self.lock:
-            self.stream.write(encode({"kind": "stats", "dropped": self.dropped}))
+            stats = {"kind": "stats", "dropped": self.dropped}
+            if self.preflight is not None:
+                stats["preflight"] = self.preflight
+            self.stream.write(encode(stats))
 
 
 def records(stream, limit):
@@ -241,13 +264,20 @@ def replay(stream, *, limit=DEFAULT_LIMIT, element=None, graph=None, on_stage=No
     seen = set()
     active = {}
     selected = []
-    dropped = exit_code = None
+    dropped = exit_code = preflight = None
     for row in rows:
         kind = row["kind"]
         if exit_code is not None or (dropped is not None and kind != "end"):
             raise ValueError("Unexpected events after trace footer")
         if kind == "stats":
             dropped = _number(row.get("dropped"))
+            if "preflight" in row:
+                preflight = row["preflight"]
+                if not isinstance(preflight, dict) or set(preflight) != {"result", "scope"}:
+                    raise ValueError("Invalid trace preflight")
+                _choice(preflight["result"], ("host", "bundled", *PREFLIGHT_ERRORS))
+                if preflight["scope"] is not None:
+                    _choice(_number(preflight["scope"]), range(4))
         elif kind == "end":
             exit_code = _number(row.get("exit_code"))
         else:
@@ -276,6 +306,8 @@ def replay(stream, *, limit=DEFAULT_LIMIT, element=None, graph=None, on_stage=No
                     del active[index]
     if exit_code is None or (exit_code == 0 and dropped is None):
         raise ValueError("Incomplete trace, missing build exit status or statistics")
+    if preflight and preflight["result"] in PREFLIGHT_ERRORS and (seen or not exit_code):
+        raise ValueError("Blocked trace preflight conflicts with recorded build")
     for item in selected:
         if item["status"] == "started":
             item["status"] = "unfinished"
@@ -292,6 +324,7 @@ def replay(stream, *, limit=DEFAULT_LIMIT, element=None, graph=None, on_stage=No
         "format_version": 1,
         "query": "trace",
         **({"context": header["context"]} if "context" in header else {}),
+        **({"preflight": preflight} if preflight else {}),
         "observer": observer,
         "run_id": run_id,
         "bst_version": version,
@@ -303,8 +336,14 @@ def replay(stream, *, limit=DEFAULT_LIMIT, element=None, graph=None, on_stage=No
 
 
 def render(report):
+    if error := preflight_error(report):
+        return error
     dropped = report["dropped"]
     lines = [f"Build exit {report['exit_code']}   dropped events {dropped if dropped is not None else 'unknown'}"]
+    if check := report.get("preflight"):
+        lines.append(f"Preflight observed a staged read with {check['result']} strace.")
+        if any(a.get("tracer") == "sandbox" for row in report["attempts"] for a in row["actions"]):
+            lines.append("Project actions used a staged tracer outside the scope of the preflight.")
     for row in report["attempts"]:
         gaps = ", ".join(row["gaps"]) or "selected syscalls only"
         lines.append(

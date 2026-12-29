@@ -17,6 +17,7 @@ import itertools
 import os
 import re
 import select
+import shutil
 import sys
 import tempfile
 import threading
@@ -24,7 +25,8 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import NamedTuple
 
-from bst_tools.tree.trace import FILE_OPERATIONS, Journal, sandbox_path
+from bst_tools.tree import doctor_probe
+from bst_tools.tree.trace import FILE_OPERATIONS, LIVE_BST_VERSION, Journal, encode, sandbox_path
 from bst_tools.tree.trace_host import bundled_strace, stage_tracer, system_strace
 
 # strace -xx encodes every path byte. Parse only the first pathname and result.
@@ -190,8 +192,74 @@ def observer_gaps(sandbox, env):
     return gaps
 
 
-def install(journal, syscalls, file_access=False, allow_host=True):
+def runner_info():
+    """Resolve the same runner as the pinned adapter, in a short-lived child."""
+    from buildstream.sandbox._sandboxbuildboxrun import SandboxBuildBoxRun
+    from buildstream import utils
+
+    # Exercise imports and method lookup without patching the parent process.
+    install(None, True, True)
+    try:
+        runner = SandboxBuildBoxRun._SandboxBuildBoxRun__buildbox_run()
+    except utils.ProgramNotFoundError:
+        print("missing")
+        return
+    print("path" if shutil.which("buildbox-run") else "bundled")
+    print(os.path.abspath(runner))
+
+
+def run_probe():
+    """Run only the fixed fixture in a fresh interpreter with the normal hooks."""
+    from buildstream._frontend import cli
+
+    with open("run.jsonl", "xb", buffering=0) as stream:
+        stream.write(
+            encode(
+                dict(
+                    kind="run",
+                    format_version=1,
+                    run_id="probe",
+                    bst_version=LIVE_BST_VERSION,
+                    targets=["probe.bst"],
+                    observer="file-access",
+                    syscalls=True,
+                )
+            )
+        )
+        writer = Journal(stream, 1024 * 1024)
+        install(writer, True, True, fixture=True)
+        code = 1
+        try:
+            cli.main(
+                args=["--no-colors", "--no-interactive", "--strict", "--error-lines", "80", "build", "--", "probe.bst"],
+                prog_name="bst",
+            )
+            code = 0
+        except SystemExit as error:
+            code = int(error.code or 0)
+            raise
+        finally:
+            writer.finish()
+            stream.write(encode({"kind": "end", "exit_code": code}))
+
+
+def preflight(journal, remote):
+    if remote and (remote.exec_spec or remote.action_spec):
+        return
+    try:
+        result = doctor_probe.probe(lambda *args: None, 60)
+    except (OSError, ValueError):
+        result = None
+    journal.preflight = {"result": result or "unverified", "scope": doctor_probe.yama_scope()}
+    if result not in ("host", "bundled"):
+        # Abort before even cached elements enter the project queues. The
+        # parent renders one diagnostic from the closed journal.
+        raise SystemExit(1)
+
+
+def install(journal, syscalls, file_access=False, allow_host=True, *, fixture=False):
     from buildstream import Element
+    from buildstream._stream import Stream
     from buildstream._exceptions import CachedFailure, SandboxError
     from buildstream._scheduler.queues import QueueStatus
     from buildstream._scheduler.queues.buildqueue import BuildQueue
@@ -199,6 +267,15 @@ def install(journal, syscalls, file_access=False, allow_host=True):
     from buildstream.sandbox import Sandbox, SandboxCommandError
     from buildstream.sandbox._sandboxbuildboxrun import SandboxBuildBoxRun
     from buildstream.sandbox._sandboxremote import SandboxRemote
+
+    enqueue = Stream._enqueue_plan
+
+    def enqueue_plan(self, plan, **kwargs):
+        # BuildStream has resolved user config and project remote overrides
+        # here. Cache-query and fetch-only queues require no local tracing.
+        if any(isinstance(q, BuildQueue) for q in self.queues):
+            preflight(journal, self._context.remote_execution_specs)
+        return enqueue(self, plan, **kwargs)
 
     assemble = Element._assemble
     assembled = Element._assemble_done
@@ -383,6 +460,8 @@ def install(journal, syscalls, file_access=False, allow_host=True):
 
         return execute_action
 
+    if syscalls and not fixture:
+        Stream._enqueue_plan = enqueue_plan
     Element._assemble = build
     Element._assemble_done = done
     Element._stage_artifact = staged

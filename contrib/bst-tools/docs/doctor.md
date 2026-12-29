@@ -96,6 +96,9 @@ test its plugins. Use `--offline` with a journal or log to skip host checks.
 | `host.bst` warning | Check the selected executable and its version. Use `BST_TOOLS_BST=private` with the trace extra to use the recorder environment |
 | `trace.adapter` blocked | Linux and BuildStream 2.8.2 in the recorder's Python environment. Check the trace extra and project plugins |
 | `trace.runner` | Which buildbox-run the adapter chose. A PATH executable can shadow the bundled copy |
+| `trace.yama` | The host scope, if readable. A value alone cannot predict sandbox permissions |
+| `probe.tracer-cap`, `probe.shell-cap`, `probe.child-cap` | Effective CAP_SYS_PTRACE measured during the disposable test. Unknown means the evidence was unavailable |
+| `trace.preflight` | The recording stopped before project build scheduling. Run `bst-doctor --probe` on the original worker |
 | `trace.bind-mount` | The current runner's advertised capability. A successful capability query leaves runtime permissions untested |
 | `trace.missing-bind-mount` | The runner during that recorded action lacked the capability. Check which runner was selected on that worker |
 | `trace.missing-sandbox-strace` | BuildStream could not find strace in the action's virtual filesystem on its PATH. Check for a disabled or unavailable host fallback and run `--probe` |
@@ -118,6 +121,45 @@ The general checks also cover the base offline readers, CAS configuration,
 optional Python extras, the provenance launcher and external tools for
 search and artifact comparisons. Presence checks do not run project
 plugins, validate a CAS index or guarantee compatibility with a given project.
+
+## Trace preflight
+
+On Linux, `bst-trace --syscalls` and `--file-access` run the same disposable
+test as `bst-doctor --probe` once before enqueuing the local build plan,
+even on a warm cache. BuildStream has already loaded the trusted project,
+including plugins, and resolved remote settings. Remote execution and
+remote action caches skip the local check. Hooks-only recording, ordinary
+`bst build` and offline replay require no tracer.
+
+The fixture uses the recorder's Python installation, runner search path,
+BuildBox sandbox and FIFO code. It checks a positive read with the trusted
+bundled or system tracer in an isolated project. The actual staged binary,
+project-specific sandbox settings and action PATH are only known later.
+A successful check does not certify them. Inspect each recorded action's
+`tracer`, evidence and gaps. `--no-host-strace` prevents injection into
+project actions. The isolated test still requires a trusted tracer.
+
+The probe shell reads its own `TracerPid` and checks that both user namespace
+handles refer to the same namespace before inspecting the tracer's
+`CapEff`. It also checks itself and a child after executing a new shell.
+Only reads of fixed marker files signal the results. Missing procfs data
+or a namespace mismatch leaves the relevant capability unknown.
+
+A permission failure can involve Yama, AppArmor, seccomp or another policy.
+Check the worker's audit log with its administrator. The recorder never
+changes sysctls or requests additional capabilities. At scope 2 the probe
+requires a verified read and effective `CAP_SYS_PTRACE` confined to the
+tracer. A privileged shell or child blocks recording at any scope.
+BuildBox 1.4.25 bundled with the tested Linux wheel advertised
+`platform:capability` and rejected the bubblewrap `--cap-add` CLI option.
+An action-wide capability cannot guarantee tracer-only privileges.
+
+For worker acceptance, run `python benchmarks/trace_preflight.py` from
+`contrib/bst-tools` with the recorder installed on workers already at
+scopes 1 and 2. The Linux test requires libseccomp. It adds a ptrace
+denial only to disposable subprocesses, checks zero attempts and zero
+unused candidates, then verifies a hooks-only build under the same
+restriction. This extra denial tests error handling independently of Yama.
 
 ## What runs locally
 

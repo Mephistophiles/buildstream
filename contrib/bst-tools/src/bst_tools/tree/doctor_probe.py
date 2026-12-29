@@ -27,28 +27,19 @@ from .doctor_trace import GAPS, classify, log_checks
 from .trace import replay
 
 
-def runner_info():
-    """Resolve the same runner as the pinned adapter, in a short-lived child."""
-    from buildstream.sandbox._sandboxbuildboxrun import SandboxBuildBoxRun
-    from buildstream import utils
-    from .trace_backend import install
-
-    # Exercise imports and method lookup without patching the parent process.
-    install(None, True, True)
+def yama_scope():
     try:
-        runner = SandboxBuildBoxRun._SandboxBuildBoxRun__buildbox_run()
-    except utils.ProgramNotFoundError:
-        print("missing")
-        return
-    print("path" if shutil.which("buildbox-run") else "bundled")
-    print(os.path.abspath(runner))
+        value = Path("/proc/sys/kernel/yama/ptrace_scope").read_bytes().strip()
+    except OSError:
+        return None
+    return int(value) if value in (b"0", b"1", b"2", b"3") else None
 
 
 def capabilities(add, versions, timeout):
     run = CommandRunner()
     try:
         result = run(
-            [sys.executable, "-c", "from bst_tools.tree.doctor_probe import runner_info; runner_info()"],
+            [sys.executable, "-c", "from bst_tools.tree.trace_backend import runner_info; runner_info()"],
             timeout=timeout,
             limit=8192,
             cwd=sys.prefix,
@@ -99,8 +90,11 @@ def capabilities(add, versions, timeout):
         )
         info = run([runner, "--version"], timeout=timeout, limit=4096)
         match = re.search(r"\b(\d{1,5}\.\d{1,5}(?:\.\d{1,5})?)\s*$", info.stdout)
-        if not info.returncode and match:
+        if not info.timed_out and not info.truncated and not info.returncode and match:
             versions["buildbox-run"] = match[1]
+        else:
+            versions["buildbox-run"] = None
+            add("trace.runner-version", "unknown", "Cannot identify the selected buildbox-run version.")
     except (OSError, ValueError):
         add(
             "trace.runner",
@@ -119,6 +113,58 @@ def capabilities(add, versions, timeout):
         return False
     add("trace.bind-mount", "ok", "The selected runner advertises bind-mount. Runtime permission is a separate check.")
     return True
+
+
+# Only the disposable project executes this script. Signal results with
+# reads of staged markers, keeping proc data, PIDs and paths out of reports.
+# Bit 19 is the high bit of the fifth hex digit from the right.
+_CHECK_CAPS = """\
+cap() {
+    while read -r key value rest; do
+        if [ "$key" = CapEff: ]; then
+            case "$value" in
+                *[!0-9a-fA-F]*) return ;;
+                *[89a-fA-F]????) state=present ;;
+                *[0-7]????) state=absent ;;
+                *) return ;;
+            esac
+            read -r marker < "/usr/share/$2-$state"
+            return
+        fi
+    done < "/proc/$1/status"
+}
+cap self "$1" || :
+if [ "$1" = shell ]; then
+    while read -r key pid rest; do
+        if [ "$key" = TracerPid: ] && [ "$pid" -gt 0 ]; then
+            if [ /proc/self/ns/user -ef "/proc/$pid/ns/user" ]; then
+                cap "$pid" tracer || :
+            fi
+            break
+        fi
+    done < /proc/self/status
+    /bin/sh /usr/share/check.sh child || exit 1
+    read -r answer < /usr/share/doctor.txt && test "$answer" = ok
+fi
+"""
+
+ROLES = ("tracer", "shell", "child")
+
+
+def _capabilities(add, paths):
+    states = {}
+    for role in ROLES:
+        hits = [state for state in ("absent", "present") if f"/usr/share/{role}-{state}" in paths]
+        if len(hits) != 1:
+            continue
+        state = states[role] = hits[0]
+        status = "blocked" if role != "tracer" and state == "present" else "ok"
+        add(
+            f"probe.{role}-cap",
+            status,
+            f"Effective CAP_SYS_PTRACE {state} for the {role} in the probe shell's user namespace.",
+        )
+    return states
 
 
 def _stage(root, env, timeout):
@@ -152,7 +198,12 @@ def _stage(root, env, timeout):
             if not dest.exists():
                 shutil.copy2(source, dest)
     (tools / "usr/share").mkdir()
-    (tools / "usr/share/doctor.txt").write_text("ok\n")
+    share = tools / "usr/share"
+    (share / "doctor.txt").write_text("ok\n")
+    (share / "check.sh").write_text(_CHECK_CAPS)
+    for role in ROLES:
+        for state in ("absent", "present"):
+            (share / f"{role}-{state}").write_text("ok\n")
     (root / "project.conf").write_text("name: doctor\nmin-version: '2.0'\nelement-path: elements\n")
     (root / "elements").mkdir()
     (root / "elements/tools.bst").write_text("kind: import\nsources:\n- kind: local\n  path: tools\n")
@@ -163,7 +214,7 @@ environment:
   LD_LIBRARY_PATH: /usr/lib
 config:
   build-commands:
-  - read -r answer < /usr/share/doctor.txt && test "$answer" = ok
+  - /bin/sh /usr/share/check.sh shell
   strip-commands: []
 """)
 
@@ -173,7 +224,9 @@ def probe(add, timeout):
     with tempfile.TemporaryDirectory(prefix="bst-doctor-") as directory:
         root = Path(directory).resolve()
         env = {
-            "PATH": os.environ.get("PATH", os.defpath),
+            # Resolve relative PATH entries before changing cwd. BuildStream
+            # searches PATH before its bundled BuildBox.
+            "PATH": os.pathsep.join(map(os.path.abspath, os.get_exec_path())),
             "HOME": directory,
             "LC_ALL": "C.UTF-8",
             "XDG_CONFIG_HOME": str(root / "config"),
@@ -193,18 +246,9 @@ def probe(add, timeout):
                 "The probe needs sh, mkdir and ldd with their libraries under /usr/bin or /bin.",
             )
             return
-        args = [
-            sys.executable,
-            "-c",
-            "from bst_tools.tree.trace_cli import main; raise SystemExit(main())",
-            "--file-access",
-            "--hints",
-            "never",
-            "--json",
-            "-o",
-            "run.jsonl",
-            "probe.bst",
-        ]
+        # Call the worker directly. The fixture never enters the project
+        # scheduling guard and there is no public bypass switch.
+        args = [sys.executable, "-c", "from bst_tools.tree.trace_backend import run_probe; run_probe()"]
         result = CommandRunner()(args, cwd=root, env=env, timeout=timeout, limit=256 * 1024)
         if result.timed_out:
             add(
@@ -213,15 +257,18 @@ def probe(add, timeout):
                 "The isolated trace timed out.",
                 "Increase --timeout or check local BuildBox startup.",
             )
-            return
+            return "timeout"
         if result.returncode:
-            log_checks(add, classify(result.stderr.encode()), "probe")
+            matches = classify(result.stderr.encode())
+            log_checks(add, matches, "probe")
             add(
                 "probe.run",
                 "blocked",
                 "The disposable BuildStream build failed.",
                 "Check the runner and local sandbox policy. The probe never uses your project's configuration.",
             )
+            if "ptrace" in matches:
+                return "ptrace"
         try:
             with (root / "run.jsonl").open("rb") as stream:
                 report = replay(stream, element="probe.bst")
@@ -245,19 +292,32 @@ def probe(add, timeout):
                     "sandbox-path-unset",
                 ):
                     add("probe." + gap, *GAPS[gap])
-            if result.returncode or report["dropped"] != 0 or row["status"] != "success":
+            if result.returncode or report["exit_code"] or report["dropped"] != 0 or row["status"] != "success":
                 continue
-            tracers = {action["action"]: action.get("tracer") for action in row["actions"]}
-            for event in row.get("file_events", ()):
-                tracer = tracers.get(event["action"])
-                if (
-                    tracer in ("bundled", "host")
-                    and event["path"] == "/usr/share/doctor.txt"
+            for action in row["actions"]:
+                tracer = action.get("tracer")
+                reads = {
+                    event["path"]
+                    for event in row.get("file_events", ())
+                    if event["action"] == action["action"]
+                    and event["provider"] == "tools.bst"
                     and event["operation"] in ("read", "pread64")
-                ):
+                }
+                if tracer in ("bundled", "host") and "/usr/share/doctor.txt" in reads:
+                    states = _capabilities(add, reads)
                     add("probe." + tracer, "ok", f"The {tracer} tracer observed the test file read.")
-                    add("probe.run", "ok", "A fresh local sandbox delivered a staged file read through the mounted FIFO.")
-                    return
+                    if any(states.get(role) == "present" for role in ("shell", "child")):
+                        add("probe.run", "blocked", "CAP_SYS_PTRACE reached a build process.")
+                        return "privileged"
+                    if yama_scope() == 2 and states != {"shell": "absent", "child": "absent", "tracer": "present"}:
+                        add("probe.run", "blocked", "Cannot confirm tracer-only CAP_SYS_PTRACE at Yama scope 2.")
+                        return "unverified"
+                    add(
+                        "probe.run",
+                        "ok",
+                        "A fresh local sandbox delivered a staged file read through the mounted FIFO.",
+                    )
+                    return tracer
         add(
             "probe.evidence",
             "blocked",

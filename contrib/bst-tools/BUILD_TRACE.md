@@ -77,7 +77,16 @@ within an attempt. Concurrent attempts may interleave.
 | `input` | First positive witness for a staged path and operation in this action |
 | `gap` | Missing capability, unresolved observations or a classified build failure |
 | `finish` | Outcome of a started attempt and optional CAS files digest. Cached and pulled attempts have no finish record. |
-| `stats`, `end` | Dropped journal record count and build exit status |
+| `stats`, `end` | Dropped record count, optional preflight evidence on `stats` and process exit status on `end` |
+
+The optional `stats.preflight` object is exposed as `preflight` in trace
+and usage reports. `scope` is the observed host Yama scope (0–3) or null.
+`result` is `bundled` or `host` for a verified disposable read. The
+action's own `tracer` documents the actual choice during the build.
+`ptrace`, `privileged`, `timeout` and `unverified` indicate a blocked
+[permission check](docs/doctor.md#trace-preflight). A blocked run has a
+nonzero exit and no attempts. Coverage stays unknown. Older journals,
+hooks-only builds and remote runs may lack this field.
 
 The optional `observer` field identifies `basic` and `file-access` runs.
 Replay labels older journals `legacy`. Request records can identify the
@@ -114,7 +123,8 @@ original command before the wrapper is added. The mount stays out of
 artifact staging and provider attribution. The action can see the copies,
 so the tool discards them after each action, including failed actions.
 
-`--no-host-strace` disables the fallback. Missing tools and preparation
+`--no-host-strace` disables the fallback in project actions. After the
+disposable preflight succeeds, missing tools and preparation
 failures emit `missing-sandbox-strace` with `missing-host-strace` or
 `host-strace-runtime` when applicable. Missing bind support and remote
 actions never trigger host injection. A tracer present in the sandbox
