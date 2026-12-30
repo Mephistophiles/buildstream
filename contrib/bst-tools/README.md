@@ -81,7 +81,7 @@ report the extra or external analyzer they need when invoked.
 | [`bst-optimize`](#finding-expensive-dependencies) | Rank rebuild costs for one graph or a [snapshot series](#recurring-rebuild-costs) and simulate dependency edits |
 | [`bst-doctor`](docs/doctor.md) | Check features, diagnose trace failures and save a private support report |
 | [`bst-trace`](#tracing-local-builds) | Record build attempts, staged providers and optional local syscall observations, or replay a saved trace |
-| [`bst-usage`](#reviewing-build-dependency-usage) | Find unobserved build inputs and trace files to providers and consumers |
+| [`bst-usage`](#reviewing-build-dependency-usage) | [Follow a trace](#after-bst-trace) from a file to its possible providers and review unobserved build inputs |
 | [`bst-sbom`](#following-libraries-into-an-image) | Search shipped images and link evidence, publish [release manifests](docs/releases.md), export SPDX and check for new unresolved providers |
 | [`bst-plan`](#planning-local-builds) | Estimate pending work and [analyze build time across runs](#analyzing-build-time-across-runs) |
 | [`bst-cache-audit`](#auditing-cache-efficiency) | Measure pre-build availability, successful pulls and repeated builds across runs |
@@ -1817,6 +1817,54 @@ unmatched syscall paths are excluded. The optional snapshot check requires
 strict keys matching each selected attempt and its staged providers.
 It cannot verify file contents or unrecorded work. Read the
 [format and coverage notes](BUILD_TRACE.md#trace-v1) before using reports in CI.
+
+### After bst-trace
+
+Start with the original JSON Lines journal. All seven commands below run
+offline. Replace `app.bst` with a consumer from the attempt list and
+`lib.bst` with a dependency you want to review. Use the last two commands
+only with a strict snapshot from the same build inputs.
+
+```sh
+bst-doctor --trace run.jsonl
+bst-trace --replay run.jsonl
+bst-trace --replay run.jsonl --element app.bst --json
+bst-usage run.jsonl --provider lib.bst --only-unobserved --hints always
+bst-usage run.jsonl --consumer=app.bst --file /usr/bin/ld
+bst-usage run.jsonl --snapshot graph.json --consumer app.bst --only-unobserved
+bst-impact --snapshot graph.json --suggest-build app.bst --trace run.jsonl
+```
+
+1. Check the original build exit code, dropped events and attempt list.
+   A successful replay can describe a failed build. For a failed start
+   with zero attempts, read the original stderr and [check project
+   loading](docs/doctor.md#check-a-project) with
+   `bst-doctor --probe-project app.bst --check` in a trusted project.
+   A `cached` or `pulled` attempt has no fresh syscall evidence. Find a
+   recording in which that consumer actually ran.
+2. Compare the consumer's attempts separately, including retries. In
+   `action 1   execve (executed) '/usr/bin/ld'`, 1 is the first recorded
+   sandbox action in that attempt. Multiple commands can share one
+   action. The process executed the linker. Which libraries it linked
+   remains a separate question.
+3. Read the provider rows and the attempt-wide ambiguities separately.
+   `unobserved lib.bst` means the observer found no witness for that
+   provider. The ambiguous linker may belong to entirely different
+   packages. Follow the suggested `--file` command without the provider
+   filter. If `binutils.bst` and `lld.bst` staged that path before the
+   event, both are candidates. A later stage cannot change that observation.
+   Check the numbered owners and artifact references for each attempt.
+   With hints enabled, `bst-trace` and `bst-usage` suggest queries for
+   up to three distinct consumer and path pairs. For additional paths,
+   substitute the exact absolute path in the same command.
+4. Check [snapshot compatibility](#when-trace-evidence-is-comparable).
+   Without a snapshot, stop at staged-file evidence. Missing context or
+   conflicting options withhold suggestions. A key mismatch rejects the
+   query. Recover the original snapshot or capture a new matching pair.
+5. Simulate the eligible direct build roles together. For example,
+   `lib.bst   build+run -> run` preserves the runtime role. Check surviving
+   paths through other tools. Validate any proposed edit with a clean
+   rebuild and tests before changing the project.
 
 ### Diagnosing a failed build
 

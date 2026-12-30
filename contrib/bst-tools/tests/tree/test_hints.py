@@ -310,3 +310,89 @@ def test_sbom_root_and_saved_inventory(evidence, tmp_path, capsys):
     assert sbom_cli.main([*incomplete, "--hints", "always"]) == 2
     guided = capsys.readouterr()
     assert quiet.out == guided.out and not quiet.err and guided.err
+
+
+def linker_run(tmp_path, path="/usr/bin/ld"):
+    graph = json.loads((DATA / "usage-graph.json").read_text())
+    events = [json.loads(line) for line in (DATA / "usage-tool.jsonl").read_text().splitlines()]
+    for name, digit in (("lld", "e"), ("binutils", "d")):
+        provider = name + ".bst"
+        key = digit * 64
+        graph["nodes"][provider] = dict(graph["nodes"]["tool.bst"], key=key)
+        graph["edges"].append({"from": "app.bst", "to": provider, "types": ["build"]})
+        graph["cache_state"][provider] = "buildable"
+        stage = dict(events[2], provider=provider, artifact=f"demo/{name}/{key}", paths=[path])
+        events.insert(4, stage)
+    events.insert(-3, dict(events[-4], path=path))
+    journal = tmp_path / "run.jsonl"
+    journal.write_bytes(b"".join(map(encode, events)))
+    (tmp_path / "graph.json").write_text(json.dumps(graph))
+    return journal
+
+
+def test_after_trace_walkthrough(tmp_path):
+    from bst_tools.tree.lint import check as lint, policy
+    from bst_tools.tree.model import read_snapshot
+
+    journal = linker_run(tmp_path)
+    root = DATA.parents[2]
+    section = (root / "README.md").read_text().split("### After bst-trace", 1)[1]
+    steps = section.split("```sh\n", 1)[1].split("```", 1)[0].splitlines()
+    doctor, run, detail, filtered, owners, review, simulation = [
+        subprocess.run(shlex.split(step), cwd=tmp_path, capture_output=True, text=True, check=True, timeout=20)
+        for step in steps
+    ]
+    assert "trace.matches" in doctor.stdout and "#1 app.bst" in run.stdout
+    assert json.loads(detail.stdout)["attempts"][0]["element"] == "app.bst"
+    providers, ambiguous = filtered.stdout.split("Ambiguous inputs for the whole attempt")
+    assert "unobserved   lib.bst" in providers and "/usr/bin/ld" not in providers
+    assert "action 1   execve (executed) '/usr/bin/ld'" in ambiguous and "lib.bst" not in ambiguous
+    assert shlex.split(steps[4]) in commands(filtered.stderr)
+    assert "owner 1   staged before first action   binutils.bst" in owners.stdout
+    assert "owner 2   staged before first action   lld.bst" in owners.stdout
+    assert owners.stdout.count("overlapping-path") == 2
+    assert "unobserved   lib.bst" in review.stdout
+    assert "lib.bst   build+run -> run" in simulation.stdout and "1 eligible build role" in simulation.stdout
+    with journal.open("rb") as trace:
+        graph = read_snapshot(tmp_path / "graph.json")
+        decision = lint(graph, policy(root / "examples/lint-usage.yml"), traces=[trace], fail_on="warning")
+    assert not decision["failed"]
+    assert [row["to"] for row in decision["findings"]] == ["lib.bst"]
+    assert decision["usage"][0]["unknown_providers"] == ["binutils.bst", "lld.bst"]
+
+
+def test_ambiguous_path_hint_is_replayable(tmp_path, capsys, monkeypatch):
+    path = "/bin/ld 'alt' $(false)"
+    journal = linker_run(tmp_path, path).rename(tmp_path / "saved 'trace'")
+    size = str(journal.stat().st_size)
+    args = [str(journal), "--provider", "lib.bst", "--only-unobserved", "--max-bytes", size]
+    monkeypatch.setattr(sys.stderr, "isatty", lambda: True)
+    assert usage_cli.main([*args, "--json"]) == 0
+    plain = capsys.readouterr()
+    assert not plain.err
+    assert usage_cli.main([*args, "--json", "--hints", "always"]) == 0
+    guided = capsys.readouterr()
+    assert guided.out == plain.out
+    _, query = commands(guided.err)
+    assert query == ["bst-usage", str(journal), "--max-bytes", size, "--consumer=app.bst", "--file", path]
+    assert trace_cli.main(["--replay", str(journal), "--max-bytes", size, "--hints", "always"]) == 0
+    assert query in commands(capsys.readouterr().err)
+    snapshot = subprocess.run(
+        ["bst-usage", *args, "--snapshot", "-", "--hints", "always"],
+        input=(tmp_path / "graph.json").read_bytes(),
+        capture_output=True,
+        check=True,
+        timeout=15,
+    )
+    assert query in commands(snapshot.stderr.decode())
+    assert usage_cli.main([*query[1:], "--json", "--hints", "always"]) == 0
+    result = capsys.readouterr()
+    assert "--file" not in result.err
+    attempt = json.loads(result.out)["attempts"][0]
+    assert [owner["provider"] for owner in attempt["owner_candidates"][path]] == ["binutils.bst", "lld.bst"]
+    assert usage_cli.main([*args, "--hints", "never"]) == 0
+    assert not capsys.readouterr().err
+    stdin = subprocess.run(
+        ["bst-usage", "-", "--hints", "always"], input=journal.read_bytes(), capture_output=True, check=True, timeout=15
+    )
+    assert not commands(stdin.stderr.decode())

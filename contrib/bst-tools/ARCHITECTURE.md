@@ -150,6 +150,11 @@ that boundary. The action number identifies the recorded action within this atte
 The same number can recur in another attempt. An executable
 observation alone cannot establish which library entered an image.
 
+**P48 follow-up.** The [walkthrough](README.md#after-bst-trace) and
+[CLI test](tests/tree/test_hints.py) follow an ambiguous executable from
+a filtered list to its candidate artifacts. The text groups these events
+by attempt. Replay preserves [the candidates at each observation](BUILD_TRACE.md#p17-which-dependency-supplied-this-input).
+
 For an existing recording, the following sequence works offline. Substitute
 the consumer and file path from the affected attempt. Add a matching strict
 snapshot when one is available.

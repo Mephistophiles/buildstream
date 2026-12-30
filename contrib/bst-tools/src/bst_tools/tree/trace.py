@@ -163,6 +163,19 @@ class _Active:
     owners: PathOwners = field(default_factory=PathOwners)
     action: int = 0
     mode: str | None = None
+    ambiguous_paths: dict[str, int] = field(default_factory=dict)
+
+    def publish_candidates(self):
+        # Keep one ordered list per path, even for many observations. Each
+        # event refers only to the prefix visible at that point in replay.
+        if self.ambiguous_paths:
+            self.item["owner_candidates"] = {
+                path: [
+                    {"provider": owner.element, "artifact": owner.artifact}
+                    for owner in self.owners.candidates(path)[:count]
+                ]
+                for path, count in self.ambiguous_paths.items()
+            }
 
 
 def _update(state, row, graph, on_stage, keep_input):
@@ -227,6 +240,10 @@ def _update(state, row, graph, on_stage, keep_input):
                 "artifact": artifact,
             }
             if keep_input is None or keep_input(item, event):
+                if owner is None:
+                    count = state.owners.candidate_count(path)
+                    event["candidate_count"] = count
+                    state.ambiguous_paths[path] = count
                 events = item.setdefault("file_events", []) if operation in FILE_OPERATIONS else item["inputs"]
                 events.append(event)
     elif kind == "gap":
@@ -303,11 +320,13 @@ def replay(stream, *, limit=DEFAULT_LIMIT, element=None, graph=None, on_stage=No
             else:
                 _update(active[index], row, graph, on_stage, keep_input)
                 if kind == "finish":
-                    del active[index]
+                    active.pop(index).publish_candidates()
     if exit_code is None or (exit_code == 0 and dropped is None):
         raise ValueError("Incomplete trace, missing build exit status or statistics")
     if preflight and preflight["result"] in PREFLIGHT_ERRORS and (seen or not exit_code):
         raise ValueError("Blocked trace preflight conflicts with recorded build")
+    for state in active.values():
+        state.publish_candidates()
     for item in selected:
         if item["status"] == "started":
             item["status"] = "unfinished"

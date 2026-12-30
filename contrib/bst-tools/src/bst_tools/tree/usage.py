@@ -268,6 +268,31 @@ def analyze(
     return report
 
 
+_OPERATIONS = {
+    "execve": "executed",
+    "openat": "opened",
+    "read": "read data from",
+    "pread64": "read data at an offset from",
+    "access": "checked access to",
+    "faccessat": "checked access to",
+    "newfstatat": "queried metadata for",
+    "statx": "queried metadata for",
+}
+
+
+def _ambiguities(events, file_query):
+    yield "  Ambiguous inputs for the whole attempt (independent of provider filters)"
+    yield "    Sandbox actions are numbered from 1 in each attempt. Each line shows a syscall."
+    for event in sorted(events, key=lambda event: (event["action"], event["candidate_count"])):
+        operation = event["operation"]
+        count = event["candidate_count"]
+        owners = f"owners 1 through {count}" if file_query else f"{count} possible owners"
+        yield (
+            f"    action {event['action']}   {operation} ({_OPERATIONS[operation]}) {event['path']!r}"
+            f"   {owners} at observation time"
+        )
+
+
 def render(report):
     lines = [
         f"Run {report['run_id']}   exit {report['exit_code']}",
@@ -282,15 +307,19 @@ def render(report):
     skipped = 0
     for item in report["attempts"]:
         ambiguous = item["ambiguous"] + item["ambiguous_files"]
-        if not item["dependencies"] and not ambiguous and len(report["attempts"]) > 1:
+        has_evidence = item["dependencies"] or ambiguous or item.get("staged_owners")
+        if not has_evidence and len(report["attempts"]) > 1:
             skipped += 1
             continue
         gaps = ", ".join(item["gaps"]) or "selected syscalls only"
         lines.append(f"#{item['attempt']} {item['element']}   {item['status']}   coverage {item['coverage']} ({gaps})")
+        numbers = {}
         for stage in item.get("staged_owners", ()):
-            lines.append(
-                f"  staged after action {stage['after_action']}   {stage['provider']}   {stage['artifact']!r}"
-            )
+            owner = (stage["provider"], stage["artifact"])
+            number = numbers.setdefault(owner, len(numbers) + 1)
+            action = stage["after_action"]
+            when = f"after action {action}" if action else "before first action"
+            lines.append(f"  owner {number}   staged {when}   {stage['provider']}   {stage['artifact']!r}")
         for row in item["dependencies"]:
             role = "+".join(row["roles"]) or ("transitive" if row["path"] else "staged")
             reasons = ", ".join(row["reasons"])
@@ -306,10 +335,10 @@ def render(report):
                 lines.append("    supplies   " + ", ".join(row["supplies"]))
             for event in row["inputs"] + row["file_events"]:
                 lines.append(f"    action {event['action']}   {event['operation']}   {event['path']!r}")
-        for event in ambiguous:
-            lines.append(f"  ambiguous owner   action {event['action']}   {event['operation']}   {event['path']!r}")
         if not item["dependencies"]:
             lines.append("  No matching dependencies.")
+        if ambiguous:
+            lines.extend(_ambiguities(ambiguous, report["filters"]["file"]))
     if skipped:
         lines.append(f"Attempts with no matching dependencies   {skipped}")
     if not report["attempts"]:

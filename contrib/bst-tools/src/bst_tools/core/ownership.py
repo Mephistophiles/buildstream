@@ -43,6 +43,12 @@ class PathOwners:
         """Return None for a conflict. An unrecorded path is a separate error."""
         return None if path in self._overlaps else self._first[path]
 
+    def candidate_count(self, path):
+        """The first N candidates remain stable as later owners arrive."""
+        if path in self._overlaps:
+            return len(self._overlaps[path])
+        return int(path in self._first)
+
     def candidates(self, path):
         if path in self._overlaps:
             return tuple(self._overlaps[path])

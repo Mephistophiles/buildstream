@@ -198,3 +198,45 @@ def test_same_provider_different_artifact_remains_ambiguous():
     result = report(START, LIB, dict(LIB, artifact="demo/lib/other"), ACTION, OPEN, FINISH, filename=OPEN["path"])
     assert result["attempts"][0]["ambiguous"][0]["artifact"] is None
     assert "overlapping-path" in providers(result)["lib.bst"]["reasons"]
+
+
+def test_candidate_prefixes_track_each_observation_and_attempt():
+    from bst_tools.tree.trace import replay
+    from .test_contracts import check
+
+    path = OPEN["path"]
+    other = dict(TOOL, paths=[path])
+    changed = dict(LIB, artifact="demo/lib/another")
+    late = dict(UNUSED, paths=[path])
+    parallel = [dict(event, attempt=2) for event in (dict(START, element="other.bst"), other, LIB, ACTION, OPEN)]
+    retry = [dict(event, attempt=3) for event in (START, other, ACTION, OPEN, FINISH)]
+    header = dict(HEADER, observer="file-access")
+    events = (
+        START, LIB, LIB, ACTION, OPEN, *parallel, other, other, dict(OPEN, operation="read"),
+        changed, dict(ACTION, action=2), dict(OPEN, action=2), late,
+        dict(FINISH, status="failed"), *retry,
+    )
+    data = b"".join(map(encode, (header, *events, STATS, dict(END, exit_code=1))))
+    trace = replay(io.BytesIO(data))
+    usage = analyze(io.BytesIO(data), filename=path)
+    check("bst-trace", trace)
+    check("bst-usage", usage)
+    first, unfinished, retried = usage["attempts"]
+    assert first["owner_candidates"] == trace["attempts"][0]["owner_candidates"]
+    owners = first["owner_candidates"][path]
+    assert owners == [{key: stage[key] for key in ("provider", "artifact")} for stage in (LIB, other, changed)]
+    assert [s["provider"] for s in first["staged_owners"]] == [
+        "lib.bst", "lib.bst", "tool.bst", "tool.bst", "lib.bst", "extra.bst"
+    ]
+    unique, conflict = trace["attempts"][0]["inputs"]
+    assert unique["artifact"] == LIB["artifact"] and "candidate_count" not in unique
+    assert conflict == first["ambiguous"][0] and conflict["candidate_count"] == 3
+    assert conflict["provider"] is None and conflict["artifact"] is None
+    assert first["ambiguous_files"][0]["candidate_count"] == 2
+    assert unfinished["status"] == "unfinished" and unfinished["owner_candidates"][path] == owners[1::-1]
+    assert "owner_candidates" not in retried and providers(usage, 2)["tool.bst"]["status"] == "observed"
+    text = render(usage)
+    assert "owners 1 through 2" in text and "owners 1 through 3" in text and "owners 1 through 4" not in text
+    assert "owner 4   staged after action 2   extra.bst" in text
+    filtered = analyze(io.BytesIO(data), consumer="app.bst", filename="/different")
+    assert all("owner_candidates" not in item for item in filtered["attempts"])

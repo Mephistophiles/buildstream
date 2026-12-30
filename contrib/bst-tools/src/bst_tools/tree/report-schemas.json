@@ -979,12 +979,27 @@
       }
     },
     "observer": {"enum": ["legacy", "basic", "file-access"]},
+    "ownerCandidates": {
+      "type": "object",
+      "propertyNames": {"pattern": "^/"},
+      "additionalProperties": {
+        "type": "array", "minItems": 2,
+        "items": {
+          "type": "object", "required": ["provider", "artifact"],
+          "properties": {
+            "provider": {"$ref": "#/$defs/elementName"},
+            "artifact": {"type": "string", "minLength": 1}
+          }
+        }
+      }
+    },
     "fileEvents": {
       "type": "array",
       "items": {
         "type": "object",
         "required": ["action", "operation", "path", "provider", "artifact"],
         "properties": {
+          "candidate_count": {"type": "integer", "minimum": 2},
           "action": {"type": "integer", "minimum": 1},
           "operation": {"enum": ["read", "pread64", "access", "faccessat", "newfstatat", "statx"]},
           "path": {"type": "string", "pattern": "^/"},
@@ -1912,6 +1927,7 @@
         "coverage": {"$ref": "#/$defs/traceAttempt/properties/coverage"},
         "gaps": {"$ref": "#/$defs/traceAttempt/properties/gaps"},
         "unresolved": {"$ref": "#/$defs/traceAttempt/properties/unresolved"},
+        "owner_candidates": {"$ref": "#/$defs/ownerCandidates"},
         "ambiguous": {"$ref": "#/$defs/traceAttempt/properties/inputs"},
         "ambiguous_files": {"$ref": "#/$defs/fileEvents"},
         "staged_owners": {
@@ -1962,6 +1978,7 @@
         "requests": {"type": "array", "items": {"type": "string"}},
         "integrations": {"$ref": "#/$defs/names"},
         "file_events": {"$ref": "#/$defs/fileEvents"},
+        "owner_candidates": {"$ref": "#/$defs/ownerCandidates"},
         "staged": {"type": "object", "additionalProperties": {"type": "integer", "minimum": 0}},
         "coverage": {"enum": ["partial", "unknown"]},
         "gaps": {"type": "array", "items": {"type": "string"}},
@@ -1985,6 +2002,7 @@
             "required": ["action", "operation", "path", "provider", "artifact"],
             "properties": {
               "action": {"type": "integer", "minimum": 1},
+              "candidate_count": {"type": "integer", "minimum": 2},
               "operation": {"enum": ["execve", "openat"]},
               "path": {"type": "string", "pattern": "^/"},
               "provider": {"type": ["string", "null"]},

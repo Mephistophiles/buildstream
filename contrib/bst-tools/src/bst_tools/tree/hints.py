@@ -185,10 +185,34 @@ def trace(args, report):
         if args.snapshot and args.snapshot != "-":
             usage.extend(["--snapshot", filename(args.snapshot)])
         suggest("Review providers and coverage", *usage)
+        _owner_queries(args, report, filename(source))
     if not args.element:
         focus = next((row for row in attempts if row["staged"]), None)
         if focus:
             suggest("Inspect staged paths and file observations", *replay, "--element=" + focus["element"], "--json")
+
+
+def _owner_queries(args, report, trace_path):
+    snapshot = ["--snapshot", filename(args.snapshot)] if args.snapshot and args.snapshot != "-" else []
+    seen = set()
+    for item in report["attempts"]:
+        consumer = item["element"]
+        for path in item.get("owner_candidates", {}):
+            if (consumer, path) in seen:
+                continue
+            seen.add((consumer, path))
+            suggest(
+                "Inspect all staged owners for this path",
+                "bst-usage",
+                trace_path,
+                *snapshot,
+                *limits(args),
+                "--consumer=" + consumer,
+                "--file",
+                path,
+            )
+            if len(seen) == 3:
+                return
 
 
 def usage(args, report):
@@ -208,6 +232,8 @@ def usage(args, report):
         *limits(args),
         *(["--element=" + args.consumer] if args.consumer else []),
     )
+    if not args.file or args.provider or args.only_unobserved:
+        _owner_queries(args, report, trace_path)
     if report["exit_code"] or report["dropped"] != 0:
         print("  Incomplete build evidence. Do not infer unused dependencies.", file=sys.stderr)
         return

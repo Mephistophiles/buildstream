@@ -5,24 +5,24 @@
 P25–P44 are complete. [P45](#p45) adds the Linux tracing preflight.
 Worker acceptance at scope 2 is open. [P46](#p46) protects both SQLite
 indexes. [P47](#p47) adds plugin profiles for pip-free recorders.
-[P48](#p48) is next.
+[P48](#p48) explains ambiguous staged inputs. [P49](#p49) is next.
 
 <a id="next-stages"></a>
 
 ## Priorities after the P44 audit
 
 P45–P47 cover tracing permissions, index ownership and pipx plugin
-installation. Next, follow observations from sandbox paths to providers
-and evaluate the evidence in CI. The final three stages address measured
-costs in trace, release and graph queries.
+installation. P48 follows observations from sandbox paths to providers.
+Next, evaluate coverage gaps and preserve build context in comparisons.
+The final three stages address measured costs in trace, release and graph queries.
 
 | Phase | Outcome | Depends on | Status |
 | --- | --- | --- | --- |
 | [P45](#p45) | Check Linux tracing permissions before project commands run | P39, P40 | Worker acceptance |
 | [P46](#p46) | Reject foreign SQLite files before a CAS write | Existing CAS and SBOM indexes | Complete |
 | [P47](#p47) | Install project plugins when the pipx environment lacks pip | P40, P41 | Complete |
-| [P48](#p48) | Explain ambiguous file ownership after a trace | P39 | Next |
-| [P49](#p49) | Distinguish gaps that can hide dependency use | P39, P48 | Planned |
+| [P48](#p48) | Explain ambiguous file ownership after a trace | P39 | Complete |
+| [P49](#p49) | Distinguish gaps that can hide dependency use | P39, P48 | Next |
 | [P50](#p50) | Preserve plugin context across timing and cache comparisons | P39, P40 | Planned |
 | [P51](#p51) | Bound retained event detail for dependency decisions | P49 | Planned |
 | [P52](#p52) | Reuse one journal across release input bindings | P34, P37 | Planned |
@@ -148,15 +148,15 @@ a version mismatch after the backend dependency check prevents publication.
 
 [Finding A24](ARCHITECTURE.md#a24) · [Usage evidence](BUILD_TRACE.md#p17-which-dependency-supplied-this-input)
 
-- [ ] Add a tested “after bst-trace” walkthrough to the README. Start
+- [x] Add a tested [after bst-trace walkthrough](README.md#after-bst-trace). Start
   from a journal. Check the run and attempts, replay one consumer, inspect
   a path, then compare a matching snapshot and simulate a build-role edit.
   Include failed starts, cache hits and missing context.
-- [ ] Separate attempt-wide ambiguities from filtered provider rows in
+- [x] Separate attempt-wide ambiguities from filtered provider rows in
   text. Explain the action number and operation. Suggest a shell-quoted
   `--consumer` plus `--file` query for that path. Respect the original
   limits, stdin, machine output and hint settings.
-- [ ] Expose candidate owners at observation time through shared evidence.
+- [x] Expose candidate owners at observation time through [shared replay](src/bst_tools/tree/trace.py).
   Preserve stage order, artifact identity and later overlaps. Keep the
   JSON distinction between a missing owner and an attributed input.
   Never infer the winning owner from stage order alone.

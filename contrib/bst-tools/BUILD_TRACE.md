@@ -267,6 +267,24 @@ artifact from the same provider creates an overlap. With `--file`, the
 ordered `staged_owners` history includes repeated stages and survives
 provider filters. Staging alone never constitutes an observed input.
 
+Both `bst-trace --replay` and `bst-usage` expose ambiguous observations
+in their v1 JSON reports. The original JSON Lines journal stays unchanged.
+The event keeps `provider` and `artifact` null. To recover its candidates,
+take the first `candidate_count` entries of the attempt's
+`owner_candidates[event.path]` array. It lists distinct provider and
+artifact pairs in first-stage order through the last retained ambiguous
+observation of that path. Repeated observations share this array.
+For example, if A and B staged the linker before an execution and C
+arrived before a second execution, the two counts are 2 and 3. A later
+stage with no further observation appears only in the `--file` history.
+Neither stage order nor an execution selects a winner.
+
+In `bst-usage`, the attempt's `ambiguous` and `ambiguous_files` arrays
+remain separate from provider witnesses. The `--file` text view numbers
+each distinct owner once, even when staging repeats. Older JSON reports
+without these fields require replaying the original journal to recover
+candidates. See the [worked example](README.md#after-bst-trace).
+
 Only successful runs with a consumer key, local syscall evidence attributed
 to at least one provider, and no loss or unsupported actions can produce
 `unobserved` rows. Unresolved syscall lines still leave coverage partial.
