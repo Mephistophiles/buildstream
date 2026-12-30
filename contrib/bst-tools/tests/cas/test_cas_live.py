@@ -152,3 +152,65 @@ def test_real_buildstream_cas_shared_between_tools(tmp_path, monkeypatch, capsys
     assert json.loads(capsys.readouterr().out.splitlines()[-1])["complete"]
     with Index(cas, database) as index:
         assert index.stats()["trees"] == 2
+
+
+def test_pressure_after_manual_cleanup_and_rebuild(tmp_path, monkeypatch):
+    """Use actual scheduler keys and refs, then replay after moving the entire cache."""
+    cache = tmp_path / "cache"
+    config = tmp_path / "config"
+    config.mkdir()
+    monkeypatch.setenv("XDG_CACHE_HOME", str(cache))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(config))
+    monkeypatch.delenv("BST_CAS_DIRECTORY", raising=False)
+    monkeypatch.delenv("BST_CAS_INDEX", raising=False)
+    (config / "buildstream.conf").write_text("logging:\n  key-length: 64\n")
+    (tmp_path / "project.conf").write_text(
+        "name: example\nmin-version: '2.0'\nelement-path: elements\nsandbox:\n  build-os: linux\n  build-arch: aarch64\n"
+    )
+    elements = tmp_path / "elements"
+    elements.mkdir()
+    for name in ("lib", "llvm"):
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "payload").write_text(name)
+        (elements / (name + ".bst")).write_text(f"kind: import\nsources:\n- kind: local\n  path: {name}\n")
+
+    def run(*command):
+        result = subprocess.run(command, cwd=tmp_path, text=True, capture_output=True, timeout=120)
+        assert result.returncode == 0, (command, result.stderr, result.stdout)
+        return result.stdout
+
+    def observe(seq):
+        path = f"{seq}.jsonl"
+        run("bst-cas", "explore", "--worker", "ci", "--sequence", str(seq), "--observation", path)
+        return path
+
+    run("bst", "--strict", "build", "lib.bst")
+    observations = [observe(1)]
+    runs = []
+    for i, target in enumerate(("llvm.bst", "lib.bst"), 1):
+        snapshot = f"pre{i}.json"
+        log = str(tmp_path / f"build{i}.log")
+        run("bst-snapshot", target, "--cache-state", "-o", snapshot)
+        run("bst", "--strict", "--log-file", log, "build", "--deps", "run", target)
+        if i == 1:
+            run("bst", "artifact", "delete", "lib.bst")
+        observations.append(observe(i + 1))
+        runs.append({"from_sequence": i, "to_sequence": i + 1, "snapshot": snapshot, "log": log})
+
+    manifest = {
+        "format_version": 1,
+        "worker": "ci",
+        "project": "example",
+        "artifacts": {"llvm.bst": "example/llvm", "lib.bst": "example/lib"},
+        "observations": observations,
+        "runs": runs,
+    }
+    (tmp_path / "pressure.json").write_text(json.dumps(manifest))
+    cache.rename(tmp_path / "offline-cache")
+    report = json.loads(run("bst-cache-audit", "--pressure", "pressure.json", "--json"))
+    pressure = report["pressure"]
+    assert pressure["summary"]["builds"] == 2 and pressure["summary"]["rebuilds"] == 1, report
+    (loss,) = pressure["intervals"][0]["losses"]
+    assert loss["element"] == "lib.bst" and loss["event"] == "2.1"
+    assert loss["rebuild_seconds"] == report["runs"][1]["jobs"][0]["seconds"]
+    assert pressure["causation"] == "unknown"
