@@ -46,20 +46,52 @@ space. Each distinct tree is checked once per scan.
 
 ### Compare before and after a build
 
+To see if LLVM changed under a retained strong key, save a private
+inventory before building. Use a fresh filename for each observation.
+
 ```sh
-bst-cas explore --all --json > before.json
-# Run the build on this worker, then inspect the largest changes.
-bst-cas explore --compare before.json --top 20
-bst-cas explore --compare before.json --all --json > after.json
+bst-cas explore --inventory before.jsonl
+# Run the build on this worker.
+bst-cas explore --compare before.jsonl --inventory after.jsonl --all
 ```
 
-Use a complete, unfiltered baseline from the same CAS path, refs path
-and scope. Keep these records private. They include local paths and
-strong keys. The reader accepts documents up to 64 MiB. The comparison
-ranks changes by absolute byte difference, including disappeared packages
-and changes of keys with zero net byte change. The glob and limit apply
-independently to current packages and changes. The global change in
-distinct bytes always covers the entire scan.
+Each command scans the live cache. The second command compares the scan
+against `before.jsonl` and also saves it for the next comparison. Add
+`--json` for the usual machine-readable summary. The private file includes
+**all refs** even if you use `--top` or a glob such as `'*llvm*'`. Other
+packages can affect which of LLVM's bytes are shared. The glob and limit
+apply independently to current packages and changes. The global byte
+delta covers the entire scan.
+
+For example, suppose LLVM shares a three-byte file with lib. A replacement
+under the same key makes LLVM share tool's three-byte file instead.
+The global total stays at six bytes. The comparison reports one changed
+key for LLVM, three more exclusive bytes for lib and three fewer for tool.
+A changed root can reflect directory metadata such as permissions, even
+when regular-file contents have the same size.
+
+| Comparison field | How to interpret it |
+| --- | --- |
+| `changed_keys` | Retained strong keys whose set of selected root pairs changed. `changed_key_examples` lists up to three full keys. |
+| `files_changed_keys`, `buildtree_changed_keys` | Keys whose installed or build-tree root sets changed. These categories can overlap. |
+| `buildtree_only_keys` | The build-tree set changed while the installed root set stayed the same. |
+| `pairing_only_keys` | Both root sets stayed the same, but the pairings under a key changed. |
+| `same_output_keys` | New keys for which every observed installed root already occurred in this package. A missing root cannot establish a match. |
+| `added_refs`, `lost_refs`, `rebound_refs` | Ref names added, removed or assigned a different key or selected root pair. Losing one alias can leave its strong key present. |
+| `exclusive_bytes_delta` | Signed change in bytes used only by this package. A change at constant package size indicates a change in sharing. |
+
+Use the same CAS path, refs path and `--scope` on both scans. A metric
+requiring an unselected tree type is `null`. Inventories include refs
+with no selected tree, so presence and key counts in detailed comparisons
+can include entries omitted from the size ranking. Unkeyed refs contribute
+to ref changes and never create a synthetic strong key. Counts describe
+observed metadata. They cannot establish that a local rebuild took place.
+
+A complete, unfiltered `bst-cas explore --all --json` report (up to 64 MiB)
+also works with `--compare`. It supports byte and key comparisons, including
+exclusive bytes when recorded. It lacks per-key bindings, so
+`comparison.bindings_available` is false and the detailed counts are absent.
+Changes are ranked by absolute byte delta, with the package name breaking ties.
 
 **Check the exit code before saving the next baseline.** An unreadable
 ref, a missing object or a detected change to metadata makes the scan
@@ -94,6 +126,25 @@ Confirm repeated local builds and pulls with
 pre-build graph snapshots and logs. A key can also disappear after manual
 cleanup. Counts of retained keys cannot establish hit frequency, eviction
 cause or how often a single key was rebuilt.
+
+### Private inventory format
+
+`--inventory FILE` creates a new file with mode 0600 outside the CAS
+and refs directories. An incomplete scan publishes no inventory. The
+writer never overwrites an existing path. Keep inventories private because
+they identify local paths, projects, aliases, keys and content.
+
+Version 1 uses newline-terminated JSON records. The header has
+`query: "cas-inventory"`, `format_version: 1`, both paths and the scope.
+Each `package` record names a project/normalized element and its total
+and exclusive bytes. Its following `ref` records each carry one alias,
+a nullable `strong_key` and `files` and `buildtree` roots as `HASH/SIZE`.
+A null root is absent within the selected scope or outside that scope.
+The final `end` record confirms completion, package and ref counts and
+global unique bytes. The limits are 16 KiB per record, 128 MiB per file
+and 200,000 refs per inventory. The comparison keeps both binding maps
+in memory. Regular scans without inventory export or input keep only the
+existing aggregate representation.
 
 ## Index the local artifact cache
 

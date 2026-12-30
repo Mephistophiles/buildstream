@@ -55,9 +55,8 @@ def turnover(index):
     publish(index, "lib", "c" * 64, a)
     publish(index, "tool", "d" * 64, b)
     publish(index, "llvm", "a" * 64, a)
-    before = explore(index, top=None)
-    baseline = index.cas_directory.parent / "before.json"
-    baseline.write_text(json.dumps({"format_version": 1, "query": "explore", **before}))
+    baseline = index.cas_directory.parent / "before.jsonl"
+    before = explore(index, top=None, inventory=baseline)
     publish(index, "llvm", "a" * 64, b)
     after = explore(index, compare=baseline, top=None)
 

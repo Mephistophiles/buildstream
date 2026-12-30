@@ -3,10 +3,9 @@
 Reviewed 2026-12-30 at [b0d6958](https://github.com/Mephistophiles/buildstream/tree/b0d6958ceebf9c5f9699afc0d174d57363249434/contrib/bst-tools).
 [Roadmap P54–P63](roadmap.md#next-stages) · [P44 audit](#architecture-review-of-bst-tools-after-p44)
 
-**[P54](roadmap.md#p54) and [P55](roadmap.md#p55) are complete.** CI
-checks each successful job and the explorer rejects comparisons when
-refs change during a scan. The next step is to track which trees each
-strong key references.
+**[P54](roadmap.md#p54) through [P56](roadmap.md#p56) are complete.**
+CI checks each successful job. The explorer checks for changes to refs
+during a scan and can associate strong keys with tree pairs across scans.
 
 **Keep the single wheel, standalone commands and offline API.** Use a
 portable inventory to connect local measurements with offline analysis. Let
@@ -22,20 +21,20 @@ quiet intervals on one worker. Capture the strict graph with cache state
 before each build and keep its corresponding scheduler log.
 
 ```sh
-bst-cas explore --all --json > before.json
+bst-cas explore --inventory before.jsonl
 # Capture pre.json, run the build and keep its main log in build.log.
-bst-cas explore --compare before.json --all --json > after.json
+bst-cas explore --compare before.jsonl --inventory after.jsonl --all --json > after.json
 bst-cache-audit --run pre.json build.log --all
 ```
 
-Check the exit code and `complete` before using a scan as the next
-baseline. Inspect `comparison.changes` in `after.json`. Every invocation
+Check the exit code and `complete` before using `after.jsonl` as the
+next baseline. Inspect `comparison.changes` in `after.json`. Every invocation
 of `explore --compare` scans the live cache again. Pass repeated
 `--run SNAPSHOT LOG` pairs oldest first to investigate repeated work.
 
 | Question | Current evidence | Remaining gap |
 | --- | --- | --- |
-| Which package retains many versions? | Explorer ranks distinct strong keys, tree combinations and file bytes. | Refs can alias a key. The current report loses the association between keys and trees. |
+| Which package retains many versions? | Explorer ranks distinct strong keys, tree combinations and file bytes. | Use a private inventory for key-to-tree associations. An aggregate report cannot recover them. |
 | Which build consumed time again? | Cache audit ranks repeated successful jobs by element and key, with separate prefix evidence. | A package building a succession of different keys can be expensive with zero repeated keys. |
 | Which other packages lost data? | Two scans show lost keys, disappeared packages and net size changes. | Net bytes can hide simultaneous additions and losses. A ref loss can leave all its blobs shared. |
 | Did rebuilding LLVM evict another package? | A build log and nearby scans can establish timing and co-occurrence. | Establishing the cause requires independent removal or quota evidence. Manual cleanup and another writer can produce the same observations. |
@@ -133,18 +132,20 @@ tree validation. [P57](roadmap.md#p57) covers object presence checks.
 
 ### A32. An equal-size change of tree and ownership can disappear
 
-**Reproduced · [P56](roadmap.md#p56).** Give `p/lib` tree A, `p/tool`
-tree B and `p/llvm` tree A. Each tree contains one distinct three-byte
-file. Switch LLVM to B under the same strong key. Both scans report six
-unique bytes. Exclusive bytes for lib rise from zero to three and for
-tool fall from three to zero. The comparison reports zero changes.
+**Resolved in [P56](roadmap.md#p56).** Give `p/lib` tree A, `p/tool`
+tree B and `p/llvm` tree A. Each contains a distinct three-byte file.
+Switch LLVM to B under the same key. Both observations retain six bytes.
+The [driver](benchmarks/cas_explore.py) now reports LLVM's changed key,
+a gain of three exclusive bytes for lib and a loss of three for tool.
+The original comparison reported zero changes.
 
-[Explore](src/bst_tools/cas/explore.py) collects keys and variants in
-separate sets and publishes only the variant count. Its comparison uses
-package presence, total bytes and strong key sets. Even a reader comparing
-every field cannot reconstruct which tree changed under LLVM's key.
-A changed binding merits inspection. The cause could be a replaced ref,
-a different saved build tree or another change in metadata.
+[Private inventories](src/bst_tools/cas/bindings.py) retain one record
+per alias. The comparison groups selected root pairs by strong key within
+each package. Set comparisons avoid multiplying the old and new ref counts.
+[Tests](tests/cas/test_bindings.py) include swaps of roots between keys
+and swaps of pairings under one key. A change in exclusive byte count can
+reveal a sharing change. Equal counts cannot prove the same blobs are
+shared. [P58](roadmap.md#p58) covers file membership and gross turnover.
 
 <a id="a33"></a>
 

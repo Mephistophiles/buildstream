@@ -22,6 +22,7 @@ from pathlib import Path
 
 from bst_tools.core.json_input import document
 
+from . import bindings
 from .cache import scan_cache
 from .digest import digest_parts
 from .index import database_errors
@@ -41,8 +42,7 @@ class _Inventory:
             CREATE TABLE inventory (digest BLOB PRIMARY KEY, size INTEGER, owner INTEGER) WITHOUT ROWID;
         """)
 
-    def tree(self, ref):
-        digest = f"{ref.hash}/{ref.size_bytes}"
+    def tree(self, digest):
         digest_parts(digest)
         if digest not in self.trees:
             number = len(self.trees)
@@ -83,33 +83,47 @@ class _Inventory:
 
 
 @database_errors
-def explore(index, refs_directory=None, *, scope="all", sort="extra", top=20, pattern="*", compare=None):
+def explore(
+    index, refs_directory=None, *, scope="all", sort="extra", top=20, pattern="*", compare=None, inventory=None
+):
     """Use only readable local trees. Ref counts, keys and content variants are separate."""
     refs = Path(refs_directory) if refs_directory else index.cas_directory.parent / "artifacts/refs"
     identity = {"cas_directory": str(index.cas_directory), "refs_directory": os.path.realpath(refs), "scope": scope}
-    previous = _baseline(compare, identity) if compare else None
+    output = bindings.destination(inventory, identity) if inventory is not None else None
+    previous = _baseline(compare, identity, index.check) if compare else None
+    aliases = {} if output or (previous and previous.aliases is not None) else None
+    ref_count = 0
     packages = {}
     skipped = 0
     with closing(sqlite3.connect("")) as db:
-        inventory = _Inventory(index, db)
+        content = _Inventory(index, db)
 
         def record(ref, artifact):
-            nonlocal skipped
+            nonlocal skipped, ref_count
             parts = Path(ref).parts
             if len(parts) != 3:
                 raise ValueError("Expected project/element/key artifact reference")
             if artifact.strong_key and not re.fullmatch("[0-9a-f]{64}", artifact.strong_key):
                 raise ValueError("Invalid artifact strong key")
-            variant = tuple(
-                inventory.tree(getattr(artifact, field))
-                if scope in ("all", field) and artifact.HasField(field)
-                else None
-                for field in ("files", "buildtree")
-            )
+            name = "/".join(parts[:2])
+            roots = {}
+            for field in ("files", "buildtree"):
+                if scope in ("all", field) and artifact.HasField(field):
+                    tree = getattr(artifact, field)
+                    roots[field] = f"{tree.hash}/{tree.size_bytes}"
+            variant = tuple(content.tree(roots[f]) if f in roots else None for f in ("files", "buildtree"))
+            if aliases is not None:
+                ref_count += 1
+                if ref_count > bindings.MAX_REFS:
+                    raise ValueError("Inventory ref limit exceeded")
+                aliases.setdefault(name, {})[parts[2]] = (
+                    artifact.strong_key or None,
+                    roots.get("files"),
+                    roots.get("buildtree"),
+                )
             if variant == (None, None):
                 skipped += 1
                 return
-            name = "/".join(parts[:2])
             item = packages.setdefault(name, {"refs": 0, "keys": set(), "variants": set(), "unkeyed_refs": 0})
             item["refs"] += 1
             if artifact.strong_key:
@@ -121,7 +135,7 @@ def explore(index, refs_directory=None, *, scope="all", sort="extra", top=20, pa
         with scan_cache(index, refs_directory, on_metadata=record) as scan:
             rows = []
             for number, (name, item) in enumerate(sorted(packages.items())):
-                total, largest = inventory.measure(number, item["variants"])
+                total, largest = content.measure(number, item["variants"])
                 rows.append(
                     {
                         "element": name,
@@ -156,17 +170,20 @@ def explore(index, refs_directory=None, *, scope="all", sort="extra", top=20, pa
         "errors": sorted(scan["errors"], key=lambda e: e["ref"]),
     }
     if previous is not None:
-        # A missing object or unreadable ref must never be treated as a removal.
-        previous_rows, previous_bytes = previous
         result["comparison"] = None
-        if scan["complete"]:
-            result["comparison"] = _changes(previous_rows, rows, pattern, top)
-            result["comparison"]["unique_bytes_delta"] = result["unique_bytes"] - previous_bytes
+    if scan["complete"] and (previous or output):
+        current = bindings.Observation({row["element"]: row for row in rows}, result["unique_bytes"], aliases)
+        if previous:
+            result["comparison"] = _changes(previous, current, pattern, top, scope, index.check)
+        if output:
+            bindings.save(output, identity, current, index.check)
     return result
 
 
-def _baseline(path, current):
+def _baseline(path, current, check):
     with open(path, "rb") as stream:
+        if bindings.is_inventory(stream):
+            return bindings.load(stream, current, check)
         saved = document(stream)
     guidance = "Use a complete bst-cas explore --all --json report from the same cache and scope"
     if (
@@ -186,6 +203,7 @@ def _baseline(path, current):
         raise ValueError(guidance)
     previous = {}
     for row in saved["rows"]:
+        check()
         if (
             not isinstance(row, dict)
             or not isinstance(row.get("element"), str)
@@ -193,6 +211,10 @@ def _baseline(path, current):
             or row["element"] in previous
             or type(row.get("bytes")) is not int
             or not 0 <= row["bytes"] <= 2**63 - 1
+            or (
+                "exclusive_bytes" in row
+                and (type(row["exclusive_bytes"]) is not int or not 0 <= row["exclusive_bytes"] <= row["bytes"])
+            )
             or not isinstance(row.get("strong_keys"), list)
             or not all(isinstance(k, str) and re.fullmatch("[0-9a-f]{64}", k) for k in row["strong_keys"])
             or row["strong_keys"] != sorted(set(row["strong_keys"]))
@@ -207,27 +229,47 @@ def _baseline(path, current):
         <= sum(row["bytes"] for row in previous.values())
     ):
         raise ValueError(guidance)
-    return previous, saved["unique_bytes"]
+    return bindings.Observation(previous, saved["unique_bytes"])
 
 
-def _changes(previous, rows, pattern, top):
-    now = {row["element"]: row for row in rows}
+def _changes(previous, now, pattern, top, scope, check):
     changes = []
-    for name in previous.keys() | now.keys():
+    detailed = previous.aliases is not None
+    sharing = all("exclusive_bytes" in row for row in previous.rows.values())
+    names = previous.aliases.keys() | now.aliases.keys() if detailed else previous.rows.keys() | now.rows.keys()
+    for name in names:
+        check()
         if not fnmatch.fnmatchcase(name, pattern):
             continue
-        before, after = previous.get(name, {}), now.get(name, {})
-        old_keys, new_keys = set(before.get("strong_keys", ())), set(after.get("strong_keys", ()))
+        before, after = previous.rows.get(name, {}), now.rows.get(name, {})
         delta = after.get("bytes", 0) - before.get("bytes", 0)
-        if delta or new_keys != old_keys or not before or not after:
-            changes.append(
-                {
-                    "element": name,
-                    "bytes_delta": delta,
-                    "state": "appeared" if not before else "disappeared" if not after else "retained",
-                    "added_keys": len(new_keys - old_keys),
-                    "lost_keys": len(old_keys - new_keys),
-                }
-            )
+        exclusive = after.get("exclusive_bytes", 0) - before.get("exclusive_bytes", 0) if sharing else None
+        if detailed:
+            old_refs, new_refs = previous.aliases.get(name, {}), now.aliases.get(name, {})
+            if old_refs == new_refs and not delta and not exclusive:
+                continue
+            detail = bindings.changes(old_refs, new_refs, scope)
+            was_present, is_present = bool(old_refs), bool(new_refs)
+        else:
+            old_keys, new_keys = set(before.get("strong_keys", ())), set(after.get("strong_keys", ()))
+            if before and after and old_keys == new_keys and not delta and not exclusive:
+                continue
+            detail = {"added_keys": len(new_keys - old_keys), "lost_keys": len(old_keys - new_keys)}
+            was_present, is_present = bool(before), bool(after)
+        changes.append(
+            {
+                "element": name,
+                "bytes_delta": delta,
+                "exclusive_bytes_delta": exclusive,
+                "state": "appeared" if not was_present else "disappeared" if not is_present else "retained",
+                **detail,
+            }
+        )
     changes.sort(key=lambda row: (-abs(row["bytes_delta"]), row["element"]))
-    return {"count": len(changes), "changes": changes[:top]}
+    return {
+        "unique_bytes_delta": now.unique_bytes - previous.unique_bytes,
+        "count": len(changes),
+        "changes": changes[:top],
+        "bindings_available": detailed,
+        "sharing_available": sharing,
+    }

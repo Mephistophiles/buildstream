@@ -57,3 +57,25 @@ def cas(tmp_path):
 @pytest.fixture
 def database(tmp_path):
     return tmp_path / "derived" / "index.sqlite3"
+
+
+@pytest.fixture
+def scan(cas, database, capsys):
+    import json
+
+    from jsonschema import Draft202012Validator
+
+    from bst_tools.cas.cli import main
+    from bst_tree import api
+
+    def run(*options, code=0):
+        status = main(
+            ["explore", *options, "--cas-directory", str(cas.directory), "--cas-index", str(database), "--json"]
+        )
+        captured = capsys.readouterr()
+        assert status == code, captured
+        report = json.loads(captured.out)
+        Draft202012Validator(api.report_schema("bst-cas", mode="explore")).validate(report)
+        return report
+
+    return run

@@ -95,11 +95,22 @@
         "format_version":{"const":1},"query":{"const":"explore"},"complete":{"type":"boolean"},
         "cas_directory":{"type":"string"},"refs_directory":{"type":"string"},
         "comparison":{"type":["object","null"],"required":["count","changes","unique_bytes_delta"],"properties":{
+          "bindings_available":{"type":"boolean"},"sharing_available":{"type":"boolean"},
           "unique_bytes_delta":{"type":"integer"},"count":{"$ref":"#/$defs/count"},"changes":{"type":"array","items":{
             "type":"object","required":["element","bytes_delta","state","added_keys","lost_keys"],
             "properties":{"element":{"type":"string"},"bytes_delta":{"type":"integer"},
               "state":{"enum":["appeared","retained","disappeared"]},
-              "added_keys":{"$ref":"#/$defs/count"},"lost_keys":{"$ref":"#/$defs/count"}}
+              "exclusive_bytes_delta":{"type":["integer","null"]},
+              "added_keys":{"$ref":"#/$defs/count"},"lost_keys":{"$ref":"#/$defs/count"},
+              "added_refs":{"$ref":"#/$defs/count"},"lost_refs":{"$ref":"#/$defs/count"},
+              "rebound_refs":{"$ref":"#/$defs/count"},"changed_keys":{"$ref":"#/$defs/count"},
+              "changed_key_examples":{"type":"array","maxItems":3,"uniqueItems":true,
+                "items":{"type":"string","pattern":"^[a-f0-9]{64}$"}},
+              "files_changed_keys":{"type":["integer","null"],"minimum":0},
+              "buildtree_changed_keys":{"type":["integer","null"],"minimum":0},
+              "buildtree_only_keys":{"type":["integer","null"],"minimum":0},
+              "pairing_only_keys":{"type":["integer","null"],"minimum":0},
+              "same_output_keys":{"type":["integer","null"],"minimum":0}}
           }}
         }},
         "scope":{"enum":["files","buildtree","all"]},"sort":{"enum":["keys","refs","variants","extra","bytes","exclusive"]},

@@ -10,17 +10,16 @@ of the offline work below.
 
 ## Priorities after the P53 audit
 
-**Next is [P56](#p56).** Track which files and build trees each strong
-key references. A package can change content and sharing while retaining
-the same keys and total bytes. This matters on shared workers where
-frequent toolchain rebuilds compete with other packages for cache space.
+**Next is [P57](#p57).** Reduce repeated presence checks for shared CAS
+blobs. The [64-tree benchmark](benchmarks/cas_explore.py) opens one shared
+blob 2,048 times even on a warm index.
 
 | Phase | Deliverable | Depends on | Status |
 | --- | --- | --- | --- |
 | [P54](#p54) | Detect conflicting scheduler evidence in CI | P50 | Complete |
 | [P55](#p55) | Detect changes during a cache scan | P46 | Complete |
-| [P56](#p56) | Retain key-to-tree identity and report content changes | P55 | Next |
-| [P57](#p57) | Reduce redundant CAS file checks | P55 | Planned |
+| [P56](#p56) | Retain key-to-tree identity and report content changes | P55 | Complete |
+| [P57](#p57) | Reduce redundant CAS file checks | P55 | Next |
 | [P58](#p58) | Rank cache turnover over ordered observations | P56 | Planned |
 | [P59](#p59) | Correlate package growth, lost keys and later work | P54, P58 | Planned |
 | [P60](#p60) | Follow an observed files tree into release outputs | P52, P56 | Planned |
@@ -92,21 +91,22 @@ independent source scans, cancellation and retry.
 
 [Finding A32](ARCHITECTURE.md#a32) · [Current comparison](src/bst_tools/cas/explore.py)
 
-- [ ] Add an opt-in, versioned private inventory. Associate each observed
+- [x] Add an opt-in, versioned private inventory. Associate each observed
   project and normalized element with strong keys and selected files and
   build-tree roots, including digest sizes. Keep aliases, unkeyed refs,
   absent trees and multiple bindings for one key explicit.
-- [ ] Distinguish changed content under a retained key, new keys with
+- [x] Distinguish changed content under a retained key, new keys with
   identical output, changed sharing and changes confined to build trees.
   Compute sharing over the entire scan before filtering or ranking.
-- [ ] Keep old aggregate reports readable for the metrics they contain.
+- [x] Keep old aggregate reports readable for the metrics they contain.
   Report unavailable detail explicitly. Bound records and total work.
   Avoid embedding large inventories into default command output.
 
-**Exit test.** The [turnover case](benchmarks/cas_explore.py) must show
-the LLVM binding change and both ownership changes at zero global byte
-delta. Cover swapped bindings with unchanged key and tree sets, two
-aliases, no strong key, identical bytes and independent tree scopes.
+**Complete.** The [turnover case](benchmarks/cas_explore.py) reports
+three changes at zero global byte delta. [Inventory tests](tests/cas/test_bindings.py)
+cover key and pairing swaps, aliases, absent trees, unkeyed refs, identical
+output, scope selection, limits and incomplete observations. See the
+[private inventory workflow](docs/cas.md#compare-before-and-after-a-build).
 
 <a id="p57"></a>
 

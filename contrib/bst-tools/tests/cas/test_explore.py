@@ -17,11 +17,9 @@ import json
 import os
 
 import pytest
-from jsonschema import Draft202012Validator
 
 from bst_tools.cas.cli import main
 from bst_tools.cas.reapi import Artifact
-from bst_tree import api
 
 
 def ref(cas, path, key, files=None, build=None):
@@ -34,21 +32,6 @@ def ref(cas, path, key, files=None, build=None):
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_bytes(item.SerializeToString())
     return out
-
-
-@pytest.fixture
-def scan(cas, database, capsys):
-    def run(*options, code=0):
-        status = main(
-            ["explore", *options, "--cas-directory", str(cas.directory), "--cas-index", str(database), "--json"]
-        )
-        captured = capsys.readouterr()
-        assert status == code, captured
-        report = json.loads(captured.out)
-        Draft202012Validator(api.report_schema("bst-cas", mode="explore")).validate(report)
-        return report
-
-    return run
 
 
 def test_repeated_builds_and_blob_sharing(cas, scan):
@@ -128,11 +111,22 @@ def test_compare_key_turnover_and_disappearing_packages(cas, tmp_path, scan):
     change = scan("--compare", str(before))["comparison"]
     assert change["count"] == 4
     assert change["unique_bytes_delta"] == 6
+    assert not change["bindings_available"] and change["sharing_available"]
     assert change["changes"] == [
-        dict(element="p/app", state="retained", bytes_delta=6, added_keys=1, lost_keys=0),
-        dict(element="p/gone", state="disappeared", bytes_delta=-3, added_keys=0, lost_keys=1),
-        dict(element="p/new", state="appeared", bytes_delta=3, added_keys=1, lost_keys=0),
-        dict(element="p/same", state="retained", bytes_delta=0, added_keys=1, lost_keys=1),
+        {
+            "element": name,
+            "state": state,
+            "bytes_delta": delta,
+            "exclusive_bytes_delta": exclusive,
+            "added_keys": added,
+            "lost_keys": lost,
+        }
+        for name, state, delta, exclusive, added, lost in [
+            ("p/app", "retained", 6, 6, 1, 0),
+            ("p/gone", "disappeared", -3, 0, 0, 1),
+            ("p/new", "appeared", 3, 0, 1, 0),
+            ("p/same", "retained", 0, 0, 1, 1),
+        ]
     ]
     cas.path(large).unlink()
     assert scan("--compare", str(before), code=2)["comparison"] is None

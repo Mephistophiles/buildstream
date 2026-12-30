@@ -81,12 +81,37 @@ def render(query, result):
                     f"Distinct file data change across all packages   {_delta(comparison['unique_bytes_delta'])}"
                 )
                 lines.append(f"Changes since previous scan   {comparison['count']}   Ranked by absolute byte change")
+                if not comparison["bindings_available"]:
+                    lines.append("Key-to-tree changes unavailable. Save the next baseline with --inventory FILE.")
+                if not comparison["sharing_available"]:
+                    lines.append("Exclusive byte changes unavailable in this baseline.")
                 for change in comparison["changes"]:
                     delta = change["bytes_delta"]
                     lines.append(
                         f"  {_delta(delta):>13}   keys +{change['added_keys']} -{change['lost_keys']}   "
                         f"{change['state']}   {safe(change['element'])}"
                     )
+                    if change["exclusive_bytes_delta"]:
+                        lines.append(f"    Exclusive bytes   {_delta(change['exclusive_bytes_delta'])}")
+                    if comparison["bindings_available"]:
+                        for field, label in (
+                            ("changed_keys", "Retained keys with changed trees"),
+                            ("files_changed_keys", "Changed installed files"),
+                            ("buildtree_changed_keys", "Changed build trees"),
+                            ("buildtree_only_keys", "Build tree only"),
+                            ("pairing_only_keys", "Changed files/build tree pairings only"),
+                            ("same_output_keys", "New keys with identical installed output"),
+                            ("added_refs", "Added refs"),
+                            ("lost_refs", "Lost refs"),
+                            ("rebound_refs", "Rebound refs"),
+                        ):
+                            if change[field]:
+                                lines.append(f"    {label}   {change[field]}")
+                        if change["changed_key_examples"]:
+                            lines.append(
+                                "    Changed key prefixes   "
+                                + ", ".join(key[:12] for key in change["changed_key_examples"])
+                            )
         if result["without_tree"]:
             lines.append(f"Refs without a selected tree   {result['without_tree']}")
         if not result["complete"]:
@@ -192,7 +217,8 @@ def parser():
         help="Installed files, saved build trees or both (default)",
     )
     explore.add_argument("--sort", choices=("extra", "bytes", "exclusive", "keys", "variants", "refs"), default="extra")
-    explore.add_argument("--compare", metavar="BEFORE.json", help="Compare with a complete --all --json scan")
+    explore.add_argument("--inventory", metavar="FILE", help="Write all key-to-tree bindings to a new private JSONL file")
+    explore.add_argument("--compare", metavar="FILE", help="Compare with an inventory or complete --all --json scan")
     count = explore.add_mutually_exclusive_group()
     count.add_argument("--top", type=cli.positive_int, default=20, help="Maximum packages to display (default 20)")
     count.add_argument("--all", action="store_true", help="Display all matching packages")
@@ -245,6 +271,7 @@ def run(args, forwarded):
                 top=None if args.all else args.top,
                 pattern=args.pattern,
                 compare=args.compare,
+                inventory=args.inventory,
             )
         elif args.command == "index":
             result = {"tree_digest": args.digest, "entries": index.tree(args.digest), "stats": index.stats()}

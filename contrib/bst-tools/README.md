@@ -1467,13 +1467,15 @@ with many retained versions or large build trees, across all local projects.
 
 ```sh
 bst-cas explore --sort keys --top 20
-bst-cas explore --all --json > before.json
+bst-cas explore --inventory before.jsonl
 # After the build on this worker
-bst-cas explore --compare before.json
+bst-cas explore --compare before.jsonl --all
 ```
 
 The default ranking measures extra distinct bytes across variants. The
-comparison shows which packages gained or lost keys. If the refs change
+[private inventory](docs/cas.md#compare-before-and-after-a-build) also
+reveals changed trees under retained keys, new keys with identical
+installed output and changes in exclusive bytes. If the refs change
 during a scan, `explore` reports detected changes as incomplete (exit 2)
 and suppresses the comparison. Retry with the last complete baseline.
 Check actual repeat builds with [bst-cache-audit](#auditing-cache-efficiency).

@@ -247,6 +247,12 @@ The two forms of `find` share a name and differ in framing.
 | `bst-grep` or `bst-cas` | `grep`, also `grep-sources` under CAS | jsonl | `match` and `context` records, then a summary with `complete` |
 | `bst-blame` or `bst-cas` | `blame`, also `find` with targets under CAS | jsonl | `path` records, then a summary with `coverage.complete` |
 
+For `bst-cas explore --compare`, check `comparison.bindings_available`
+before interpreting tree changes and `comparison.sharing_available`
+before using `exclusive_bytes_delta`. A partial current scan sets
+`comparison` to null. The optional [private inventory](docs/cas.md#private-inventory-format)
+is a separate versioned file. The stdout report remains JSON v1.
+
 A document error from ELF or CAS can carry `error` and `complete: false`.
 Usage failures and fatal diff errors may leave stdout empty. A stream can
 contain `error` records. A successful or partial stream ends with exactly
