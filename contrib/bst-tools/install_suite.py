@@ -138,10 +138,15 @@ def profile(args, live, stage):
     pins = {}
     if trace:
         for name, item in injected.items():
-            if name != "bst-tools-strace":
-                if item["include_apps"]:
-                    raise SystemExit(f"Cannot replay manually exposed apps from {name}")
-                pins[normalize(name)] = item["package_version"]
+            name = normalize(name)
+            if name == "bst-tools-strace":
+                continue
+            if item["include_apps"]:
+                raise SystemExit(f"Cannot replay manually exposed apps from {name}")
+            # Older pipx environments injected the engine separately. The
+            # trace extra now owns its pin, even when upgrading that engine.
+            if name != "buildstream":
+                pins[name] = item["package_version"]
     if args.plugins:
         if not trace:
             raise SystemExit("Install the recorder with --force --trace to add plugins.")

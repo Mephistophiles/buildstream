@@ -80,3 +80,35 @@ def test_invalid_install_mode_before_pipx(args):
         check=False,
     )
     assert result.returncode == 2, result
+
+
+@pytest.mark.parametrize("version", ["2.8.0", LIVE_BST_VERSION])
+def test_force_replays_plugins_without_legacy_engine(tmp_path, monkeypatch, version):
+    import json
+    import sys
+
+    monkeypatch.syspath_prepend(str(SUITE))
+    import install_suite
+
+    monkeypatch.setattr(sys, "argv", ["install-bst-tools.sh", "--provenance", "--force"])
+    args = install_suite.arguments()
+    live = tmp_path / "live"
+    live.mkdir()
+    packages = {
+        "BuildStream": {"package_version": version, "include_apps": False},
+        "buildstream-plugins": {"package_version": "2.7.0", "include_apps": False},
+    }
+    data = {
+        "main_package": {"package": "bst-tools", "package_or_url": "bst-tools[trace]"},
+        "injected_packages": packages,
+    }
+    path = live / "pipx_metadata.json"
+    path.write_text(json.dumps(data))
+    extras, _, pins = install_suite.profile(args, live, tmp_path)
+    assert "trace" in extras
+    assert read_profile(tmp_path / "selected.txt") == pins == {"buildstream-plugins": "2.7.0"}
+    assert json.loads(path.read_text()) == data
+    packages["BuildStream"]["include_apps"] = True
+    path.write_text(json.dumps(data))
+    with pytest.raises(SystemExit, match="exposed apps"):
+        install_suite.profile(args, live, tmp_path)

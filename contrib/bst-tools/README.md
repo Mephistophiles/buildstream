@@ -41,7 +41,10 @@ On Linux the default pipx installation includes BuildStream 2.8.2.
 Run `bst-doctor` to see which version live commands select. Use
 `BST_TOOLS_BST=private bst-snapshot app.bst` to select the included
 version even when another `bst` is on PATH. No system Python install
-of BuildStream is required. For pip-origin plugins, preview a reviewed
+of BuildStream is required. When upgrading with `--force`, the trace extra
+supplies BuildStream even if a previous installation injected it separately.
+Keep BuildStream itself out of the plugin profile.
+For pip-origin plugins, preview a reviewed
 [plugin profile](docs/core.md#project-plugin-profiles) with
 `./contrib/install-bst-tools.sh --plugins FILE --dry-run`, then repeat
 without `--dry-run`. On a trusted project, `bst-doctor --probe-project app.bst`
