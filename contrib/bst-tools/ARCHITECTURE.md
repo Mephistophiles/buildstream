@@ -3,7 +3,7 @@
 Reviewed 2026-12-30 at [b0d6958](https://github.com/Mephistophiles/buildstream/tree/b0d6958ceebf9c5f9699afc0d174d57363249434/contrib/bst-tools).
 [Roadmap P54–P63](roadmap.md#next-stages) · [P44 audit](#architecture-review-of-bst-tools-after-p44)
 
-**[P54](roadmap.md#p54) through [P59](roadmap.md#p59) are complete.**
+**[P54](roadmap.md#p54) through [P60](roadmap.md#p60) are complete.**
 CI checks each successful job. The explorer checks for changes to refs
 during a scan and can associate strong keys with tree pairs across scans.
 Shared file probes are scoped to one metadata root or artifact batch.
@@ -223,13 +223,13 @@ growers. The report leaves the cause of the loss open.
 
 ### A36. A changed CAS files tree has no direct release lookup
 
-**Design gap · [P60](roadmap.md#p60).** A [published output](docs/releases.md)
-can record its element, full key and serialized files-root Directory
-identity. The [release search](src/bst_tools/tree/release_search.py)
-digest selector addresses the shipping archive. A tree digest cannot
-substitute for that transport digest. A private join can identify candidate
-release outputs, then existing verified import, containment and assembly
-queries can determine which product paths have evidence.
+**Resolved in [P60](roadmap.md#p60).** The
+[private selector](docs/release-scope.md#follow-a-cached-variant)
+projects the installed roots for one observed package and full key
+before opening the index. A manual mapping to a repository and qualified
+element narrows the public declarations. Every matching output remains
+a candidate. Transport selection, verified imports, containment and
+assembly keep their own evidence. The index never stores the mapping.
 
 <a id="a37"></a>
 

@@ -90,6 +90,13 @@ def _build(row):
         token(tool["version"], "tool version")
 
 
+def qualified_element(element):
+    require(isinstance(element, str) and len(element) <= 512, "qualified element")
+    for part in element.split(":"):
+        relative(part, "element path")
+        require(part.endswith(".bst"), "element name")
+
+
 def _output(row, build, published):
     required = ("id", "build", "slot")
     optional = ("element", "key", "cas_tree")
@@ -99,11 +106,7 @@ def _output(row, build, published):
     fields(row, required, optional)
     token(row["slot"], "output slot")
     if build["producer"] == "buildstream" or "element" in row or "key" in row:
-        element = row.get("element")
-        require(isinstance(element, str) and len(element) <= 512, "qualified element")
-        for part in element.split(":"):
-            relative(part, "element path")
-            require(part.endswith(".bst"), "element name")
+        qualified_element(row.get("element"))
         sha(row.get("key"))
     if "cas_tree" in row:
         digest_size(row["cas_tree"])

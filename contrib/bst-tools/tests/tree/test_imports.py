@@ -115,6 +115,7 @@ def dependencies(graph, root):
         "release",
         "release_scope",
         "release_search",
+        "release_variant",
         "release_compare",
         "release_metadata",
         "release_review",

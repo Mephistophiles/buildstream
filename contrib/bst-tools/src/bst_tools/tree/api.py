@@ -80,6 +80,10 @@ __all__ = (
 
 def compare_releases(before: ReleaseInputs, after: ReleaseInputs, *, index=None, **options):
     """Compare two release scopes, optionally caching both inventories in a local database."""
+    if "cas_variant" in options:
+        from .release_binding import bind_variant
+
+        options["cas_variant"] = bind_variant(options["cas_variant"], options.get("timeout"))
     if index is None:
         return _compare_releases(before, after, **options)
     from .sbom_index import open_index

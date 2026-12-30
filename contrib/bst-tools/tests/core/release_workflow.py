@@ -45,7 +45,7 @@ def pack(path, files):
             archive.addfile(entry, io.BytesIO(data))
 
 
-def publish(root, metadata=None):
+def publish(root, metadata=None, *, tree=None):
     files = {"codec.dat": b"codec-v1\n", "config": b"defaults\n"}
     bundles = []
     steps = []
@@ -79,6 +79,20 @@ def publish(root, metadata=None):
         image, source, bundle = root / (alias + ".tar"), root / (alias + ".json"), root / alias
         members = {prefix + "/" + name: data for name, data in files.items()}
         args = ["--export-release", source, bundle, "--artifact", "img", image]
+        if tree and alias == "base":
+            # The twin has identical transport under another key. Repacking
+            # reverses member order without changing the installed tree.
+            build["producer"] = "buildstream"
+            output = spec["outputs"][0]
+            output.update(element="tools.bst:images/base.bst", key="a" * 64, cas_tree=tree)
+            spec["builds"].append(dict(build, id="other", run="ci-43"))
+            spec["outputs"].extend([
+                dict(output, id="twin", build="other", key="b" * 64),
+                dict(output, id="repack", slot="repack"),
+            ])
+            repack = root / "repack.tar"
+            pack(repack, dict(reversed(list(members.items()))))
+            args.extend(["--artifact", "twin", image, "--artifact", "repack", repack])
         if previous:
             upstream, old_image, old_prefix = previous
             manifest = json.loads(upstream)
@@ -120,7 +134,88 @@ def publish(root, metadata=None):
     for name, _ in bundles:
         (root / (name + ".tar")).unlink()
         (root / (name + ".json")).unlink()
+    if tree:
+        repack.unlink()
     return bundles, steps
+
+
+def inventory(root, *roots):
+    rows = [
+        {
+            "format_version": 1,
+            "query": "cas-inventory",
+            "scope": "all",
+            "cas_directory": "/private-worker/cas",
+            "refs_directory": "/private-worker/refs",
+        },
+        {"type": "package", "element": "private/base", "bytes": 0, "exclusive_bytes": 0},
+        *(
+            {"type": "ref", "alias": str(i), "strong_key": "a" * 64, "files": tree, "buildtree": None}
+            for i, tree in enumerate(roots)
+        ),
+        {"type": "end", "refs": len(roots), "packages": 1, "complete": True, "unique_bytes": 0},
+    ]
+    path = root / "inventory.jsonl"
+    path.write_text("".join(json.dumps(row) + "\n" for row in rows))
+    return path
+
+
+def variant_exercise(root, inventory, tree):
+    """Reuse the three releases after unloading the worker's CAS and refs."""
+    bundles, steps = publish(root, tree=tree)
+    bindings = [arg for alias, directory in bundles for arg in ("--bundle", alias, directory)]
+    scope = root / "scope.json"
+    scope.write_bytes(sbom(root, "--make-scope", *bindings))
+    digest = hashlib.sha256(scope.read_bytes()).hexdigest()
+    full, partial = root / "full.json", root / "partial.json"
+    for plan, records in ((full, steps), (partial, steps[:2])):
+        plan.write_text(json.dumps({"format_version": 1, "scope_sha256": digest, "steps": records}))
+    required = root / "expected.json"
+    paths = [{"output": "product:img", "path": "/opt/codec.dat"}]
+    required.write_text(json.dumps({"format_version": 1, "scope_sha256": digest, "paths": paths}))
+    variant = [inventory, "private/base", "a" * 64, "platform/base", "tools.bst:images/base.bst"]
+    selector = ["--cas-variant", *variant]
+    search = ["--release-scope", scope, *bindings]
+
+    def replay(name, args, status=0):
+        index = root / (name + ".db")
+        direct = sbom(root, *args, status=status)
+        for _ in range(2):
+            assert sbom(root, *args, "--index", index, status=status) == direct
+        for private in (b"private/base", b"private-worker", bytes(inventory)):
+            assert private not in direct and private not in index.read_bytes()
+            assert all(private not in path.read_bytes() for _, bundle in bundles for path in bundle.iterdir())
+        return json.loads(direct)
+
+    for relation in ("declared", "verified", "contained", "assembled"):
+        args = ["--assembly", full] if relation == "assembled" else ["--relation", relation]
+        result = replay(relation, [*search, *selector, *args])
+        assert result["coverage"]["complete"]
+        assert result["starts"] == result["cas_variant"]["candidates"] == ["base:img", "base:repack"]
+        assert result["cas_variant"]["ambiguous"]
+        assert result["cas_variant"]["declarations"]["base:twin"] == {"same_key": False, "files": "matched"}
+        assert {m["output"] for m in result["matches"]} == {"sdk:img", "product:img"}
+        for match in result["matches"]:
+            for path in match["paths"]:
+                assert path[0]["source"] == "base:img"
+                assert all(relation in hop["relations"] for hop in path)
+    archive = result["outputs"]["base:img"]["transport"]["sha256"]
+    assert json.loads(sbom(root, *search, "--digest", archive))["starts"] == ["base:img", "base:twin"]
+    assert not json.loads(sbom(root, *search, "--digest", tree["sha256"]))["starts"]
+
+    comparison = ["--compare-releases", scope, scope, *selector, "--require-complete"]
+    for side, plan in (("before", full), ("after", partial)):
+        comparison.extend([f"--{side}-assembly", plan, f"--{side}-expectations", required])
+        for alias, directory in bundles:
+            comparison.extend([f"--{side}-bundle", alias, directory])
+    review = replay("review", comparison, 2)
+    assert review == compare_releases(
+        ReleaseInputs(scope, bundles, assembly=full, expectations=required),
+        ReleaseInputs(scope, bundles, assembly=partial, expectations=required),
+        cas_variant=variant, require_complete=True,
+    )
+    assert review["expectations"]["after"]["paths"][0]["reason"] == "unmapped-destination"
+    return list(map(str, comparison)), review
 
 
 def exercise(root):
@@ -224,3 +319,6 @@ def exercise(root):
 if __name__ == "__main__":
     with TemporaryDirectory() as directory:
         exercise(Path(directory))
+    with TemporaryDirectory() as directory:
+        root = Path(directory)
+        variant_exercise(root, inventory(root, "c" * 64 + "/73"), {"sha256": "c" * 64, "size": 73})

@@ -1606,7 +1606,8 @@
         "format_version": {"const": 1}, "query": {"const": "sbom-release-comparison"},
         "build_metadata": {"$ref": "#/$defs/releaseBuildChanges"},
         "selector": {"type": "object", "minProperties": 1, "maxProperties": 1,
-          "propertyNames": {"enum": ["output", "from_release", "element", "digest"]}, "additionalProperties": {"type": "string"}},
+          "properties": {"cas_variant": {"$ref": "#/$defs/releaseCasSelector", "unevaluatedProperties": false}},
+          "propertyNames": {"enum": ["output", "from_release", "element", "digest", "cas_variant"]}, "additionalProperties": {"type": "string"}},
         "before": {"$ref": "#/$defs/sbomReleaseSearch"}, "after": {"$ref": "#/$defs/sbomReleaseSearch"},
         "expectations": {"type": "object", "minProperties": 1, "additionalProperties": false,
           "properties": {"before": {"$ref": "#/$defs/releaseExpectations"}, "after": {"$ref": "#/$defs/releaseExpectations"}}},
@@ -1649,6 +1650,33 @@
         }
       }
     },
+    "releaseCasSelector": {
+      "type": "object", "required": ["repository", "element", "key"],
+      "properties": {
+        "repository": {"$ref": "#/$defs/releasePath"},
+        "element": {"type": "string", "maxLength": 512, "pattern": "\\.bst$"},
+        "key": {"$ref": "#/$defs/sha256"}
+      }
+    },
+    "releaseCasEvidence": {
+      "$ref": "#/$defs/releaseCasSelector", "unevaluatedProperties": false,
+      "required": ["files_roots", "candidates", "ambiguous", "declarations"],
+      "properties": {
+        "files_roots": {"type": "integer", "minimum": 0},
+        "candidates": {"type": "array", "uniqueItems": true, "items": {"$ref": "#/$defs/scopeId"}},
+        "ambiguous": {"type": "boolean"},
+        "declarations": {
+          "type": "object", "propertyNames": {"$ref": "#/$defs/scopeId"},
+          "additionalProperties": {
+            "type": "object", "required": ["same_key", "files"], "additionalProperties": false,
+            "properties": {
+              "same_key": {"type": "boolean"},
+              "files": {"enum": ["matched", "missing", "unknown", "conflict", "different"]}
+            }
+          }
+        }
+      }
+    },
     "sbomReleaseSearch": {
       "if": {"properties": {"relation": {"const": "assembled"}}},
       "then": {"required": ["assembly"]},
@@ -1657,6 +1685,7 @@
       "required": ["query", "format_version", "scope_sha256", "provenance", "bundles", "direction", "relation", "destination", "starts", "outputs", "inputs", "alternatives", "matches", "coverage", "result"],
       "properties": {
         "assembly": {"$ref": "#/$defs/assemblyReplay"},
+        "cas_variant": {"$ref": "#/$defs/releaseCasEvidence"},
         "query": {"const": "sbom-release-search"}, "format_version": {"const": 1},
         "build_metadata": {"$ref": "#/$defs/releaseBuildDeclarations"},
         "scope_sha256": {"$ref": "#/$defs/sha256"}, "provenance": {"const": "manual"},

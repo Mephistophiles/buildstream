@@ -156,6 +156,7 @@ _SCOPE = {
     "control_artifact",
     "from_release",
     "output",
+    "cas_variant",
     "source_revision",
     "element",
     "digest",
@@ -189,16 +190,18 @@ def _scope(args):
             *release_args.LIMITS,
         },
     )
-    if not any(
-        v is not None
-        for v in (args.from_release, args.output, args.source_revision, args.element, args.digest, args.destination)
-    ):
-        raise ValueError("Select --from-release, --output, --source-revision, --element, --digest or --destination")
+    selectors = (*release_args.SELECTORS, "source_revision", "cas_variant", "destination")
+    if all(getattr(args, name) is None for name in selectors):
+        raise ValueError(
+            "Select --from-release, --output, --source-revision, --element, --digest, --cas-variant or --destination"
+        )
+    variant = release_args.bind_variant(args.cas_variant, args.timeout)
     with query_index(args) as index:
         result = query(
             args.release_scope,
             args.bundle or (),
             from_release=args.from_release,
+            cas_variant=variant,
             assembly=args.assembly,
             source_path=args.source_path,
             member=args.member,

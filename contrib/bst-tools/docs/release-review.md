@@ -39,7 +39,11 @@ to inspect the same report.
 Use one common selector. Choose `--output ALIAS:ID` for one evolving
 producer, `--from-release ALIAS` for all of its outputs, `--element NAME`
 for a qualified element or `--digest SHA256` for the same archive bytes
-from any producer. A selector with no start on either side leaves the
+from any producer. Both `bst-sbom` and `bst-review` also accept
+[`--cas-variant INVENTORY PACKAGE KEY REPO ELEMENT`](release-scope.md#follow-a-cached-variant).
+Both scopes use the same validated private observation. Press `g` in
+`bst-review` to inspect the declaration evidence for each side.
+A selector with no start on either side leaves the
 comparison incomplete.
 
 The default relation is `contained`. An intact archive member proves a

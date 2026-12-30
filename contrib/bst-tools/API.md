@@ -162,7 +162,12 @@ Optional `attachments` and `traces` are sequences of `(alias:output, report_path
 and `(alias:input, journal_path)` pairs. File and directory paths accept
 strings or `pathlib.Path`. Each call revalidates the supplied evidence.
 
-Choose exactly one of `output`, `from_release`, `element` or `digest`. The
+Choose one of `output`, `from_release`, `element`, `digest` or
+[`cas_variant=(inventory_path, package, strong_key, repository, element)`](docs/release-scope.md#follow-a-cached-variant).
+The inventory is read once with its own timeout before opening the index.
+The report's `selector.cas_variant` contains only repository, element
+and key. Each search carries its own `cas_variant` evidence.
+The
 optional `relation` must agree with the inputs, `contained` for intact
 archives or `assembled` for two plans. Assembly searches also accept
 `source_path` and `member`. Both sides start with independent budgets

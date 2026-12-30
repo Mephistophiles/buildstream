@@ -22,6 +22,7 @@ from .nested_tar import Limits
 from .release_compare import compare
 from .release_expectations import DestinationReview
 from .release_search import query
+from .release_variant import CachedVariant
 
 _Bindings = Sequence[tuple[str, str | Path]]
 
@@ -68,6 +69,7 @@ def compare_releases(
     from_release=None,
     element=None,
     digest=None,
+    cas_variant=None,
     relation=None,
     source_path=None,
     member=None,
@@ -83,8 +85,11 @@ def compare_releases(
     """Run the same selector on both sides. Inspect policy.status in the v1 report."""
     selectors = {"output": output, "from_release": from_release, "element": element, "digest": digest}
     start = {k: v for k, v in selectors.items() if v is not None}
-    if len(start) != 1 or not all(isinstance(v, str) and v for v in start.values()):
-        raise ValueError("Select --output, --from-release, --element or --digest for both scopes")
+    if cas_variant is not None:
+        if start or not isinstance(cas_variant, CachedVariant):
+            raise ValueError("Select one cached variant for both scopes")
+    elif len(start) != 1 or not all(isinstance(v, str) and v for v in start.values()):
+        raise ValueError("Select --output, --from-release, --element, --digest or --cas-variant for both scopes")
     if (before.assembly is None) != (after.assembly is None):
         raise ValueError("Supply both --before-assembly and --after-assembly")
     expected = "assembled" if before.assembly is not None else "contained"
@@ -108,6 +113,7 @@ def compare_releases(
             inputs.scope,
             inputs.bundles,
             **start,
+            cas_variant=cas_variant,
             relation=expected,
             assembly=inputs.assembly,
             attachments=inputs.attachments,
@@ -124,7 +130,7 @@ def compare_releases(
     return compare(
         baseline,
         candidate,
-        selector=start,
+        selector={"cas_variant": cas_variant.selector()} if cas_variant else start,
         inventories={side: review.inventories for side, review in reviews.items()},
         expectations={side: review.checks for side, review in reviews.items() if review.checks is not None},
         fail_on_new=fail_on_new,

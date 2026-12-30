@@ -89,6 +89,65 @@ bst-sbom --release-scope scope.json --bundle base base-dir \
   --bundle product product-dir --output base:img --relation verified --json > partial.json
 ```
 
+## Follow a cached variant
+
+Use this when a large package changes in
+[`bst-cas explore`](cas.md#compare-before-and-after-a-build). To enable the
+lookup, the producer must include `element`, `key` and `cas_tree` in the
+[output declaration](releases.md) **before** publication. The simple Make
+example above omits these fields. For a BuildStream output, record the
+SHA-256 and size of the serialized installed files-root Directory in
+`cas_tree`. Its size is the length of that Directory message in bytes.
+
+On the worker, capture the private inventory and read the package name
+and full strong keys from the summary. Choose the key you want to follow.
+
+```sh
+bst-cas explore --inventory after.jsonl --all --json > after.json
+jq '.rows[] | {element, strong_keys}' after.json
+```
+
+With the pinned bundles and the `search_releases` function above, set
+`KEY` to one of those 64-digit keys. Map the exact inventory package
+(`private/base` here) to the publishing repository and qualified element.
+The cache's normalized package name cannot identify a junction by itself.
+
+```sh
+follow_variant() {
+    search_releases --cas-variant after.jsonl private/base "$KEY" \
+      platform/base tools.bst:images/base.bst "$@"
+}
+follow_variant --relation verified
+follow_variant --relation contained
+follow_variant --assembly plan.json --source-path /usr/share/codec.dat --json
+```
+
+The base wheel can replay this offline after the worker cache is gone.
+Keep the inventory private. The reader validates the complete v1 file
+once per invocation and never opens its recorded paths. Only the explicit
+repository, element, key and match evidence enter the search report.
+No inventory, private package, alias or cache path is added to the bundles
+or [SBOM index](sbom-index.md).
+
+Read `cas_variant.candidates` for the scoped output IDs. For each matching
+repository and element, `cas_variant.declarations[id]` compares the key
+(`same_key`) and installed root (`files`). Only a matching key **and** a
+matching SHA-256 and size qualify. Inspect `outputs[id].cas_tree`, `slot`
+and `transport` for the published evidence. A repack may match this query
+even if its transport changed. Equal archives under different keys remain
+separate. Use `--digest` to select by transport alone.
+
+- Aliases sharing a root count once. Multiple candidate slots are retained
+  and marked `ambiguous`. Multiple observed files roots for one key also
+  leave a coverage gap, even if only one matched a release.
+- Missing observations, absent files trees and missing or conflicting
+  same-key declarations leave gaps. A build tree never supplies evidence
+  for installed files.
+- `matches` and `result` still describe routes. A declaration can match
+  with zero downstream consumers. Only verified inputs and the assembly
+  replay can establish an assembled route. [Required destinations](release-review.md#required-destinations)
+  are checked independently.
+
 ## Read the evidence
 
 For a scoped output, use `outputs[id].build` to look up its optional entry
@@ -99,7 +158,7 @@ starts and returned routes. See [comparing build metadata](release-review.md#dec
 for how missing declarations affect a review.
 
 Choose one starting point with `--from-release ALIAS`, `--output ALIAS:ID`,
-`--source-revision REPO FULL_COMMIT`, `--element QUALIFIED_NAME` or
+`--source-revision REPO FULL_COMMIT`, `--element QUALIFIED_NAME`, [`--cas-variant`](#follow-a-cached-variant) or
 `--digest TRANSPORT_SHA256`. The digest selects all matching outputs.
 Add `--upstream` to follow dependencies in reverse. A `--destination PATH`
 search implies upstream containment and can also run without a selector.

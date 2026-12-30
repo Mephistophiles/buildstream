@@ -22,6 +22,7 @@ from .nested_tar import Limits, Stop
 from .release_metadata import describe
 from .release_records import relative, require, revision, sha
 from .release_scope import Collection
+from .release_variant import describe_variant
 
 
 def _select(scope, output, source_revision, element, digest, from_release):
@@ -185,6 +186,7 @@ def query(
     source_revision=None,
     element=None,
     digest=None,
+    cas_variant=None,
     destination=None,
     relation=None,
     upstream=False,
@@ -200,7 +202,8 @@ def query(
     review=None,
 ):
     scope = Collection(limits or Limits(), index).load(path, bundles)
-    starts = _select(scope, output, source_revision, element, digest, from_release)
+    variant = cas_variant.select(scope) if cas_variant is not None else None
+    starts = variant["candidates"] if variant else _select(scope, output, source_revision, element, digest, from_release)
     if assembly is None:
         require(
             relation != "assembled"
@@ -265,6 +268,7 @@ def query(
         "relation": relation,
         "destination": destination,
         "starts": starts,
+        **({"cas_variant": variant} if variant else {}),
         "outputs": scope.outputs,
         **({"build_metadata": {"format_version": 1, "builds": scope.build_metadata}} if scope.build_metadata else {}),
         "inputs": scope.inputs,
@@ -297,6 +301,7 @@ def render(report):
         if bundle["status"] != "imported":
             for output in bundle["outputs"]:
                 lines.append(f"  {bundle['id']}:{output['id']}   {output['repository']}   {bundle['reason']}")
+    lines.extend(describe_variant(report))
     for start in report["starts"]:
         row = report["outputs"][start]
         lines.append(f"Start   {start}   {row['repository']}   {row['revision'] or 'unknown'}")

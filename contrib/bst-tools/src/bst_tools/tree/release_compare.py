@@ -18,6 +18,7 @@ from collections import defaultdict
 from .release_expectations import ABSENT, GAPS
 from .release_metadata import by_change, compare_builds, describe_changes
 from .release_records import relative
+from .release_variant import describe_variant
 
 _VARIANT = ("architecture", "configuration", "slot")
 _PROVIDER = ("repository", "producer", "element", *_VARIANT)
@@ -307,6 +308,7 @@ def summary(result):
     for side in ("before", "after"):
         search = result[side]
         yield f"  {side}   {len(search['starts'])} starts   {len(search['matches'])} consumers   scope {search['scope_sha256']}"
+        yield from describe_variant(search)
     for gap in result["coverage"]["gaps"]:
         location = f"   {gap['side']}   {gap['path']!r}" if "path" in gap else ""
         yield f"  {gap['reason']}   {gap['record']}{location}"

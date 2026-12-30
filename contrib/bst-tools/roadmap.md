@@ -10,8 +10,8 @@ of the offline work below.
 
 ## Priorities after the P53 audit
 
-**Next is [P60](#p60).** Follow cached files trees into declared
-release outputs and distinguish verified imports from delivery.
+**Next is [P61](#p61).** Carry explicit trace budgets through usage,
+lint, impact and optimization.
 
 | Phase | Deliverable | Depends on | Status |
 | --- | --- | --- | --- |
@@ -21,8 +21,8 @@ release outputs and distinguish verified imports from delivery.
 | [P57](#p57) | Reduce redundant CAS file checks | P55 | Complete |
 | [P58](#p58) | Rank cache turnover over ordered observations | P56 | Complete |
 | [P59](#p59) | Correlate package growth, lost keys and later work | P54, P58 | Complete |
-| [P60](#p60) | Follow an observed files tree into release outputs | P52, P56 | Next |
-| [P61](#p61) | Carry explicit trace limits through review and lint | P49, P51 | Planned |
+| [P60](#p60) | Follow an observed files tree into release outputs | P52, P56 | Complete |
+| [P61](#p61) | Carry explicit trace limits through review and lint | P49, P51 | Next |
 | [P62](#p62) | Bound streaming diagnostics and stalled subprocesses | Shared process runner | Planned |
 | [P63](#p63) | Reduce repeated closure work in bst-du | P44, P53 | Planned |
 
@@ -188,21 +188,24 @@ Causation remains unknown without independent removal evidence.
 [Finding A36](ARCHITECTURE.md#a36) · [Release scope](docs/release-scope.md) ·
 [Assembly](docs/assembly.md)
 
-- [ ] Accept an explicit private mapping to a qualified release element
+- [x] Accept an explicit private mapping to a qualified release element
   and compare its full key and files-root digest and size with declared
   outputs in a pinned scope. Return all candidate output IDs with their
   evidence. Expose missing declarations, conflicts and ambiguous variants.
-- [ ] Reuse existing release routes for candidate outputs. Show declared
+- [x] Reuse existing release routes for candidate outputs. Show declared
   matches, verified imports, containment and assembled delivery separately.
   A local CAS match alone cannot satisfy a required destination.
-- [ ] Keep local cache paths, private inventory and journals outside
+- [x] Keep local cache paths, private inventory and journals outside
   published bundles and the shared SBOM index. Preserve offline search
   and the current transport digest selector.
 
-**Exit test.** Extend the [three-repository exercise](tests/core/release_workflow.py)
-with identical transport under two keys, a repack, a missing tree, a
-build-tree-only match and two output slots. Compare direct, cold and warm
-results after deleting the temporary CAS. Check both release frontends.
+**Complete.** [Follow a cached variant](docs/release-scope.md#follow-a-cached-variant)
+with `--cas-variant`. The [three-repository exercise](tests/core/release_workflow.py)
+covers identical transports under two keys, a repack and multiple slots.
+[CAS tests](tests/cas/test_bindings.py) remove the temporary cache before
+direct, cold and warm replay, including absent and build-only trees.
+[Release tests](tests/tree/test_release_variant.py) check conflicting
+declarations, ambiguous roots and missing deliveries in both frontends.
 
 <a id="p61"></a>
 

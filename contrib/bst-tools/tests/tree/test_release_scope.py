@@ -52,6 +52,7 @@ def publish(
     rev="a",
     release_id=None,
     metadata=None,
+    cas_tree=...,
 ):
     image = root / (name + ".tar")
     image.write_bytes(data)
@@ -60,6 +61,10 @@ def publish(
         job.pop("tools", None)
         job.update(metadata)
     artifact = dict(output("img"), element="app.bst", key="a" * 64)
+    if cas_tree is None:
+        del artifact["cas_tree"]
+    elif cas_tree is not ...:
+        artifact["cas_tree"] = cas_tree
     spec = save(
         root / (name + ".json"),
         {

@@ -138,6 +138,13 @@ def load(stream, identity, check):
         if not isinstance(row, dict) or end is not None:
             raise ValueError("Invalid or trailing inventory record")
         if number == 1:
+            if identity is None:
+                # Offline selection never follows paths recorded by the worker.
+                identity = {k: row.get(k) for k in ("cas_directory", "refs_directory", "scope")}
+                if identity["scope"] not in ("all", "files", "buildtree") or not all(
+                    isinstance(identity[k], str) and identity[k] for k in ("cas_directory", "refs_directory")
+                ):
+                    raise ValueError("Invalid inventory identity")
             if type(row.get("format_version")) is not int or row != {**HEADER, **identity}:
                 raise ValueError("Expected inventory v1 from the same cache, refs root and scope")
         elif row.get("type") == "package":
@@ -189,6 +196,19 @@ def load(stream, identity, check):
     ):
         raise ValueError("Inconsistent inventory byte totals")
     return Observation(rows, unique, bindings)
+
+
+def variant_roots(stream, package, key, check):
+    """Project only installed roots for one exact strong key after validating the whole capture."""
+    if not isinstance(package, str) or package.count("/") != 1 or not all(_name(p) for p in package.split("/")):
+        raise ValueError("Expected PROJECT/NORMALIZED_NAME from the inventory")
+    aliases = load(stream, None, check).aliases.get(package, {})
+    roots = set()
+    for strong, files, _ in aliases.values():
+        check()
+        if strong == key:
+            roots.add(digest_parts(files) if files else None)
+    return frozenset(roots)
 
 
 def _by_key(aliases):

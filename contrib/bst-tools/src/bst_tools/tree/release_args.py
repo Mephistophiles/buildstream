@@ -15,6 +15,7 @@
 
 from bst_tools.core.cli import positive_float, positive_int
 
+from .release_binding import bind_variant
 from .release_review import ReleaseInputs, compare_releases
 from .sbom_index_cli import query_index
 
@@ -24,7 +25,8 @@ OPTIONS = {f"{side}_{name}" for side in SIDES for name in ("bundle", "assembly",
 POLICIES = {"fail_on_new", "forbid_provider", "require_complete"}
 LIMITS = ("max_depth", "max_entries", "max_paths", "timeout")
 COMPARISON = (
-    OPTIONS | POLICIES | set(SELECTORS) | set(LIMITS) | {"member", "source_path", "relation", "index", "index_stats"}
+    OPTIONS | POLICIES | set(SELECTORS) | set(LIMITS)
+    | {"cas_variant", "member", "source_path", "relation", "index", "index_stats"}
 )
 
 
@@ -44,6 +46,12 @@ def traversal_options(group, *, nested=False):
 
 
 def selectors(start):
+    start.add_argument(
+        "--cas-variant",
+        nargs=5,
+        metavar=("INVENTORY", "PACKAGE", "KEY", "REPO", "ELEMENT"),
+        help="Match a private bst-cas inventory strong key and files roots to declared outputs",
+    )
     start.add_argument("--from-release", metavar="ID", help="Select all outputs in one bundle")
     start.add_argument("--output", metavar="ID:OUTPUT", help="Select a scoped output")
     start.add_argument("--element", metavar="NAME", help="Select an exact qualified element")
@@ -134,11 +142,13 @@ def comparison(args):
     before, after = args.compare_releases
     if args.index_stats and args.index is None:
         raise ValueError("--index-stats requires --index DB")
+    variant = bind_variant(args.cas_variant, args.timeout)
     with query_index(args) as index:
         return compare_releases(
             inputs("before", before),
             inputs("after", after),
             **{key: getattr(args, key) for key in (*SELECTORS, *LIMITS)},
+            cas_variant=variant,
             relation=args.relation,
             source_path=args.source_path,
             member=args.member,

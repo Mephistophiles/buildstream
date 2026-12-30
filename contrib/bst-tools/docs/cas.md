@@ -65,6 +65,12 @@ packages can affect which of LLVM's bytes are shared. The glob and limit
 apply independently to current packages and changes. The global byte
 delta covers the entire scan.
 
+To find releases that declared one of those trees, use
+[`bst-sbom --cas-variant`](release-scope.md#follow-a-cached-variant)
+with the private inventory, the exact package and full strong key,
+and the publisher's repository and qualified element. Compare the
+same key against both captures to investigate a changed files root.
+
 For example, suppose LLVM shares a three-byte file with lib. A replacement
 under the same key makes LLVM share tool's three-byte file instead.
 The global total stays at six bytes. The comparison reports one changed

@@ -236,3 +236,32 @@ def test_text_distinguishes_changed_keys_with_matching_prefixes(cas, tmp_path, d
     assert main([*args, "--compare", str(saved)]) == 0
     text = capsys.readouterr().out
     assert all(f"Changed key   {key}" in text for key in keys)
+
+
+def test_release_after_cache_deletion(tmp_path, cas, scan):
+    import shutil
+
+    from core.release_workflow import sbom, variant_exercise
+
+    files = [("codec.dat", cas.put(b"codec-v1\n"), False), ("config", cas.put(b"defaults\n"), False)]
+    share = cas.tree(files=files)
+    usr = cas.tree(directories=[("share", share)])
+    tree = cas.tree(directories=[("usr", usr)])
+    ref(cas, "private/base/strong", "a", tree)
+    ref(cas, "private/base/weak", "a", tree)
+    ref(cas, "private/base/twin", "b", tree)
+    ref(cas, "private/build-only/one", "a", build=tree)
+    ref(cas, "private/missing/one", "a")
+    inventory = tmp_path / "private-worker.jsonl"
+    scan("--inventory", str(inventory))
+    shutil.rmtree(cas.directory)
+    shutil.rmtree(tmp_path / "artifacts")
+    digest, size = tree.split("/")
+    args, report = variant_exercise(tmp_path, inventory, {"sha256": digest, "size": int(size)})
+    assert report["before"]["cas_variant"]["files_roots"] == 1
+
+    for package in ("private/build-only", "private/missing"):
+        args[args.index("--cas-variant") + 2] = package
+        after = json.loads(sbom(tmp_path, *args, status=2))["after"]
+        assert not after["starts"] and not after["matches"]
+        assert "missing-cas-files" in {gap["reason"] for gap in after["coverage"]["gaps"]}
