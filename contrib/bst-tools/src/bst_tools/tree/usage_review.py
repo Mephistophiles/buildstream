@@ -15,21 +15,41 @@
 
 from dataclasses import replace
 
+from bst_tools.core.json_input import BATCH_LIMIT, Budget
+
 from .build_history import estimate
 from .impact import build_input_changes, simulate, simulation_report
+from .trace import DEFAULT_LIMIT
 from .traversal import walk
 from .usage import summarize
 
 
-def collect_attempts(graph, traces, *, consumer=None, consumers=None):
+def collect_attempts(
+    graph,
+    traces,
+    *,
+    consumer=None,
+    consumers=None,
+    side="current",
+    max_bytes=DEFAULT_LIMIT,
+    max_total_bytes=BATCH_LIMIT,
+):
     """Replay once per journal, retaining only direct provider statuses and coverage."""
     attempts = {}
     runs = set()
-    for stream in traces:
-        usage = summarize(stream, graph=graph, consumer=consumer, consumers=consumers)
-        run_id = usage["run_id"]
-        if run_id in runs:
-            raise ValueError(f"Duplicate trace run: {run_id}")
+    batch = Budget(max_total_bytes)
+    for number, stream in enumerate(traces, 1):
+        try:
+            usage = summarize(
+                stream, graph=graph, consumer=consumer, consumers=consumers, limit=max_bytes, batch=batch
+            )
+            run_id = usage["run_id"]
+            if run_id in runs:
+                raise ValueError(f"Duplicate trace run: {run_id}")
+        except ValueError as exc:
+            name = getattr(stream, "name", None)
+            source = f" ({name!r})" if name is not None else ""
+            raise ValueError(f"{side} trace {number}{source}: {exc}") from exc
         runs.add(run_id)
         for item in usage["attempts"]:
             attempts.setdefault(item["element"], []).append(
@@ -50,9 +70,11 @@ def collect_attempts(graph, traces, *, consumer=None, consumers=None):
     return attempts, runs
 
 
-def collect(graph, consumer, traces):
+def collect(graph, consumer, traces, *, max_bytes=DEFAULT_LIMIT, max_total_bytes=BATCH_LIMIT):
     """Intersect unfiltered, key-checked reviews before ranking or limiting edits."""
-    by_consumer, _ = collect_attempts(graph, traces, consumer=consumer)
+    by_consumer, _ = collect_attempts(
+        graph, traces, consumer=consumer, max_bytes=max_bytes, max_total_bytes=max_total_bytes
+    )
     attempts = by_consumer[consumer]
     eligible = set(attempts[0]["providers"])
     for item in attempts:
@@ -81,7 +103,17 @@ def effects(review, graph, edited):
     review["build_inputs"] = build_input_changes(graph, edited, consumer)
 
 
-def impact_report(graph, consumer, traces, *, targets=None, scope="all", history=None):
+def impact_report(
+    graph,
+    consumer,
+    traces,
+    *,
+    targets=None,
+    scope="all",
+    history=None,
+    max_bytes=DEFAULT_LIMIT,
+    max_total_bytes=BATCH_LIMIT,
+):
     roots = sorted(set(targets or graph.targets))
     missing = set(roots) - graph.nodes.keys()
     if missing:
@@ -89,7 +121,7 @@ def impact_report(graph, consumer, traces, *, targets=None, scope="all", history
     before = {name for name, _ in walk(graph.adjacency(), roots)}
     if consumer not in before:
         raise ValueError(f"Consumer outside the selected graph: {consumer}")
-    review = collect(graph, consumer, traces)
+    review = collect(graph, consumer, traces, max_bytes=max_bytes, max_total_bytes=max_total_bytes)
     roles = [(consumer, name, "build") for name in review["eligible"]]
     edited = simulate(graph, targets=roots, remove_roles=roles) if roles else replace(graph, targets=roots)
     report = simulation_report(graph, edited, scope=scope)

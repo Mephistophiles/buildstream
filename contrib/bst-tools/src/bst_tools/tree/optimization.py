@@ -15,11 +15,14 @@
 
 from dataclasses import replace
 
+from bst_tools.core.json_input import BATCH_LIMIT
+
 from . import suggestions, usage_review
 from .build_history import estimate
 from .costs import Work, exclusive_costs, ordered_graph, rank, rebuild_costs
 from .impact import simulate
 from .plan import plan_with_adjacency
+from .trace import DEFAULT_LIMIT
 from .traversal import ROLES, alternatives
 
 
@@ -106,6 +109,8 @@ def optimize(
     suggest=False,
     suggest_build=None,
     traces=None,
+    max_bytes=DEFAULT_LIMIT,
+    max_total_bytes=BATCH_LIMIT,
 ):
     roots = sorted(set(targets or graph.targets))
     missing = set(roots) - graph.nodes.keys()
@@ -198,7 +203,9 @@ def optimize(
     if automatic:
         eligible = None
         if traces is not None:
-            report["usage"] = usage_review.collect(graph, suggest_build, traces)
+            report["usage"] = usage_review.collect(
+                graph, suggest_build, traces, max_bytes=max_bytes, max_total_bytes=max_total_bytes
+            )
             eligible = set(report["usage"]["eligible"])
         proposal = suggestions.select(
             graph, roots, adjacency, removable, exclusive, suggest_build, limit, eligible=eligible

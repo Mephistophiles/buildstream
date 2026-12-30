@@ -3,7 +3,7 @@
 Reviewed 2026-12-30 at [b0d6958](https://github.com/Mephistophiles/buildstream/tree/b0d6958ceebf9c5f9699afc0d174d57363249434/contrib/bst-tools).
 [Roadmap P54–P63](roadmap.md#next-stages) · [P44 audit](#architecture-review-of-bst-tools-after-p44)
 
-**[P54](roadmap.md#p54) through [P60](roadmap.md#p60) are complete.**
+**[P54](roadmap.md#p54) through [P61](roadmap.md#p61) are complete.**
 CI checks each successful job. The explorer checks for changes to refs
 during a scan and can associate strong keys with tree pairs across scans.
 Shared file probes are scoped to one metadata root or artifact batch.
@@ -235,16 +235,19 @@ assembly keep their own evidence. The index never stores the mapping.
 
 ### A37. A journal accepted by usage cannot enter downstream review
 
-**Reproduced · [P61](roadmap.md#p61).** Insert 1,120 request records with
-a 60,000-character executable before the first action in
-[usage-tool.jsonl](tests/tree/contracts/usage-tool.jsonl) using ordinary
-Python JSON spacing. With the matching graph, the 67,259,532-byte file
-passed `bst-usage --max-bytes 75497472 --only-unobserved`. Lint, impact
-and optimization each exited 2 at line 1,122. Their shared
-[collector](src/bst_tools/tree/usage_review.py) uses the 64 MiB default
-for every stream. [Hints](src/bst_tools/tree/hints.py) already suppress
-the impact suggestion for raised limits. An explicit shared review budget
-would make the workflow usable for large traces.
+**Resolved in [P61](roadmap.md#p61).** The
+[regression test](tests/tree/test_trace_budgets.py) inserts 1,120 requests
+with 60,000-character executable names before the first request in
+[usage-tool.jsonl](tests/tree/contracts/usage-tool.jsonl). The resulting
+67,259,532-byte journal previously passed `bst-usage --max-bytes 75497472`
+but failed downstream at line 1,122. All four commands now reject the
+same line at the default and reproduce their small-fixture JSON at 72 MiB.
+
+The [shared collector](src/bst_tools/tree/usage_review.py) creates a fresh
+budget and run ID set per side. The [reader](src/bst_tools/tree/trace.py)
+bounds reads by the tightest remaining allowance, including on stdin.
+[Hints](src/bst_tools/tree/hints.py) propagate the chosen limit to impact.
+Release publication retains its independent document and work budgets.
 
 <a id="a38"></a>
 

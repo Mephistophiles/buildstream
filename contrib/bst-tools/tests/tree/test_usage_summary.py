@@ -171,7 +171,7 @@ def test_projection_checks_entire_stream(tail):
         usage.analyze(journal(*records), graph=graph, consumer=CONSUMER)
     with pytest.raises(ValueError) as compact:
         usage_review.collect(graph, CONSUMER, [journal(*records)])
-    assert str(compact.value) == str(full.value)
+    assert str(compact.value) == f"current trace 1: {full.value}"
 
 
 def test_projection_enforces_input_limit_and_duplicate_runs():
@@ -189,7 +189,7 @@ def test_release_selected_witnesses_before_finish(monkeypatch):
     class Text(str):
         pass
 
-    def records(stream, limit):
+    def records(stream, limit, batch):
         yield dict(HEADER, observer="file-access")
         yield START
         yield LIB

@@ -25,7 +25,7 @@ from .lint_checks import check, policy
 from .lint_metrics import METRICS, read_sizes
 from .lint_render import render
 from .model import read_snapshot
-from .usage_options import streams
+from .usage_options import byte_arguments, review_limits, streams
 
 
 def configure(parser):
@@ -41,6 +41,7 @@ def configure(parser):
     parser.add_argument(
         "--strict-context", action="store_true", help="Require comparable baseline, snapshot and timing contexts"
     )
+    byte_arguments(parser)
     parser.add_argument("--trace", action="append", metavar="JSONL", help="Current bst-trace journal (repeatable)")
     parser.add_argument("--baseline-trace", action="append", metavar="JSONL", help="Baseline bst-trace journal (repeatable)")
     parser.add_argument("--baseline-size", metavar="FILE", help="Baseline bst-du JSON report for size-growth")
@@ -60,6 +61,7 @@ def configure(parser):
 
 
 def run(args):
+    limits = review_limits(args)
     rules = policy(args.config)
     roots = args.targets + args.target
     if [args.snapshot, args.baseline, *(args.trace or ()), *(args.baseline_trace or ())].count("-") > 1:
@@ -105,6 +107,7 @@ def run(args):
         strict_context=args.strict_context,
         traces=streams(args.trace) if args.trace else None,
         baseline_traces=streams(args.baseline_trace) if args.baseline_trace else None,
+        **limits,
     )
     print(
         json.dumps(result, ensure_ascii=False, indent=2, sort_keys=True)

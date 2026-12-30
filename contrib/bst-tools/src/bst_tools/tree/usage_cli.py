@@ -18,12 +18,10 @@ import sys
 from contextlib import nullcontext
 
 from bst_tools.core import cli
-from bst_tools.core.cli import positive_int
 
-from . import hints
+from . import hints, usage_options
 from .cli_common import command
 from .model import read_snapshot
-from .trace import DEFAULT_LIMIT
 from .usage import analyze, render
 
 
@@ -35,9 +33,7 @@ def configure(parser):
     parser.add_argument("--provider", metavar="ELEMENT", help="Show this provider across consumers")
     parser.add_argument("--file", metavar="PATH", help="Find providers staging an absolute sandbox path")
     parser.add_argument("--only-unobserved", action="store_true", help="List providers without a witness for review")
-    parser.add_argument(
-        "--max-bytes", type=positive_int, default=DEFAULT_LIMIT, help="Journal byte limit (default 64 MiB)"
-    )
+    usage_options.byte_arguments(parser, single=True)
     cli.output_options(parser)
     hints.configure(parser)
 
@@ -47,15 +43,19 @@ def run(args):
         raise ValueError("Only one input may read stdin")
     graph = read_snapshot(args.snapshot, level="graph") if args.snapshot else None
     with nullcontext(sys.stdin.buffer) if args.trace == "-" else open(args.trace, "rb") as stream:
-        report = analyze(
-            stream,
-            graph=graph,
-            consumer=args.consumer,
-            provider=args.provider,
-            filename=args.file,
-            only_unobserved=args.only_unobserved,
-            limit=args.max_bytes,
-        )
+        try:
+            report = analyze(
+                stream,
+                graph=graph,
+                consumer=args.consumer,
+                provider=args.provider,
+                filename=args.file,
+                only_unobserved=args.only_unobserved,
+                limit=args.max_bytes,
+            )
+        except ValueError as exc:
+            source = "stdin" if args.trace == "-" else repr(args.trace)
+            raise ValueError(f"{source}: {exc}") from exc
     print(json.dumps(report, indent=2, sort_keys=True) if args.format == "json" else render(report))
     hints.usage(args, report)
     return 0

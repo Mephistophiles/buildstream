@@ -1996,6 +1996,36 @@ separate and cannot prove use of either owner. Retries and parallel consumers
 remain separate attempts. Read one journal per invocation, up to 64 MiB
 by default (`--max-bytes`). See the [usage evidence notes](BUILD_TRACE.md#p17-which-dependency-supplied-this-input).
 
+### Reviewing large trace journals
+
+Pass the same `--max-bytes N` to each command that reads a large journal.
+For example, to allow a 72 MiB recording and review its unobserved inputs
+offline, run
+
+```sh
+bst-usage run.jsonl --snapshot graph.json --only-unobserved --max-bytes 75497472
+bst-impact --snapshot graph.json --suggest-build app.bst --trace run.jsonl --max-bytes 75497472
+bst-optimize --snapshot graph.json --suggest-build app.bst --trace run.jsonl --max-bytes 75497472
+bst-lint --snapshot graph.json --trace run.jsonl --max-bytes 75497472
+```
+
+| Limit | Default | Applies to |
+| --- | ---: | --- |
+| Record | 64 KiB | One JSON Lines record including its newline. Fixed for all commands. |
+| `--max-bytes` | 64 MiB | Each journal, including stdin. |
+| `--max-total-bytes` | 256 MiB | All `--trace` inputs to impact, optimization or lint. Lint gives `--baseline-trace` its own allowance of the same size. |
+
+Both byte options take positive integers. For four journals of up to
+72 MiB each on one side, use `--max-bytes 75497472 --max-total-bytes 301989888`.
+For one journal larger than 256 MiB, raise both limits on the commands
+with `--trace`. The `bst-usage` hint for `bst-impact` includes the necessary
+limits. Raising the replay limit cannot recover events lost at capture.
+
+Checks include filtered events and the footer. An overrun, invalid journal
+or duplicate run ID on one side stops the review with exit 2 before any
+suggestions or findings are printed. These options leave the
+[release evidence limits](docs/releases.md#shared-input-journals) unchanged.
+
 ### When trace evidence is comparable
 
 `bst-usage`, `bst-impact`, `bst-optimize` and `bst-lint` check the same
@@ -2047,8 +2077,8 @@ consumer and configuration. A positive observation, runtime contribution
 or unknown status in any attempt excludes the corresponding role. For
 example, adding a cache-only run leaves no candidates. Each journal must
 have a distinct run ID, a matching attempt and matching strict keys. Use
-separate snapshots and reviews for different architectures. Each journal
-is limited to 64 MiB. One input can be `-` for stdin.
+separate snapshots and reviews for different architectures. One input can be `-` for stdin.
+See [reviewing large trace journals](#reviewing-large-trace-journals) for byte limits.
 
 - `bst-impact` simulates all eligible changes together. `--target` selects
   roots and `--scope` limits root views. The local `usage.build_inputs`

@@ -21,8 +21,10 @@ from .usage_review import collect_attempts
 RULE = "unused-build-dependency"
 
 
-def _side(graph, traces, consumers):
-    attempts, runs = collect_attempts(graph, traces, consumers=consumers)
+def _side(graph, traces, consumers, side, max_bytes, max_total_bytes):
+    attempts, runs = collect_attempts(
+        graph, traces, consumers=consumers, side=side, max_bytes=max_bytes, max_total_bytes=max_total_bytes
+    )
     for rows in attempts.values():
         for row in rows:
             decision = row["compatibility"]
@@ -68,7 +70,7 @@ def _statuses(rows):
     return statuses
 
 
-def evaluate(graph, baseline, roots, traces, baseline_traces):
+def evaluate(graph, baseline, roots, traces, baseline_traces, *, max_bytes, max_total_bytes):
     """Withhold both sides of uncertain comparisons, including apparent fixes."""
     if baseline is not None:
         require_context(baseline.metadata, graph.metadata)
@@ -79,10 +81,12 @@ def evaluate(graph, baseline, roots, traces, baseline_traces):
             consumers.update(
                 name for name, _ in walk(adjacency, roots) if any("build" in roles for _, roles in adjacency[name])
             )
-    current, runs = _side(graph, traces, consumers & graph.nodes.keys())
+    current, runs = _side(graph, traces, consumers & graph.nodes.keys(), "current", max_bytes, max_total_bytes)
     previous, base_runs = {}, set()
     if baseline is not None:
-        previous, base_runs = _side(baseline, baseline_traces, consumers & baseline.nodes.keys())
+        previous, base_runs = _side(
+            baseline, baseline_traces, consumers & baseline.nodes.keys(), "baseline", max_bytes, max_total_bytes
+        )
 
     before, after, evidence = {}, {}, []
     for name in sorted(consumers):

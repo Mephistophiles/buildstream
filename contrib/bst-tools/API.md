@@ -71,7 +71,7 @@ report changes to the requested target set where applicable.
 | `explain_keys(old, new, *, history=False, grouped=False, ...)`, `explain_why(graph, element, *, targets=None, scope="all")` | Candidate key-change evidence or dependency paths and introducing declarations. |
 | `consumers(graph, element)`, `compare_impact(old, new)`, `removal_impact(graph, ...)`, `has_impact(report)` | Impact reports and their CI predicate. Pass `targets` and `scope` to select a view. |
 | `simulate(graph, *, targets=None, remove=(), remove_edges=(), remove_roles=())` | Graph with in-memory edits. Edges are pairs. Role edits are triples of consumer, dependency and `build` or `run`. The result clears cache observations. |
-| `policy(path=None)`, `lint(graph, rules, targets=None, fail_on="error", *, baseline=None, history=None, sizes=None, strict_context=False, traces=None, baseline_traces=None)` | Load policy rules and evaluate them. `sizes` takes a pair of `read_sizes(path)` results, baseline first. For `unused-build-dependency`, pass iterables of binary journal streams as `traces` and (when comparing) `baseline_traces`. Use `failed` for CI. With `strict_context=True`, missing core fields, plugin evidence on only one side or conflicting context raise `ValueError`. |
+| `policy(path=None)`, `lint(graph, rules, targets=None, fail_on="error", *, baseline=None, history=None, sizes=None, strict_context=False, traces=None, baseline_traces=None, max_bytes=67108864, max_total_bytes=268435456)` | Load policy rules and evaluate them. `sizes` takes a pair of `read_sizes(path)` results, baseline first. For `unused-build-dependency`, pass iterables of binary journal streams as `traces` and (when comparing) `baseline_traces`. Use `failed` for CI. With `strict_context=True`, missing core fields, plugin evidence on only one side or conflicting context raise `ValueError`. |
 | `read_history(path)`, `estimate(elements, history)` | History v1 rows are unscoped. For v2, each returned row carries the shared `context`. Pass rows intact as `history` to planners and optimizers. Mixed contexts raise `ValueError`. |
 | `plan(graph, targets=None, *, deps="run", cold=False, retry_failed=False, history=None, jobs=None)` | Predicted jobs and optional timing. Capture cache state or request a cold plan. A worker count requires history. |
 | `analyze_runs(pairs, ...)`, `audit(pairs, ...)` | Timing and cache reports. Supply chronological pairs of snapshot paths and distinct main log paths. |
@@ -307,7 +307,13 @@ references are checked by the reader for each format.
 | Artifact report attachments in one review | 256 MiB combined |
 | `validate_stream` | 8 MiB per record and 256 MiB in total, including newlines |
 | [Trace v1](BUILD_TRACE.md#trace-v1) | 64 KiB per record and 64 MiB per journal by default |
+| [Dependency review](README.md#reviewing-large-trace-journals) with `lint` or `optimize` | `max_bytes` per journal (64 MiB), `max_total_bytes` per side (256 MiB) |
 | [Release input traces](docs/releases.md#shared-input-journals) | Each distinct journal counts once toward the 256 MiB document budget. Up to 100,000 bindings and 1,000,000 work units per operation or comparison side. |
+
+The review limits count bytes read from binary streams, including newlines.
+The per-journal allowance resets for each input. Lint checks `traces` and
+`baseline_traces` with independent aggregate counters and run ID sets.
+Invalid or oversized journals raise `ValueError` before a result is returned.
 
 Tar inventories, streamed archive hashes and compressed snapshots retain
 their own limits. For larger JSONL results, pass positive byte counts as

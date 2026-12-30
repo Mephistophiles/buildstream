@@ -99,11 +99,23 @@ class Journal:
             self.stream.write(encode(stats))
 
 
-def records(stream, limit):
-    for number, row in json_records(stream, budget=Budget(limit), limit=RECORD_LIMIT, label="Trace"):
+def records(stream, limit, batch=None):
+    journal = Budget(limit)
+    # The smaller allowance bounds every readline, including the EOF probe.
+    # When the batch binds first, charge it directly even at zero remaining.
+    shared = batch is not None and batch.remaining < journal.remaining
+    for number, row in json_records(
+        stream,
+        budget=batch if shared else journal,
+        limit=RECORD_LIMIT,
+        label="Trace",
+        budget_label="--max-total-bytes" if shared else "--max-bytes",
+    ):
         if not isinstance(row, dict) or not isinstance(row.get("kind"), str) or not row["kind"]:
             raise ValueError(f"Malformed trace line {number}")
         yield row
+    if batch is not None and not shared:
+        batch.charge(limit - journal.remaining)
 
 
 def _text(value):
@@ -298,6 +310,7 @@ def replay(
     stream,
     *,
     limit=DEFAULT_LIMIT,
+    batch=None,
     element=None,
     graph=None,
     on_stage=None,
@@ -307,7 +320,7 @@ def replay(
     on_action=None,
 ):
     """Validate through the footer. Summary callbacks see the same stages, actions and attributed inputs."""
-    rows = records(stream, limit)
+    rows = records(stream, limit, batch)
     header = next(rows, {})
     if header.get("kind") != "run" or _number(header.get("format_version")) != 1:
         raise ValueError("Expected bst-trace run format_version 1")

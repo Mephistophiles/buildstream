@@ -66,6 +66,7 @@ def configure(parser):
 
 
 def run(args):
+    limits = usage_options.review_limits(args)
     if args.trace:
         usage_options.validate_trace_options(args)
     targets = list(dict.fromkeys(args.targets + args.target))
@@ -111,6 +112,7 @@ def run(args):
             suggest=args.suggest,
             suggest_build=args.suggest_build,
             traces=usage_options.streams(args.trace) if args.trace else None,
+            **limits,
             **options,
         )
         display = render

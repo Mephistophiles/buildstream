@@ -10,8 +10,8 @@ of the offline work below.
 
 ## Priorities after the P53 audit
 
-**Next is [P61](#p61).** Carry explicit trace budgets through usage,
-lint, impact and optimization.
+**Next is [P62](#p62).** Bound diagnostic output and execution time
+for streaming subprocesses.
 
 | Phase | Deliverable | Depends on | Status |
 | --- | --- | --- | --- |
@@ -22,8 +22,8 @@ lint, impact and optimization.
 | [P58](#p58) | Rank cache turnover over ordered observations | P56 | Complete |
 | [P59](#p59) | Correlate package growth, lost keys and later work | P54, P58 | Complete |
 | [P60](#p60) | Follow an observed files tree into release outputs | P52, P56 | Complete |
-| [P61](#p61) | Carry explicit trace limits through review and lint | P49, P51 | Next |
-| [P62](#p62) | Bound streaming diagnostics and stalled subprocesses | Shared process runner | Planned |
+| [P61](#p61) | Carry explicit trace limits through review and lint | P49, P51 | Complete |
+| [P62](#p62) | Bound streaming diagnostics and stalled subprocesses | Shared process runner | Next |
 | [P63](#p63) | Reduce repeated closure work in bst-du | P44, P53 | Planned |
 
 The dependency column shows which stages can proceed independently.
@@ -213,18 +213,21 @@ declarations, ambiguous roots and missing deliveries in both frontends.
 
 [Finding A37](ARCHITECTURE.md#a37) · [Shared review](src/bst_tools/tree/usage_review.py)
 
-- [ ] Carry a common, explicit per-journal allowance through usage, lint,
+- [x] Carry a common, explicit per-journal allowance through usage, lint,
   impact and optimization. Keep the 64 MiB default and 64 KiB record
   limit. Bound aggregate bytes across repeated journals and keep baseline
   and current sides independent.
-- [ ] Make hints reproduce the selected allowance when supported.
+- [x] Make hints reproduce the selected allowance when supported.
   Report which input and limit failed. Never produce a removal suggestion
   from a partial replay. Keep the release document limits independent.
 
-**Exit test.** Replay the A37 journal at default and raised limits in all
-four commands. With 72 MiB each review must agree with the small fixture.
-Test exact boundaries, stdin, oversized records, invalid footers, duplicate
-run IDs and aggregate exhaustion. Retain the P51 memory regression.
+**Complete.** The [A37 tests](tests/tree/test_trace_budgets.py) replay
+the 67,259,532-byte journal in all four commands. A 72 MiB allowance
+reproduces the small fixture's JSON. Tests cover stdin, exact limits,
+oversized records, duplicate run IDs, invalid footers, independent sides
+and aggregate exhaustion. The [P51 benchmark](benchmarks/usage_summary.py)
+still retains zero input events in summary mode for 100,000 observations.
+See [reviewing large trace journals](README.md#reviewing-large-trace-journals).
 
 <a id="p62"></a>
 

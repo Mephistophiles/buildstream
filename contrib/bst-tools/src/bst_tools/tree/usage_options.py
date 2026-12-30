@@ -11,14 +11,42 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
-"""Shared trace options, input streams and text output for impact and optimization."""
+"""Shared options and streams for dependency reviews, with rendering for simulations."""
 
 import sys
 
+from bst_tools.core.cli import positive_int
+from bst_tools.core.json_input import BATCH_LIMIT
+
 from . import syscall_coverage
+from .trace import DEFAULT_LIMIT
+
+
+def byte_arguments(parser, *, single=False):
+    parser.add_argument(
+        "--max-bytes",
+        type=positive_int,
+        default=DEFAULT_LIMIT if single else None,
+        metavar="N",
+        help="Maximum bytes per trace journal (default 64 MiB, fixed 64 KiB per record)",
+    )
+    if not single:
+        parser.add_argument(
+            "--max-total-bytes",
+            type=positive_int,
+            metavar="N",
+            help="Maximum trace bytes per review side (default 256 MiB)",
+        )
+
+
+def review_limits(args):
+    if not args.trace and (args.max_bytes is not None or args.max_total_bytes is not None):
+        raise ValueError("--max-bytes and --max-total-bytes require --trace")
+    return {"max_bytes": args.max_bytes or DEFAULT_LIMIT, "max_total_bytes": args.max_total_bytes or BATCH_LIMIT}
 
 
 def trace_argument(parser):
+    byte_arguments(parser)
     parser.add_argument(
         "--trace",
         action="append",

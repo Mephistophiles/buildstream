@@ -73,6 +73,7 @@ def _load(path):
 
 
 def analyze(args):
+    limits = usage_options.review_limits(args)
     editing = bool(args.remove or args.remove_edge or args.remove_role)
     pair = args.compare
     if (
@@ -98,6 +99,7 @@ def analyze(args):
             targets=args.names + args.target,
             scope=args.scope,
             history=read_history(args.build_history) if args.build_history else None,
+            **limits,
         )
     if pair:
         if editing or (args.compare and args.names):

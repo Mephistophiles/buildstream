@@ -21,10 +21,13 @@ from pathlib import Path
 from ruamel.yaml import YAML
 from ruamel.yaml.error import YAMLError
 
+from bst_tools.core.json_input import BATCH_LIMIT
+
 from . import lint_usage
 from .build_history import check_history
 from .context import compare_context, describe_context, require_context
 from .lint_metrics import METRICS, compare_metrics, validate_budget
+from .trace import DEFAULT_LIMIT
 from .traversal import ROLES, SCOPES, alternatives, components, path_to, walk
 
 TYPES = {
@@ -261,7 +264,7 @@ def _sort_key(item):
 
 def check(
     graph, rules, targets=None, fail_on="error", *, baseline=None, history=None, sizes=None,
-    strict_context=False, traces=None, baseline_traces=None,
+    strict_context=False, traces=None, baseline_traces=None, max_bytes=DEFAULT_LIMIT, max_total_bytes=BATCH_LIMIT,
 ):
     if fail_on not in ("error", "warning", "never"):
         raise ValueError(f"Unknown lint failure threshold: {fail_on}")
@@ -280,7 +283,9 @@ def check(
         if any(rule.get("severity") != "warning" for rule in usage_rules):
             raise ValueError("Trace findings require severity warning")
         selected = set().union(*(applied[r["id"]] for r in usage_rules))
-        old_unused, unused, evidence = lint_usage.evaluate(graph, baseline, selected, traces, baseline_traces)
+        old_unused, unused, evidence = lint_usage.evaluate(
+            graph, baseline, selected, traces, baseline_traces, max_bytes=max_bytes, max_total_bytes=max_total_bytes
+        )
         comparison["usage"] = evidence
     elif traces is not None or baseline_traces is not None:
         raise ValueError("Traces require an unused-build-dependency rule")

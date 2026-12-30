@@ -16,6 +16,8 @@
 import shlex
 import sys
 
+from bst_tools.core.json_input import BATCH_LIMIT
+
 from . import syscall_coverage
 from .trace import DEFAULT_LIMIT
 
@@ -264,7 +266,7 @@ def usage(args, report):
         print(
             "  Add --snapshot FILE from the same strict build inputs to see direct dependency roles.", file=sys.stderr
         )
-    elif candidate and args.snapshot != "-" and args.max_bytes <= DEFAULT_LIMIT:
+    elif candidate and args.snapshot != "-":
         suggest(
             "Simulate unobserved build roles for this consumer without editing YAML",
             "bst-impact",
@@ -273,6 +275,8 @@ def usage(args, report):
             "--suggest-build=" + candidate,
             "--trace",
             trace_path,
+            *limits(args),
+            *(["--max-total-bytes", str(args.max_bytes)] if args.max_bytes > BATCH_LIMIT else []),
         )
 
 

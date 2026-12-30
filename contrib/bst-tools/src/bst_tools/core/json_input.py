@@ -34,7 +34,8 @@ class Budget:
     """Share one byte allowance across an operation's input files."""
 
     def __init__(self, limit=None):
-        self.remaining = BATCH_LIMIT if limit is None else _limit(limit)
+        self.limit = BATCH_LIMIT if limit is None else _limit(limit)
+        self.remaining = self.limit
 
     def charge(self, size):
         if size > self.remaining:
@@ -115,15 +116,18 @@ def read_json(path, budget=None):
         return document(stream, budget)
 
 
-def records(stream, *, budget, limit=None, label="JSON Lines"):
+def records(stream, *, budget, limit=None, label="JSON Lines", budget_label=None):
     """Yield numbered, newline-terminated JSON records from a binary stream."""
     limit = RECORD_LIMIT if limit is None else _limit(limit)
     number = 0
     while line := stream.readline(min(budget.remaining, limit) + 1):
         number += 1
         if len(line) > limit or len(line) > budget.remaining:
-            scope = "Record" if len(line) > limit else "Aggregate"
-            raise ValueError(f"{label} byte limit exceeded at line {number} ({scope} byte limit)")
+            if len(line) > limit:
+                reason = f"Record byte limit {limit}"
+            else:
+                reason = f"{budget_label} {budget.limit}" if budget_label else "Aggregate byte limit"
+            raise ValueError(f"{label} byte limit exceeded at line {number} ({reason})")
         budget.charge(len(line))
         try:
             if not line.endswith(b"\n"):

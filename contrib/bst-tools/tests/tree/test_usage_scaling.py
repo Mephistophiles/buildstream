@@ -161,7 +161,7 @@ def test_hidden_inputs_released_before_finish(monkeypatch, options):
         pass
 
     # Weak references let us check retention without a machine-specific RSS threshold.
-    def records(stream, limit):
+    def records(stream, limit, batch):
         yield HEADER
         yield START
         yield LIB

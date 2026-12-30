@@ -184,6 +184,9 @@ records and reserves space for the footer. The build continues. Check
 `dropped`, per-attempt gaps and `exit_code` before using any evidence.
 Missing worker statistics after abnormal termination give `dropped: null`.
 Replay rejects an absent final status. Use `--replay -` for stdin.
+Carry `--max-bytes` into [offline dependency review](README.md#reviewing-large-trace-journals).
+For repeated journals, `bst-lint`, `bst-impact` and `bst-optimize` also
+enforce `--max-total-bytes` per side (default 256 MiB).
 
 The [installed CLI test](benchmarks/trace_live.py) checks the clean artifact
 against an ordinary build, verifies offline replay, and exercises multiple

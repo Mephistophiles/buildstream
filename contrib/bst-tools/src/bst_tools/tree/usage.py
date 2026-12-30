@@ -220,28 +220,30 @@ def analyze(
     filename=None,
     only_unobserved=False,
     limit=DEFAULT_LIMIT,
+    batch=None,
     consumers=None,
 ):
     """Return evidence about staged files. No trace v1 absence proves dispensability."""
     if filename is not None:
         filename = sandbox_path(filename)
     evidence = _Evidence(filename, provider, only_unobserved)
-    return _analyze(stream, graph, consumer, consumers, limit, evidence, summary=False)
+    return _analyze(stream, graph, consumer, consumers, limit, batch, evidence, summary=False)
 
 
-def summarize(stream, *, graph, consumer=None, consumers=None, limit=DEFAULT_LIMIT):
+def summarize(stream, *, graph, consumer=None, consumers=None, limit=DEFAULT_LIMIT, batch=None):
     """Internal review projection. Keep direct build statuses and attempt coverage only."""
     evidence = _Evidence(None, None, False)
-    return _analyze(stream, graph, consumer, consumers, limit, evidence, summary=True)
+    return _analyze(stream, graph, consumer, consumers, limit, batch, evidence, summary=True)
 
 
-def _analyze(stream, graph, consumer, consumers, limit, evidence, *, summary):
+def _analyze(stream, graph, consumer, consumers, limit, batch, evidence, *, summary):
     report = replay(
         stream,
         graph=graph,
         element=consumer,
         elements=consumers,
         limit=limit,
+        batch=batch,
         on_stage=evidence.stage,
         keep_input=evidence.keep_input,
         summary=summary,
