@@ -53,7 +53,51 @@ def _delta(size):
     return ("+" if size > 0 else "-" if size < 0 else "") + _size(abs(size))
 
 
+def _turnover(result):
+    total = len(result["observations"])
+    lines = [
+        (
+            f"Worker   {safe(result['worker'])}   Scope   {result['scope']}   Observations   {total}   "
+            f"Missing   {result['missing_observations']}   Known transitions   {result['known_intervals']}/{total - 1}"
+        ),
+        "Distinct bytes across all packages",
+    ]
+    for interval in result["intervals"]:
+        label = f"  #{interval['from_sequence']} -> #{interval['to_sequence']}"
+        d = interval["delta"]
+        if d is None:
+            lines.append(f"{label}   unknown ({interval['missing']} missing observations)")
+        else:
+            lines.append(
+                f"{label}   +{_size(d['added_bytes'])}   -{_size(d['lost_bytes'])}   "
+                f"retained {_size(d['retained_bytes'])}   keys +{d['added_keys']} -{d['lost_keys']} "
+                f"({d['returned_keys']} returns)"
+            )
+    lines += [
+        f"Showing {len(result['rows'])} of {result['matched']} matches by {result['sort']}",
+        f"{'PRESENT':>10} {'KEYS':>7} {'INCOMING':>12} {'PEAK EXCL':>12} {'LOST KEYS':>10} {'RETURNS':>8}   PACKAGE",
+    ]
+    for row in result["rows"]:
+        present = f"{row['present']}/{total}"
+        incoming = _size(row["incoming_bytes"]) if row["incoming_bytes"] is not None else "unknown"
+        known = [d for d in row["deltas"] if d is not None]
+        lost = sum(d["lost_keys"] for d in known) if known else "?"
+        returns = sum(d["returned_keys"] for d in known) if known else "?"
+        lines.append(
+            f"{present:>10} {row['distinct_keys']:>7} {incoming:>12} {_size(row['peak_exclusive_bytes']):>12} "
+            f"{lost:>10} {returns:>8}   {safe(row['element'])}"
+        )
+    if any(item["unkeyed_refs"] for item in result["observations"]):
+        lines.append("Some refs have no strong key. Key counts include known strong keys only.")
+    lines.append(
+        "Package bytes overlap. Only adjacent scans contribute changes. Builds, hits and eviction causes are unknown."
+    )
+    return "\n".join(lines)
+
+
 def render(query, result):
+    if query == "turnover":
+        return _turnover(result)
     if query == "explore":
         lines = [
             f"Local artifact refs   {result['refs']}   Packages   {result['packages']}   Scope   {result['scope']}",
@@ -113,6 +157,9 @@ def render(query, result):
                             lines.extend(f"    Changed key   {key}" for key in examples)
                         elif examples:
                             lines.append("    Changed key prefixes   " + ", ".join(prefixes))
+        if "observation" in result:
+            capture = result["observation"]
+            lines.append(f"Observation   {safe(capture['worker'])}   #{capture['sequence']}   {capture['id']}")
         if result["without_tree"]:
             lines.append(f"Refs without a selected tree   {result['without_tree']}")
         if not result["complete"]:
@@ -217,12 +264,26 @@ def parser():
         default="all",
         help="Installed files, saved build trees or both (default)",
     )
-    explore.add_argument("--sort", choices=("extra", "bytes", "exclusive", "keys", "variants", "refs"), default="extra")
-    explore.add_argument("--inventory", metavar="FILE", help="Write all key-to-tree bindings to a new private JSONL file")
+    explore.add_argument(
+        "--sort", choices=("extra", "bytes", "exclusive", "keys", "variants", "refs"), default="extra"
+    )
+    export = explore.add_mutually_exclusive_group()
+    export.add_argument(
+        "--inventory", metavar="FILE", help="Write all key-to-tree bindings to a new private JSONL file"
+    )
+    export.add_argument("--observation", metavar="FILE", help="Export private file membership for offline turnover")
+    explore.add_argument("--worker", help="Stable worker identity for --observation")
+    explore.add_argument("--sequence", type=cli.positive_int, help="Capture number, incremented even for missed scans")
     explore.add_argument("--compare", metavar="FILE", help="Compare with an inventory or complete --all --json scan")
-    count = explore.add_mutually_exclusive_group()
-    count.add_argument("--top", type=cli.positive_int, default=20, help="Maximum packages to display (default 20)")
-    count.add_argument("--all", action="store_true", help="Display all matching packages")
+    turnover = commands.add_parser("turnover", help="Rank packages offline from ordered --observation files")
+    turnover.add_argument("observations", nargs="+", metavar="FILE", help="Complete observations, oldest first")
+    turnover.add_argument("--pattern", default="*", help="Case-sensitive project/element glob")
+    turnover.add_argument("--sort", choices=("present", "keys", "incoming", "exclusive"), default="incoming")
+    cli.output_options(turnover, default=argparse.SUPPRESS, help="Output format (default: text)")
+    for command in (explore, turnover):
+        count = command.add_mutually_exclusive_group()
+        count.add_argument("--top", type=cli.positive_int, default=20, help="Maximum packages to display (default 20)")
+        count.add_argument("--all", action="store_true", help="Display all matching packages")
     find = commands.add_parser("find", help="Search indexed metadata or find live owners with TARGET arguments")
     find.add_argument("pattern", help="Filename or case-sensitive path glob")
     find.add_argument("targets", nargs="*", help="Search live project artifacts instead of existing index metadata")
@@ -252,6 +313,14 @@ def run(args, forwarded):
             raise ValueError("Project options require TARGET arguments")
     if args.format == "jsonl":
         raise ValueError("Index commands emit one JSON document. Use --format json")
+    if args.command == "turnover":
+        from .turnover import turnover
+
+        if args.cas_directory or args.cas_index:
+            raise ValueError("Offline turnover accepts only saved observations")
+        result = turnover(args.observations, pattern=args.pattern, sort=args.sort, top=None if args.all else args.top)
+        _print(args, result)
+        return 0
     with open_cas(args.cas_directory, args.cas_index) as index:
         if args.command == "index-cache":
             from .cache import index_cache
@@ -273,6 +342,9 @@ def run(args, forwarded):
                 pattern=args.pattern,
                 compare=args.compare,
                 inventory=args.inventory,
+                capture=args.observation,
+                worker=args.worker,
+                sequence=args.sequence,
             )
         elif args.command == "index":
             result = {"tree_digest": args.digest, "entries": index.tree(args.digest), "stats": index.stats()}
@@ -282,14 +354,17 @@ def run(args, forwarded):
             result = {"deleted": index.prune(args.older_than)}
         else:
             result = {**index.stats(), "cas_directory": str(index.cas_directory), "index_path": str(index.database)}
-        print(
-            json.dumps({"format_version": 1, "query": args.command, **result}, ensure_ascii=True, indent=2)
-            if args.format in ("auto", "json")
-            else render(args.command, result)
-        )
+        _print(args, result)
         if args.command in ("index-cache", "explore") and not result["complete"]:
             return 2
         return 1 if args.command == "find" and not result["entries"] else 0
+
+
+def _print(args, result):
+    if args.format in ("auto", "json"):
+        print(json.dumps({"format_version": 1, "query": args.command, **result}, ensure_ascii=True, indent=2))
+    else:
+        print(render(args.command, result))
 
 
 def main(argv=None):

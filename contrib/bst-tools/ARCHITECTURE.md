@@ -3,10 +3,11 @@
 Reviewed 2026-12-30 at [b0d6958](https://github.com/Mephistophiles/buildstream/tree/b0d6958ceebf9c5f9699afc0d174d57363249434/contrib/bst-tools).
 [Roadmap P54–P63](roadmap.md#next-stages) · [P44 audit](#architecture-review-of-bst-tools-after-p44)
 
-**[P54](roadmap.md#p54) through [P57](roadmap.md#p57) are complete.**
+**[P54](roadmap.md#p54) through [P58](roadmap.md#p58) are complete.**
 CI checks each successful job. The explorer checks for changes to refs
 during a scan and can associate strong keys with tree pairs across scans.
 Shared file probes are scoped to one metadata root or artifact batch.
+Private observations support offline turnover across multiple captures.
 
 **Keep the single wheel, standalone commands and offline API.** Use a
 portable inventory to connect local measurements with offline analysis. Let
@@ -37,7 +38,7 @@ of `explore --compare` scans the live cache again. Pass repeated
 | --- | --- | --- |
 | Which package retains many versions? | Explorer ranks distinct strong keys, tree combinations and file bytes. | Use a private inventory for key-to-tree associations. An aggregate report cannot recover them. |
 | Which build consumed time again? | Cache audit ranks repeated successful jobs by element and key, with separate prefix evidence. | A package building a succession of different keys can be expensive with zero repeated keys. |
-| Which other packages lost data? | Two scans show lost keys, disappeared packages and net size changes. | Net bytes can hide simultaneous additions and losses. A ref loss can leave all its blobs shared. |
+| Which other packages lost data? | Offline turnover reports gross file arrivals and losses per package and across the cache. | A ref loss can leave all its blobs shared. Events between captures are unknown. |
 | Did rebuilding LLVM evict another package? | A build log and nearby scans can establish timing and co-occurrence. | Establishing the cause requires independent removal or quota evidence. Manual cleanup and another writer can produce the same observations. |
 
 ## Coverage and checks
@@ -174,17 +175,27 @@ unique files, so the elapsed time depends on sharing and storage speed.
 
 <a id="a34"></a>
 
-### A34. Two snapshots cannot describe repeated pressure
+### A34. Equal endpoints can hide repeated pressure
 
-**Design gap · [P58](roadmap.md#p58).** An observed sequence A → B → A
-for one package can end with the same keys and bytes it started with.
-The current comparison takes one saved document and one live scan.
-There is no ordered offline series or persisted blob membership for
-measuring gross arrivals and departures. A sequence of observations can
-show recurrence, but any activity between observations remains unknown.
-A complete baseline must also fit the [document reader](src/bst_tools/core/json_input.py)
-at 64 MiB. Increasing the number of embedded keys indefinitely would
-make large exports unusable as baselines.
+**Resolved in [P58](roadmap.md#p58).** An observed A → B → A for one
+package with disjoint three-byte files shows six incoming bytes and a
+returning key. Omitting B leaves an explicit gap. The [replay tests](tests/cas/test_turnover.py)
+remove both CAS and refs before analysis. The prior two-scan comparison
+remains available for aggregate reports and private key-to-tree inventories.
+
+[Export](src/bst_tools/cas/observation.py) streams memberships from the
+validated scan's temporary tree table. [Offline replay](src/bst_tools/cas/turnover.py)
+joins each selected package to its distinct tree roots and retains two
+adjacent sets in disposable SQLite. A separate global union accounts for
+sharing before ranking or filtering. A gap starts a new key-return history.
+[The guide](docs/cas.md#rank-cache-turnover-offline) explains the explicit
+worker and sequence contract and the limits of sampling.
+
+Run `python3 contrib/bst-tools/benchmarks/cas_turnover.py` from the repository
+root. Two synthetic observations with one million file memberships each
+occupied 69,227,246 bytes apiece. The export and replay process peaked
+at about 39 MiB RSS on Linux with Python 3.12. This measures one fixture.
+Temporary disk usage and memory vary with package overlap and report size.
 
 <a id="a35"></a>
 

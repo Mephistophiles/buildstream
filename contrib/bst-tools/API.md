@@ -233,7 +233,7 @@ an integer. Validate it explicitly when consuming untrusted input.
 
 ## Output modes and streams
 
-The [mode registry](src/bst_tools/tree/output-schemas.json) adds 15 contracts
+The [mode registry](src/bst_tools/tree/output-schemas.json) adds 16 contracts
 to the original document registry. Select by executable, mode, integer
 version and framing. For CAS, always pass the subcommand as `mode`.
 The two forms of `find` share a name and differ in framing.
@@ -244,6 +244,7 @@ The two forms of `find` share a name and differ in framing.
 | `bst-elf` or `bst-cas elf` | `elf-dependencies` or `elf` respectively | json | Check `coverage.complete` |
 | `bst-cas` | `index`, `stats`, `prune`, `find` without targets | json | Check for an error document and the process status |
 | `bst-cas` | `index-cache`, [`explore`](docs/cas.md#explore-retained-packages) | json | Check `complete` and `errors` |
+| `bst-cas` | [`turnover`](docs/cas.md#rank-cache-turnover-offline) | json | Check for an error document and null interval deltas |
 | `bst-grep` or `bst-cas` | `grep`, also `grep-sources` under CAS | jsonl | `match` and `context` records, then a summary with `complete` |
 | `bst-blame` or `bst-cas` | `blame`, also `find` with targets under CAS | jsonl | `path` records, then a summary with `coverage.complete` |
 
@@ -252,6 +253,13 @@ before interpreting tree changes and `comparison.sharing_available`
 before using `exclusive_bytes_delta`. A partial current scan sets
 `comparison` to null. The optional [private inventory](docs/cas.md#private-inventory-format)
 is a separate versioned file. The stdout report remains JSON v1.
+
+A successful `explore --observation` adds `observation` with the capture
+ID, worker, paths, scope, sequence and scan interval. The offline
+`turnover` report lists these captures in order. `intervals[i]` compares
+observations i and i+1, and `rows[].deltas[i]` covers that pair for
+one package. Missing samples yield null deltas. Use `known_intervals`
+to interpret cumulative incoming bytes. Returns are included in arrivals.
 
 A document error from ELF or CAS can carry `error` and `complete: false`.
 Usage failures and fatal diff errors may leave stdout empty. A stream can

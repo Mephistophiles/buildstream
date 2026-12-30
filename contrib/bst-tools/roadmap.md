@@ -10,9 +10,8 @@ of the offline work below.
 
 ## Priorities after the P53 audit
 
-**Next is [P58](#p58).** Rank packages by storage turnover across a
-sequence of complete cache observations. Track additions and losses
-even when the final size equals the initial size.
+**Next is [P59](#p59).** Relate observed package growth and key losses
+to builds, pulls and later rebuild time using scheduler evidence.
 
 | Phase | Deliverable | Depends on | Status |
 | --- | --- | --- | --- |
@@ -20,8 +19,8 @@ even when the final size equals the initial size.
 | [P55](#p55) | Detect changes during a cache scan | P46 | Complete |
 | [P56](#p56) | Retain key-to-tree identity and report content changes | P55 | Complete |
 | [P57](#p57) | Reduce redundant CAS file checks | P55 | Complete |
-| [P58](#p58) | Rank cache turnover over ordered observations | P56 | Next |
-| [P59](#p59) | Correlate package growth, lost keys and later work | P54, P58 | Planned |
+| [P58](#p58) | Rank cache turnover over ordered observations | P56 | Complete |
+| [P59](#p59) | Correlate package growth, lost keys and later work | P54, P58 | Next |
 | [P60](#p60) | Follow an observed files tree into release outputs | P52, P56 | Planned |
 | [P61](#p61) | Carry explicit trace limits through review and lint | P49, P51 | Planned |
 | [P62](#p62) | Bound streaming diagnostics and stalled subprocesses | Shared process runner | Planned |
@@ -135,27 +134,27 @@ through grep, blame, ELF, diff and artifact consumers.
 
 ## P58 — Measure package turnover across cache observations
 
-[Finding A34](ARCHITECTURE.md#a34) · [Existing two-scan workflow](docs/cas.md#compare-before-and-after-a-build)
+[Finding A34](ARCHITECTURE.md#a34) · [Offline workflow](docs/cas.md#rank-cache-turnover-offline)
 
-- [ ] Support offline comparison of ordered, complete observations from
+- [x] Support offline comparison of ordered, complete observations from
   one worker, cache, refs root and scope. Store explicit capture intervals
   and stable observation IDs. Reject duplicates and reversed order.
   Surface gaps instead of inferring removals from missing scans.
-- [ ] Store private per-variant file membership with sizes and bounded
+- [x] Store private per-variant file membership with sizes and bounded
   streaming reads. Compute gross added, lost and retained distinct bytes
   and key arrivals, losses and returns for adjacent observations.
   Separate package deltas from global deltas. Count shared content once
   globally and never sum overlapping package totals.
-- [ ] Rank by observations present, distinct retained keys, cumulative
+- [x] Rank by observations present, distinct retained keys, cumulative
   incoming bytes and peak exclusive bytes. Show denominators and unknown
   periods. Keep scans offline after export, with no background collector
   or automatic eviction.
 
-**Exit test.** Replay A → B → A using three complete scans, then remove
-the middle observation. Show both transitions only when observed. Include
-a disappearing alias, a lost key whose bytes remain shared, manual cleanup,
-a filtered report, worker changes and an inventory above 64 MiB with
-bounded memory. Repeat without access to the original CAS.
+**Complete.** [The replay tests](tests/cas/test_turnover.py) remove
+the live cache, compare A → B → A, then omit B. The gap yields unknown
+deltas. Cases include alias removal, cleanup of a shared key, filtered
+output and inconsistent identities. [The large fixture](benchmarks/cas_turnover.py)
+streams two observations exceeding 64 MiB apiece.
 
 <a id="p59"></a>
 

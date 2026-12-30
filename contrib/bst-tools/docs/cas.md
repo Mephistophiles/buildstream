@@ -157,6 +157,89 @@ in memory. Regular scans retain each selected ref, strong key and a pair
 of local tree numbers until final validation. The metadata scan limits
 above apply to these refs.
 
+## Rank cache turnover offline
+
+Run one capture per sampling point on the worker. Use a stable worker
+name and a positive sequence number. Advance the number for each planned
+sample, including failed or missed scans. Keep the same CAS, refs root
+and scope. For example, capture before and after each of two builds.
+
+```sh
+bst-cas explore --worker linux-01 --sequence 1 --observation 01.jsonl
+# Run the first build.
+bst-cas explore --worker linux-01 --sequence 2 --observation 02.jsonl
+# Run the second build.
+bst-cas explore --worker linux-01 --sequence 3 --observation 03.jsonl
+```
+
+Copy the observations to a private directory on any machine with the
+tools installed. Replay takes files in the supplied order and needs no
+project, BuildStream, CAS or shared index.
+
+```sh
+bst-cas turnover 01.jsonl 02.jsonl 03.jsonl --sort incoming
+bst-cas turnover 01.jsonl 02.jsonl 03.jsonl --sort present --top 30
+bst-cas turnover 01.jsonl 02.jsonl 03.jsonl --pattern '*llvm*' --all --json
+```
+
+| Sort | What the row measures |
+| --- | --- |
+| `incoming` (default) | Sum of distinct file bytes gained by this package across known transitions. The first capture supplies the baseline. |
+| `present` | Captures with a selected files or build tree divided by the number of supplied captures. |
+| `keys` | Distinct known strong keys seen for this package across all captures. Multiple aliases can share one key. |
+| `exclusive` | Largest number of file bytes owned only by this package in any one capture. |
+
+For example, LLVM changing from a 3 GiB file A to a different 3 GiB
+file B and back to A has zero net growth and 6 GiB incoming. If another
+package retained A throughout, the cache gained only B on the first
+transition. Global figures deduplicate across packages before display
+filters. A package gaining a blob already stored elsewhere adds zero
+global bytes. Avoid adding up package totals.
+
+For each pair, `intervals[].delta` gives the global change. Each row's
+`deltas` follows the same order. Added, lost and retained bytes compare
+distinct file sets. Keys and alias names are counted within each package.
+A returning key is an arrival previously seen in the same uninterrupted
+sequence. Losing one alias can leave all keys and bytes intact. Refs
+without a selected tree are excluded. A selected ref without a strong
+key contributes bytes and presence and increments `unkeyed_refs`.
+
+With only 01 and 03, the report shows one missed observation. Both
+deltas for that pair are null and incoming bytes are unknown. A gap
+resets key-return history. With some known intervals the incoming total
+covers those intervals alone. Do not renumber captures to close a gap.
+The tool cannot detect skipped sampling when numbers are consecutive.
+It rejects duplicate IDs, repeated or descending sequence numbers,
+overlapping capture windows and changes of worker, paths or scope.
+
+Treat large incoming bytes as a lead. Check build logs for rebuilds and
+pulls, and quota or cleanup logs for evictions. A disappearance can
+also result from manual cleanup. No background job runs or removes data.
+
+### Private observation format
+
+`--observation` publishes a new mode-0600 JSONL file outside CAS and
+refs only after a complete scan. Display filters do not limit the export.
+Keep these files private. They contain paths, worker identity, keys and
+content digests. The smaller `--inventory` format for `explore --compare`
+lacks the file membership needed for turnover.
+
+A `cas-observation` v1 header includes the identity, sequence and Unix
+nanoseconds at scan start and final validation. Each `tree` record precedes
+zero or more chunks of up to 128 distinct file hashes with sizes. Ref
+records bind each selected alias and optional strong key to its files and
+build tree roots. The complete footer contains counts, unique bytes and
+an ID computed as SHA-256 over preceding canonical JSON lines. It detects
+accidental changes. Use observations from trusted workers.
+
+Replay streams 2–1,024 captures with limits of 16 KiB per record, 1 GiB
+per file and 8 GiB per series. Temporary SQLite space scales with the
+two adjacent file sets, distinct hashes, key history and package deltas.
+One capture may expand to 20 million package/tree/file memberships before
+deduplication. Use `--top` or `--pattern` to keep displayed packages times
+intervals at or below 50,000. Invalid inputs fail with exit 2. A reported
+gap is a successful replay with explicitly unknown deltas.
+
 ## Index the local artifact cache
 
 ```sh

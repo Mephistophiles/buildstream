@@ -39,7 +39,8 @@ def test_registry():
         if framing == "jsonl":
             assert schema["x-stream"]["terminal"] == "summary"
         Draft202012Validator.check_schema(schema)
-    assert len(seen) == 15
+    assert len(seen) == 16
+    assert ("bst-cas", "turnover", 1, "json") in seen
     assert ("bst-cas", "explore", 1, "json") in seen
     for mode, framing in ((None, "json"), ("stats", "jsonl"), ("grep", "json"), ("unknown", "json")):
         with pytest.raises(ValueError):

@@ -6,6 +6,7 @@
     {"command":"bst-cas","mode":"elf","version":1,"framing":"json","schema":"elf","incomplete":"coverage.complete=false"},
     {"command":"bst-cas","mode":"index","version":1,"framing":"json","schema":"index"},
     {"command":"bst-cas","mode":"explore","version":1,"framing":"json","schema":"explore","incomplete":"complete=false"},
+    {"command":"bst-cas","mode":"turnover","version":1,"framing":"json","schema":"turnover","incomplete":"intervals[].delta=null"},
     {"command":"bst-cas","mode":"index-cache","version":1,"framing":"json","schema":"index-cache","incomplete":"complete=false"},
     {"command":"bst-cas","mode":"find","version":1,"framing":"json","schema":"find"},
     {"command":"bst-cas","mode":"stats","version":1,"framing":"json","schema":"stats"},
@@ -90,12 +91,46 @@
       "properties":{"format_version":{"const":1},"query":{"const":"index"},"tree_digest":{"type":"string"},
         "entries":{"type":"array","items":{"$ref":"#/$defs/entry"}},"stats":{"$ref":"#/$defs/statistics"}}
     },
+    "capture": {
+      "type":"object","required":["id","sequence","started_ns","finished_ns"],
+      "properties":{"id":{"type":"string","pattern":"^[0-9a-f]{64}$"},"sequence":{"type":"integer","minimum":1},
+        "started_ns":{"$ref":"#/$defs/count"},"finished_ns":{"$ref":"#/$defs/count"},
+        "unique_bytes":{"$ref":"#/$defs/count"},"unkeyed_refs":{"$ref":"#/$defs/count"}}
+    },
+    "turnover-delta": {
+      "type":["object","null"],
+      "required":["added_bytes","lost_bytes","retained_bytes","added_keys","lost_keys","returned_keys","added_refs","lost_refs"],
+      "properties":{"added_bytes":{"$ref":"#/$defs/count"},"lost_bytes":{"$ref":"#/$defs/count"},
+        "retained_bytes":{"$ref":"#/$defs/count"},"added_keys":{"$ref":"#/$defs/count"},
+        "lost_keys":{"$ref":"#/$defs/count"},"returned_keys":{"$ref":"#/$defs/count"},
+        "added_refs":{"$ref":"#/$defs/count"},"lost_refs":{"$ref":"#/$defs/count"}}
+    },
+    "turnover": {
+      "type":"object","required":["format_version","query","worker","cas_directory","refs_directory","scope","sort",
+        "packages","matched","observations","intervals","missing_observations","known_intervals","rows"],
+      "properties":{"format_version":{"const":1},"query":{"const":"turnover"},"worker":{"type":"string"},
+        "cas_directory":{"type":"string"},"refs_directory":{"type":"string"},"scope":{"enum":["all","files","buildtree"]},
+        "sort":{"enum":["present","keys","incoming","exclusive"]},"packages":{"$ref":"#/$defs/count"},
+        "matched":{"$ref":"#/$defs/count"},"missing_observations":{"$ref":"#/$defs/count"},
+        "known_intervals":{"$ref":"#/$defs/count"},
+        "observations":{"type":"array","minItems":2,"items":{"$ref":"#/$defs/capture","required":["unique_bytes","unkeyed_refs"]}},
+        "intervals":{"type":"array","minItems":1,"items":{"type":"object","required":["from_sequence","to_sequence","missing","delta"],
+          "properties":{"from_sequence":{"$ref":"#/$defs/count"},"to_sequence":{"$ref":"#/$defs/count"},
+            "missing":{"$ref":"#/$defs/count"},"delta":{"$ref":"#/$defs/turnover-delta"}}}},
+        "rows":{"type":"array","items":{"type":"object",
+          "required":["element","present","distinct_keys","incoming_bytes","peak_exclusive_bytes","deltas"],
+          "properties":{"element":{"type":"string"},"present":{"$ref":"#/$defs/count"},"distinct_keys":{"$ref":"#/$defs/count"},
+            "incoming_bytes":{"type":["integer","null"],"minimum":0},"peak_exclusive_bytes":{"$ref":"#/$defs/count"},
+            "deltas":{"type":"array","items":{"$ref":"#/$defs/turnover-delta"}}}}}
+      }
+    },
     "explore": {
       "type":"object","required":["format_version","query","cas_directory","refs_directory","scope","sort","complete","refs","without_tree","packages",
         "matched","unique_bytes","shared_bytes","rows","errors"],
       "properties":{
         "format_version":{"const":1},"query":{"const":"explore"},"complete":{"type":"boolean"},
         "cas_directory":{"type":"string"},"refs_directory":{"type":"string"},
+        "observation":{"$ref":"#/$defs/capture"},
         "comparison":{"type":["object","null"],"required":["count","changes","unique_bytes_delta"],"properties":{
           "bindings_available":{"type":"boolean"},"sharing_available":{"type":"boolean"},
           "unique_bytes_delta":{"type":"integer"},"count":{"$ref":"#/$defs/count"},"changes":{"type":"array","items":{

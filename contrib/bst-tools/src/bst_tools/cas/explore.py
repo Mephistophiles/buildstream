@@ -17,12 +17,13 @@ import fnmatch
 import os
 import re
 import sqlite3
+import time
 from contextlib import closing
 from pathlib import Path
 
 from bst_tools.core.json_input import document
 
-from . import bindings
+from . import bindings, observation
 from .cache import scan_cache
 from .digest import digest_parts
 from .index import database_errors
@@ -109,11 +110,27 @@ class _Inventory:
 
 @database_errors
 def explore(
-    index, refs_directory=None, *, scope="all", sort="extra", top=20, pattern="*", compare=None, inventory=None
+    index,
+    refs_directory=None,
+    *,
+    scope="all",
+    sort="extra",
+    top=20,
+    pattern="*",
+    compare=None,
+    inventory=None,
+    capture=None,
+    worker=None,
+    sequence=None,
 ):
     """Use only readable local trees. Ref counts, keys and content variants are separate."""
     refs = Path(refs_directory) if refs_directory else index.cas_directory.parent / "artifacts/refs"
     identity = {"cas_directory": str(index.cas_directory), "refs_directory": os.path.realpath(refs), "scope": scope}
+    if capture is None and (worker is not None or sequence is not None):
+        raise ValueError("--worker and --sequence require --observation")
+    if capture is not None:
+        observation.validate_capture(worker, sequence)
+        capture = bindings.destination(capture, identity)
     output = bindings.destination(inventory, identity) if inventory is not None else None
     previous = _baseline(compare, identity, index.check) if compare else None
     aliases = {} if output or (previous and previous.aliases is not None) else None
@@ -168,8 +185,21 @@ def explore(
                 if not item:
                     del packages[name]
 
+        started = time.time_ns()
         with scan_cache(index, refs_directory, on_metadata=record, on_missing=remove_missing) as scan:
             rows, amounts = content.summarize(packages)
+        if capture is not None and scan["complete"]:
+            finished = time.time_ns()
+            if finished < started:
+                raise ValueError("Clock moved backwards during observation")
+            header = {
+                **identity,
+                "worker": worker,
+                "sequence": sequence,
+                "started_ns": started,
+                "finished_ns": finished,
+            }
+            capture_id = observation.save(capture, header, content, packages, sum(amounts.values()))
         if removed:
             # Late GC can also change exclusivity for surviving packages.
             db.execute("DELETE FROM inventory")
@@ -191,6 +221,8 @@ def explore(
         "complete": scan["complete"],
         "errors": sorted(scan["errors"], key=lambda e: e["ref"]),
     }
+    if capture is not None and scan["complete"]:
+        result["observation"] = {**header, "id": capture_id}
     if previous is not None:
         result["comparison"] = None
     if scan["complete"] and (previous or output):

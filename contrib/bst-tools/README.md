@@ -1480,6 +1480,18 @@ during a scan, `explore` reports detected changes as incomplete (exit 2)
 and suppresses the comparison. Retry with the last complete baseline.
 Check actual repeat builds with [bst-cache-audit](#auditing-cache-efficiency).
 
+For [offline turnover](docs/cas.md#rank-cache-turnover-offline), export
+complete observations with increasing capture numbers on one worker.
+Rank packages by incoming bytes, frequency of presence, distinct keys or
+peak exclusive storage.
+
+```sh
+bst-cas explore --worker linux-01 --sequence 1 --observation 01.jsonl
+# After the build
+bst-cas explore --worker linux-01 --sequence 2 --observation 02.jsonl
+bst-cas turnover 01.jsonl 02.jsonl --sort incoming
+```
+
 Install the [CAS extra](docs/cas.md) and select the local BuildStream CAS.
 
 ```sh
