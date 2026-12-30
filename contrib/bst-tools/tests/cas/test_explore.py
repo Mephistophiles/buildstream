@@ -14,6 +14,7 @@
 """One cache can contain aliases, many builds with one output and shared content."""
 
 import json
+import os
 
 import pytest
 from jsonschema import Draft202012Validator
@@ -157,3 +158,106 @@ def test_lost_ref_need_not_release_content(cas, tmp_path, scan):
     delta = scan("--compare", str(saved))["comparison"]
     assert delta["unique_bytes_delta"] == 0
     assert delta["changes"][0]["bytes_delta"] == -6
+
+
+@pytest.mark.parametrize("warm", [False, True])
+@pytest.mark.parametrize("payload", [b"BBBB", b"CCC"])
+def test_replacement_during_tree_read(cas, scan, tmp_path, monkeypatch, payload, warm):
+    from bst_tools.cas.index import Index
+
+    first = cas.tree(files=[("x", cas.put(b"AAA"), False)])
+    next_tree = cas.tree(files=[("x", cas.put(payload), False)])
+    current = ref(cas, "p/llvm/key", "a", first)
+    replacement = ref(cas, "p/llvm/new", "a", next_tree)
+    staged = tmp_path / "staged"
+    replacement.replace(staged)
+    assert staged.stat().st_size == current.stat().st_size
+    if warm:
+        assert scan()["complete"]
+    original = Index.tree
+
+    def replace(index, digest):
+        entries = original(index, digest)
+        staged.replace(current)
+        return entries
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Index, "tree", replace)
+        during = scan(code=2)
+    assert not during["complete"] and during["unique_bytes"] == 3
+    assert any(e["ref"] == "p/llvm/key" and "changed" in e["message"] for e in during["errors"])
+    quiet = scan()
+    assert quiet["complete"] and quiet["unique_bytes"] == len(payload)
+
+
+@pytest.mark.parametrize("change", ["add", "unlink", "directory", "root", "symlink", "rewrite"])
+def test_change_during_aggregation_suppresses_deltas(cas, scan, tmp_path, monkeypatch, change):
+    from bst_tools.cas.explore import _Inventory
+
+    tree = cas.tree(files=[("x", cas.put(b"123"), False)])
+    current = ref(cas, "p/llvm/key", "a", tree)
+    ref(cas, "p/keep/key", "b", tree)
+    if change == "rewrite":
+        os.utime(current, (1, 1))  # Ensure distinct stamps even on coarse filesystems.
+    refs = current.parents[2]
+    saved = tmp_path / "before.json"
+    before = scan("--all")
+    saved.write_text(json.dumps(before))
+    measure = _Inventory.measure
+
+    def mutate(inventory, owner, variants):
+        result = measure(inventory, owner, variants)
+        if owner:
+            return result
+        if change == "add":
+            ref(cas, "p/llvm/new", "c", tree)
+        elif change == "unlink":
+            current.unlink()
+        elif change == "directory":
+            current.parent.rename(tmp_path / "removed")
+        elif change == "rewrite":
+            ref(cas, "p/llvm/key", "d", tree)
+        else:
+            old = refs.rename(tmp_path / "old")
+            if change == "root":
+                refs.mkdir()
+                (old / "p").rename(refs / "p")
+            else:
+                refs.symlink_to(old, target_is_directory=True)
+        return result
+
+    with monkeypatch.context() as patch:
+        patch.setattr(_Inventory, "measure", mutate)
+        during = scan("--compare", str(saved), "p/keep", code=2)
+    assert during["rows"] == [before["rows"][0]]
+    assert not during["complete"] and during["errors"] and during["comparison"] is None
+    if change == "add":
+        assert any(e["ref"] == "p/llvm/new" and "added" in e["message"] for e in during["errors"])
+    if change in ("directory", "unlink"):
+        assert any(e["ref"] == "p/llvm/key" and "disappeared" in e["message"] for e in during["errors"])
+    saved.write_text(json.dumps(during))
+    assert "--all --json" in scan("--compare", str(saved), code=2)["error"]
+
+
+@pytest.mark.parametrize("warm", [False, True])
+@pytest.mark.parametrize("object_kind", ["file", "tree"])
+def test_gc_at_tree_lookup_keeps_other_packages(cas, scan, monkeypatch, warm, object_kind):
+    from bst_tools.cas.index import Index
+
+    blob = cas.put(b"gone")
+    tree = cas.tree(files=[("x", blob, False)])
+    ref(cas, "p/lost/a", "a", tree)
+    ref(cas, "p/good/b", "b", cas.tree(files=[("y", cas.put(b"ok"), False)]))
+    if warm:
+        assert scan()["unique_bytes"] == 6
+    original = Index.tree
+
+    def collect(index, digest):
+        if digest == tree:
+            cas.path(blob if object_kind == "file" else tree).unlink()
+        return original(index, digest)
+
+    monkeypatch.setattr(Index, "tree", collect)
+    result = scan(code=2)
+    assert not result["complete"] and result["errors"][0]["ref"] == "p/lost/a"
+    assert result["unique_bytes"] == 2 and result["rows"][0]["element"] == "p/good"

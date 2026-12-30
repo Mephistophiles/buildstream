@@ -13,96 +13,102 @@
 #
 """Index files trees referenced by local BuildStream 2 artifact metadata."""
 
-import os
-import stat
+from contextlib import contextmanager
 from pathlib import Path
 
 from google.protobuf.message import DecodeError
 
+from bst_tools.core.cancellation import Cancelled
+
 from .digest import digest_parts
-from .index import MAX_DIRECTORY
+from .index import database_errors
 from .reapi import Artifact, Source
+from .ref_scan import checked_refs, read_metadata
+
+MAX_ERRORS = 64
 
 
-def index_cache(index, refs_directory=None, progress=None, *, sources=False, on_tree=None, seen=None, on_metadata=None):
+@database_errors
+def index_cache(
+    index, refs_directory=None, progress=None, *, sources=False, on_tree=None, seen=None, on_metadata=None
+):
+    with scan_cache(
+        index, refs_directory, progress, sources=sources, on_tree=on_tree, seen=seen, on_metadata=on_metadata
+    ) as result:
+        return result
+
+
+@contextmanager
+def scan_cache(index, refs_directory=None, progress=None, *, sources=False, on_tree=None, seen=None, on_metadata=None):
+    """Finalize completeness on context exit, after any consumer-side aggregation."""
     refs = Path(refs_directory) if refs_directory else index.cas_directory.parent / "artifacts" / "refs"
-    result = {"cas_directory": str(index.cas_directory), "refs_directory": str(refs),
-              "index_path": str(index.database), "refs": 0, "indexed_trees": 0,
-              "reused_refs": 0, "without_files": 0, "errors": [], "complete": False}
+    result = {
+        "cas_directory": str(index.cas_directory),
+        "refs_directory": str(refs),
+        "index_path": str(index.database),
+        "refs": 0,
+        "indexed_trees": 0,
+        "reused_refs": 0,
+        "without_files": 0,
+        "errors": [],
+        "complete": False,
+    }
     seen = set() if seen is None else seen
 
+    omitted = 0
+
     def error(path, message):
-        result["errors"].append({"ref": str(path), "message": str(message)})
+        nonlocal omitted
+        if len(result["errors"]) < MAX_ERRORS:
+            result["errors"].append({"ref": str(path)[:1024], "message": str(message)[:1024]})
+        else:
+            omitted += 1
 
-    def walk_error(exception):
-        error(exception.filename, exception)
-
-    # Descriptor-relative reads avoid following metadata symlinks or opening
-    # special files. Tree validation and checksum verification live in Index.
-    root_fd = os.open(refs, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-    try:
-        for directory, children, files, directory_fd in os.fwalk(
-                ".", follow_symlinks=False, dir_fd=root_fd, onerror=walk_error):
-            for name in list(children):
-                try:
-                    if stat.S_ISLNK(os.stat(name, dir_fd=directory_fd, follow_symlinks=False).st_mode):
-                        children.remove(name)
-                        error(Path(directory) / name, "Symlinked metadata directory is unsupported")
-                except OSError as exception:
-                    children.remove(name)
-                    error(Path(directory) / name, exception)
-            for name in sorted(files):
-                ref = str(Path(directory) / name)
-                result["refs"] += 1
-                try:
-                    fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory_fd)
-                    with os.fdopen(fd, "rb") as stream:
-                        info = os.fstat(stream.fileno())
-                        if not stat.S_ISREG(info.st_mode) or info.st_size > MAX_DIRECTORY:
-                            raise ValueError("Artifact metadata must be a regular file at most 16 MiB")
-                        data = stream.read(MAX_DIRECTORY + 1)
-                        if len(data) > MAX_DIRECTORY:
-                            raise ValueError("Artifact metadata exceeds 16 MiB")
-                    artifact = (Source if sources else Artifact).FromString(data)
-                    if artifact.version not in ((0,) if sources else (2,)):
-                        raise ValueError(f"Unsupported artifact metadata version: {artifact.version}")
-                    if on_metadata is not None:
-                        on_metadata(ref, artifact)
-                        continue
-                    if not artifact.HasField("files"):
-                        if sources:
-                            raise ValueError("Source metadata has no files tree")
-                        result["without_files"] += 1
-                        continue
-                    digest = f"{artifact.files.hash}/{artifact.files.size_bytes}"
-                    digest_parts(digest)
-                    if digest in seen:
-                        result["reused_refs"] += 1
-                        continue
-                    entries = index.tree(digest)
-                    if on_tree:
-                        on_tree(str(refs / ref), digest, entries)
-                    seen.add(digest)
-                    result["indexed_trees"] += 1
-                except BrokenPipeError:
-                    raise
-                except (OSError, ValueError, DecodeError) as exception:
-                    error(ref, exception)
-                finally:
-                    if progress:
-                        progress(result)
-    finally:
-        os.close(root_fd)
+    with checked_refs(index, refs, error) as records:
+        for ref, parent, name, info in records:
+            result["refs"] += 1
+            try:
+                data = read_metadata(parent, name, info)
+                artifact = (Source if sources else Artifact).FromString(data)
+                if artifact.version not in ((0,) if sources else (2,)):
+                    raise ValueError(f"Unsupported artifact metadata version: {artifact.version}")
+                if on_metadata is not None:
+                    on_metadata(ref, artifact)
+                    continue
+                if not artifact.HasField("files"):
+                    if sources:
+                        raise ValueError("Source metadata has no files tree")
+                    result["without_files"] += 1
+                    continue
+                digest = f"{artifact.files.hash}/{artifact.files.size_bytes}"
+                digest_parts(digest)
+                if digest in seen:
+                    result["reused_refs"] += 1
+                    continue
+                entries = index.tree(digest)
+                if on_tree:
+                    on_tree(str(refs / ref), digest, entries)
+                seen.add(digest)
+                result["indexed_trees"] += 1
+            except (BrokenPipeError, Cancelled):
+                raise
+            except (OSError, ValueError, DecodeError) as exception:
+                error(ref, exception)
+            finally:
+                if progress:
+                    progress(result)
+        result["stats"] = index.stats()
+        yield result
+    if omitted:
+        result["errors"].append({"ref": ".", "message": f"{omitted} additional diagnostics omitted"})
     result["complete"] = not result["errors"]
-    result["stats"] = index.stats()
-    return result
 
 
 def source_owners(index):
     """Map exact saved source digests to historical project/normalized-element IDs."""
     refs = index.cas_directory.parent / "artifacts" / "refs"
     owners = {}
-    if not refs.exists():
+    if not refs.exists() and not refs.is_symlink():
         return owners, []
 
     def record(ref, artifact):
@@ -118,7 +124,8 @@ def source_owners(index):
 
     report = index_cache(index, refs, on_metadata=record)
     return {
-        digest: [{"element": owner, "artifact_refs": sorted(references)}
-                 for owner, references in sorted(values.items())]
+        digest: [
+            {"element": owner, "artifact_refs": sorted(references)} for owner, references in sorted(values.items())
+        ]
         for digest, values in owners.items()
     }, report["errors"]

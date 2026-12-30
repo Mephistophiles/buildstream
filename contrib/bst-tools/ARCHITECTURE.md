@@ -3,9 +3,10 @@
 Reviewed 2026-12-30 at [b0d6958](https://github.com/Mephistophiles/buildstream/tree/b0d6958ceebf9c5f9699afc0d174d57363249434/contrib/bst-tools).
 [Roadmap P54–P63](roadmap.md#next-stages) · [P44 audit](#architecture-review-of-bst-tools-after-p44)
 
-**[P54](roadmap.md#p54) fixed the scheduler check.** CI now checks every
-successful job before accepting a prediction. The next step is to detect
-changes while measuring what the local cache retained.
+**[P54](roadmap.md#p54) and [P55](roadmap.md#p55) are complete.** CI
+checks each successful job and the explorer rejects comparisons when
+refs change during a scan. The next step is to track which trees each
+strong key references.
 
 **Keep the single wheel, standalone commands and offline API.** Use a
 portable inventory to connect local measurements with offline analysis. Let
@@ -112,14 +113,21 @@ python3 contrib/bst-tools/benchmarks/cas_explore.py
 
 ### A31. A replaced ref can leave a scan apparently complete
 
-**Reproduced · [P55](roadmap.md#p55).** The driver atomically replaces
-one ref immediately after its old files tree has been read. The scan
-returned three bytes, no errors and `complete=true`. The quiet repeat
-returned four bytes. [index_cache](src/bst_tools/cas/cache.py) reads
-descriptors safely but does not check the final ref set against those
-observations. The [documented scan](docs/cas.md#compare-before-and-after-a-build)
-cannot freeze the cache. Detect observable drift before emitting deltas.
-Even a successful second pass cannot prove an atomic snapshot.
+**Resolved in [P55](roadmap.md#p55).** The driver atomically replaces
+one ref immediately after its old files tree has been read. Before the
+fix, the three-byte result appeared complete. The changed scan now keeps
+the three-byte observation for inspection, marks it incomplete and exits
+2 in the CLI. A quiet repeat counts four bytes.
+
+[The metadata reader](src/bst_tools/cas/ref_scan.py) checks the opened
+file before and after reading it. A disposable SQLite manifest holds names
+and stat information until package aggregation finishes. A second walk
+reopens the root and reconciles the entire selection. Each source and
+artifact root has a separate manifest. [The regression tests](tests/cas/test_explore.py)
+cover replacements, additions, removals and garbage collection on both
+cold and warm indexes. [Live scans](docs/cas.md#compare-before-and-after-a-build)
+still have race windows, including collection of file objects after
+tree validation. [P57](roadmap.md#p57) covers object presence checks.
 
 <a id="a32"></a>
 

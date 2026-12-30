@@ -1473,8 +1473,10 @@ bst-cas explore --compare before.json
 ```
 
 The default ranking measures extra distinct bytes across variants. The
-comparison shows which packages gained or lost keys. Check actual repeat
-builds with [bst-cache-audit](#auditing-cache-efficiency).
+comparison shows which packages gained or lost keys. If the refs change
+during a scan, `explore` reports detected changes as incomplete (exit 2)
+and suppresses the comparison. Retry with the last complete baseline.
+Check actual repeat builds with [bst-cache-audit](#auditing-cache-efficiency).
 
 Install the [CAS extra](docs/cas.md) and select the local BuildStream CAS.
 

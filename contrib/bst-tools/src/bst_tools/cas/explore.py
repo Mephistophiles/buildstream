@@ -14,6 +14,7 @@
 """Rank retained artifact variants from a single scan of local BuildStream refs."""
 
 import fnmatch
+import os
 import re
 import sqlite3
 from contextlib import closing
@@ -21,7 +22,7 @@ from pathlib import Path
 
 from bst_tools.core.json_input import document
 
-from .cache import index_cache
+from .cache import scan_cache
 from .digest import digest_parts
 from .index import database_errors
 
@@ -85,7 +86,7 @@ class _Inventory:
 def explore(index, refs_directory=None, *, scope="all", sort="extra", top=20, pattern="*", compare=None):
     """Use only readable local trees. Ref counts, keys and content variants are separate."""
     refs = Path(refs_directory) if refs_directory else index.cas_directory.parent / "artifacts/refs"
-    identity = {"cas_directory": str(index.cas_directory), "refs_directory": str(refs.resolve()), "scope": scope}
+    identity = {"cas_directory": str(index.cas_directory), "refs_directory": os.path.realpath(refs), "scope": scope}
     previous = _baseline(compare, identity) if compare else None
     packages = {}
     skipped = 0
@@ -117,26 +118,26 @@ def explore(index, refs_directory=None, *, scope="all", sort="extra", top=20, pa
                 item["unkeyed_refs"] += 1
             item["variants"].add(variant)
 
-        scan = index_cache(index, refs_directory, on_metadata=record)
-        rows = []
-        for number, (name, item) in enumerate(sorted(packages.items())):
-            total, largest = inventory.measure(number, item["variants"])
-            rows.append(
-                {
-                    "element": name,
-                    "refs": item["refs"],
-                    "keys": len(item["keys"]),
-                    "strong_keys": sorted(item["keys"]),
-                    "unkeyed_refs": item["unkeyed_refs"],
-                    "variants": len(item["variants"]),
-                    "bytes": total,
-                    "largest_bytes": largest,
-                    "extra_bytes": total - largest,
-                }
-            )
-        amounts = dict(db.execute("SELECT owner,sum(size) FROM inventory GROUP BY owner"))
-        for number, row in enumerate(rows):
-            row["exclusive_bytes"] = amounts.get(number, 0)
+        with scan_cache(index, refs_directory, on_metadata=record) as scan:
+            rows = []
+            for number, (name, item) in enumerate(sorted(packages.items())):
+                total, largest = inventory.measure(number, item["variants"])
+                rows.append(
+                    {
+                        "element": name,
+                        "refs": item["refs"],
+                        "keys": len(item["keys"]),
+                        "strong_keys": sorted(item["keys"]),
+                        "unkeyed_refs": item["unkeyed_refs"],
+                        "variants": len(item["variants"]),
+                        "bytes": total,
+                        "largest_bytes": largest,
+                        "extra_bytes": total - largest,
+                    }
+                )
+            amounts = dict(db.execute("SELECT owner,sum(size) FROM inventory GROUP BY owner"))
+            for number, row in enumerate(rows):
+                row["exclusive_bytes"] = amounts.get(number, 0)
     # Filtering must never turn a shared blob into an exclusive one.
     matches = [row for row in rows if fnmatch.fnmatchcase(row["element"], pattern)]
     field = {"extra": "extra_bytes", "exclusive": "exclusive_bytes"}.get(sort, sort)

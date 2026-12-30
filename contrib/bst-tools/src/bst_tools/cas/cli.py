@@ -20,6 +20,7 @@ import sys
 
 from bst_tools.artifacts import open_cas
 from bst_tools.core import cli
+
 from .aliases import ALIASES, dispatch
 
 
@@ -89,7 +90,7 @@ def render(query, result):
         if result["without_tree"]:
             lines.append(f"Refs without a selected tree   {result['without_tree']}")
         if not result["complete"]:
-            lines.append("INCOMPLETE   Missing refs or objects can affect all rankings and sharing estimates.")
+            lines.append("INCOMPLETE   Changed or missing refs and objects can affect rankings and sharing estimates.")
             for error in result["errors"]:
                 lines.append(f"  {safe(error['ref'])}: {safe(error['message'])}")
         return "\n".join(lines)
@@ -99,8 +100,10 @@ def render(query, result):
             f"CAS directory: {safe(result['cas_directory'])}",
             f"Artifact refs: {safe(result['refs_directory'])}",
             f"SQLite index:  {safe(result['index_path'])}",
-            f"Read {result['refs']} refs; indexed {result['indexed_trees']} unique trees; "
-            f"{result['reused_refs']} duplicate refs; {result['without_files']} without files.",
+            (
+                f"Read {result['refs']} refs; indexed {result['indexed_trees']} unique trees; "
+                f"{result['reused_refs']} duplicate refs; {result['without_files']} without files."
+            ),
             "Status: " + ("complete" if result["complete"] else "INCOMPLETE"),
         ]
         for error in result["errors"]:

@@ -61,10 +61,32 @@ and changes of keys with zero net byte change. The glob and limit apply
 independently to current packages and changes. The global change in
 distinct bytes always covers the entire scan.
 
-A missing object or unreadable ref makes the scan incomplete (exit 2).
-The tool keeps valid rows, suppresses the comparison and reports the errors.
+**Check the exit code before saving the next baseline.** An unreadable
+ref, a missing object or a detected change to metadata makes the scan
+incomplete (exit 2). Readable rows remain available for inspection.
+JSON has `complete: false` and `comparison: null` when a comparison was
+requested. The tool rejects incomplete baselines. Retry during a quiet
+interval, keeping the last complete baseline until the retry succeeds.
 A ref with no tree in the requested scope is counted in `without_tree`.
-The scan cannot freeze the cache. Prefer quiet intervals between builds.
+
+The reader checks the opened metadata file against the directory entry
+and checks it again after reading. It records device, inode, mode, size,
+mtime and ctime. After calculating package sizes, it reopens the refs root
+and checks the names and identities of files and directories again.
+This includes packages hidden by the glob or ranking limit because their
+contents affect sharing. Symlinks at the root or within it are rejected.
+
+The two passes do not freeze a live cache. A change before the first
+observation, after the last check of a path or between checks with no
+visible identity change can escape detection. CAS objects can also be
+collected after their trees were checked. Use a quiet worker for
+comparisons that need a consistent baseline.
+
+Each metadata scan uses a separate temporary SQLite database outside the
+shared index. Each pass accepts up to 1,000,000 entries, 256 directory
+levels and 256 MiB of encoded relative paths in total. Exceeding a limit
+makes the result incomplete. The report includes the first 64 diagnostics
+(up to 1,024 characters per path and message) and counts any omitted ones.
 
 Look for a package gaining many keys and bytes while others lose keys.
 Confirm repeated local builds and pulls with
@@ -93,7 +115,10 @@ returns structured results. Missing/corrupt trees or metadata cause exit 2 and
 `complete: false`, while successfully indexed trees remain searchable. Empty
 refs directories complete successfully with zero counts; a missing refs
 directory is an error. Metadata without a files tree is counted separately.
-A concurrent cache cleanup may make the scan incomplete; rerun after it finishes.
+The [same metadata checks](#compare-before-and-after-a-build) apply to
+`index-cache` and to each metadata root used by cached source search.
+Artifact and source scans have independent manifests. Retry after any
+concurrent cache cleanup finishes.
 
 For a nonstandard layout:
 

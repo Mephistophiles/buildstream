@@ -10,17 +10,16 @@ of the offline work below.
 
 ## Priorities after the P53 audit
 
-**Next is [P55](#p55).** Detect changes to local CAS refs while the
-explorer is scanning them. Stable observations are the first step towards
-answering a recurring question on a shared worker. When a large toolchain
-changes often, how many new bytes arrive, which other keys disappear and
-how much local work recurs afterwards?
+**Next is [P56](#p56).** Track which files and build trees each strong
+key references. A package can change content and sharing while retaining
+the same keys and total bytes. This matters on shared workers where
+frequent toolchain rebuilds compete with other packages for cache space.
 
 | Phase | Deliverable | Depends on | Status |
 | --- | --- | --- | --- |
 | [P54](#p54) | Detect conflicting scheduler evidence in CI | P50 | Complete |
-| [P55](#p55) | Detect changes during a cache scan | P46 | Next |
-| [P56](#p56) | Retain key-to-tree identity and report content changes | P55 | Planned |
+| [P55](#p55) | Detect changes during a cache scan | P46 | Complete |
+| [P56](#p56) | Retain key-to-tree identity and report content changes | P55 | Next |
 | [P57](#p57) | Reduce redundant CAS file checks | P55 | Planned |
 | [P58](#p58) | Rank cache turnover over ordered observations | P56 | Planned |
 | [P59](#p59) | Correlate package growth, lost keys and later work | P54, P58 | Planned |
@@ -71,19 +70,21 @@ retries, two successes and reused input files across text, JSON, API and
 [Finding A31](ARCHITECTURE.md#a31) · [Ref reader](src/bst_tools/cas/cache.py) ·
 [Explorer](src/bst_tools/cas/explore.py)
 
-- [ ] Check the identity of the refs root and each opened metadata file.
+- [x] Check the identity of the refs root and each opened metadata file.
   Reconcile the selected names and file identities before publishing
   a complete scan. Keep descriptor-relative reads and reject symlinks.
-- [ ] Mark observed additions, removals or replacements as incomplete.
+- [x] Mark observed additions, removals or replacements as incomplete.
   Keep valid rows with bounded diagnostics. Suppress comparisons and
   reject partial baselines. Document remaining races on a live cache.
-- [ ] Bound temporary state, support cancellation and leave BuildStream
+- [x] Bound temporary state, support cancellation and leave BuildStream
   storage untouched. Keep source and artifact metadata scans independent.
 
-**Exit test.** Run the [replacement case](benchmarks/cas_explore.py).
-The changed scan must give an incomplete result and CLI exit 2. A quiet
-retry must count four bytes. Cover equal-size replacements, deleted
-directories, a new ref and GC on cold and warm indexes.
+**Complete.** The [replacement case](benchmarks/cas_explore.py) reports
+three bytes with `complete=false` and four bytes on a quiet retry.
+[Explorer tests](tests/cas/test_explore.py) verify exit 2, equal-size
+replacements, deleted directories, new refs and GC on cold and warm
+indexes. [Reader tests](tests/cas/test_ref_scan.py) cover limits, symlinks,
+independent source scans, cancellation and retry.
 
 <a id="p56"></a>
 
