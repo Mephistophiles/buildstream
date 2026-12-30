@@ -107,11 +107,12 @@ def render(query, result):
                         ):
                             if change[field]:
                                 lines.append(f"    {label}   {change[field]}")
-                        if change["changed_key_examples"]:
-                            lines.append(
-                                "    Changed key prefixes   "
-                                + ", ".join(key[:12] for key in change["changed_key_examples"])
-                            )
+                        examples = change["changed_key_examples"]
+                        prefixes = [key[:12] for key in examples]
+                        if len(set(prefixes)) < len(examples):
+                            lines.extend(f"    Changed key   {key}" for key in examples)
+                        elif examples:
+                            lines.append("    Changed key prefixes   " + ", ".join(prefixes))
         if result["without_tree"]:
             lines.append(f"Refs without a selected tree   {result['without_tree']}")
         if not result["complete"]:

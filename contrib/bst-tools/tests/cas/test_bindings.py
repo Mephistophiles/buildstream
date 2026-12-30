@@ -216,3 +216,23 @@ def test_empty_inventory_counts_first_appearance(cas, tmp_path, scan):
     (change,) = scan("--compare", str(before))["comparison"]["changes"]
     assert change["state"] == "appeared" and change["added_keys"] == 1
     assert change["same_output_keys"] == 0
+
+
+def test_text_distinguishes_changed_keys_with_matching_prefixes(cas, tmp_path, database, capsys, scan):
+    from bst_tools.cas.reapi import Artifact
+
+    a, b = trees(cas)
+    keys = [f"{i:064x}" for i in (1, 2)]
+    saved = tmp_path / "before"
+    for tree in (a, b):
+        for key in keys:
+            path = ref(cas, f"p/lib/{key}", "a", tree)
+            artifact = Artifact.FromString(path.read_bytes())
+            artifact.strong_key = key
+            path.write_bytes(artifact.SerializeToString())
+        if tree == a:
+            scan("--inventory", str(saved))
+    args = ["explore", "--cas-directory", str(cas.directory), "--cas-index", str(database)]
+    assert main([*args, "--compare", str(saved)]) == 0
+    text = capsys.readouterr().out
+    assert all(f"Changed key   {key}" in text for key in keys)
