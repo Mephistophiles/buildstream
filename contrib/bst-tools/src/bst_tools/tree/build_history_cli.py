@@ -21,20 +21,22 @@ from bst_tools.core import cli
 from bst_tools.core.json_input import read_json
 
 from .build_history import validate
-from .build_log import events
+from .build_log import check_logs, events, job_evidence, successful_jobs
 from .cli_common import command
-from .context import build_context, key_evidence, require_context
+from .context import build_context, require_context
 from .model import read_snapshot, write_json
 
 
 def measurements(lines, graph=None):
-    for event in events(lines):
-        if event["action"] == "build" and event["status"] == "SUCCESS":
-            if graph is not None:
-                node = graph.nodes.get(event["element"])
-                evidence = key_evidence(node.get("key") if node else None, event["key"])
-                if evidence not in ("prefix", "full"):
-                    raise ValueError(f"{event['element']}: {evidence} key evidence for history snapshot")
+    for event, _ in successful_jobs(events(lines)):
+        if graph is not None:
+            key = graph.nodes.get(event["element"], {}).get("key")
+            evidence = job_evidence(key, event["key"])
+            if evidence not in ("prefix", "full"):
+                raise ValueError(
+                    f"{event['element']} ({event['action']}): {evidence} key evidence for history snapshot"
+                )
+        if event["action"] == "build":
             yield {field: event[field] for field in ("element", "seconds", "resolution_seconds")}
 
 
@@ -48,8 +50,6 @@ def configure(parser):
 
 
 def run(args):
-    if args.logs.count("-") > 1:
-        raise ValueError("Only one log may be read from stdin")
     if args.snapshot == "-" and "-" in args.logs:
         raise ValueError("Only one input may use stdin")
     if args.snapshot and args.output != "-" and Path(args.snapshot).resolve() == Path(args.output).resolve():
@@ -68,6 +68,7 @@ def run(args):
         if graph:
             require_context(previous["context"], data["context"], exact_plugins=True)
         rows.extend(previous["measurements"])
+    check_logs(args.logs)
     for path in args.logs:
         if path == "-":
             new = list(measurements(sys.stdin, graph))

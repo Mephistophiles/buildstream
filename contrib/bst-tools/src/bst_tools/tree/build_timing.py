@@ -17,8 +17,8 @@ import heapq
 from collections import defaultdict
 from graphlib import TopologicalSorter
 
-from .build_history import check_history
-from .build_log import paired_runs
+from .build_history import check_history, estimate
+from .build_log import ISSUES, collect_keys, job_evidence, job_record, paired_runs, successful_jobs
 from .context import ContextSeries, build_context, require_context
 from .model import snapshot_window
 from .plan import plan, requirements
@@ -161,52 +161,48 @@ def timeline(log, successful, tasks, jobs):
     }
 
 
-def _analyze(graph, log, targets, deps, cold, retry_failed, history, jobs):
-    prediction = plan(graph, targets, deps=deps, cold=cold, retry_failed=retry_failed, history=history)
-    estimate = prediction["estimate"]
-    predicted = None
-    if estimate["critical_path_seconds"] is not None:
-        _, tasks = requirements(graph, targets, deps, cold, retry_failed)
-        durations = {name: row["median_seconds"] for name, row in estimate["elements"].items()}
-        predicted = critical_path(tasks, durations)
-
-    successes = {}
+def _analyze(graph, log, targets, deps, cold, retry_failed, jobs):
+    prediction = plan(graph, targets, deps=deps, cold=cold, retry_failed=retry_failed)
+    rows, tasks = requirements(graph, targets, deps, cold, retry_failed)
+    forecast = prediction["build"], tasks if prediction["complete"] else None
+    by_name = {}
+    completed = []
     issues = []
     if log["session"] != "success":
         issues.append("Incomplete or failed session")
     for name, events in log["jobs"].items():
-        completed = [e for e in events if e["status"] == "SUCCESS"]
-        if len(completed) > 1:
-            issues.append(f"Multiple successful jobs: {name}")
-        elif completed:
-            event = completed[0]
-            key = graph.nodes.get(name, {}).get("key")
-            brief = event["key"]
-            if key and brief and not key.startswith(brief):
-                issues.append(f"Key mismatch: {name}")
-            successes[name] = event
+        jobs_for_name = [event for event, _ in successful_jobs(events)]
+        if not jobs_for_name:
+            continue
+        completed.extend(job_record(event, graph.nodes) for event in jobs_for_name)
+        by_name[name] = jobs_for_name
+        if len(jobs_for_name) > 1:
+            issues.append(f"{ISSUES['multiple']}: {name}")
 
-    pulled = {n for n, event in successes.items() if event["action"] == "pull"}
-    rows, tasks = requirements(graph, targets, deps, cold, retry_failed, pulled=pulled)
+    pulled = {n for n, events in by_name.items() if len(events) == 1 and events[0]["action"] == "pull"}
+    if pulled:
+        rows, tasks = requirements(graph, targets, deps, cold, retry_failed, pulled=pulled)
     expected = {name for name, row in rows.items() if row["action"] in ("build", "pull")}
-    for name in sorted(expected - successes.keys()):
+    for name in sorted(expected - by_name.keys()):
         issues.append(f"Missing successful job: {name}")
-    for name in sorted(successes.keys() - expected):
+    for name in sorted(by_name.keys() - expected):
         issues.append(f"Unexpected job: {name}")
     for name, row in rows.items():
         if row["action"] in ("unknown", "blocked"):
             issues.append(f"Unresolved requirement: {name}")
+    pulls = [e for e in completed if e["action"] == "pull"]
     report = {
         "session": log["session"],
         "targets": targets,
         "elapsed_seconds": log["elapsed_seconds"],
-        "predicted": predicted,
-        "missing_history": estimate["missing"],
+        "jobs": completed,
+        "predicted": None,
+        "missing_history": [],
         "observed": None,
         "prediction_error_seconds": None,
-        "builds": len(successes) - len(pulled),
-        "pulls": len(pulled),
-        "pull_job_seconds": sum(successes[n]["seconds"] for n in sorted(pulled)),
+        "builds": len(completed) - len(pulls),
+        "pulls": len(pulls),
+        "pull_job_seconds": sum(e["seconds"] for e in pulls),
         "issues": issues,
         "timeline": None,
         "timeline_unavailable": None,
@@ -214,21 +210,20 @@ def _analyze(graph, log, targets, deps, cold, retry_failed, history, jobs):
     }
     if issues:
         report["timeline_unavailable"] = "Incomplete job evidence"
-        return report, None
+        return report, None, forecast
 
+    successes = {name: events[0] for name, events in by_name.items()}
     durations = {name: event["seconds"] for name, event in successes.items()}
     observed = critical_path(tasks, durations, savings=True)
     observed["resolution_seconds"] = max((e["resolution_seconds"] for e in successes.values()), default=0)
     for row in observed["ranking"]:
         row["action"] = successes[row["element"]]["action"]
     report["observed"] = observed
-    if predicted is not None:
-        report["prediction_error_seconds"] = round(observed["seconds"] - predicted["seconds"], 6)
     try:
         report["timeline"] = timeline(log, successes, tasks, jobs)
     except ValueError as exc:
         report["timeline_unavailable"] = str(exc)
-    return report, (tasks, successes)
+    return report, (tasks, successes), forecast
 
 
 def _rerun(previous, current, previous_data, data):
@@ -259,6 +254,38 @@ def _rerun(previous, current, previous_data, data):
     }
 
 
+def _forecast(runs, forecasts, samples, keys):
+    """Resolve late collisions before training. Only earlier valid builds supply durations."""
+    previous_valid = False
+    for row, (builds, tasks) in zip(runs, forecasts):
+        drift = row["compatibility"]["status"] == "conflicting"
+        if drift:
+            samples.clear()
+        timing = estimate(builds, samples)
+        row["missing_history"] = timing["missing"]
+        if tasks is not None and not drift and not timing["missing"]:
+            durations = {name: item["median_seconds"] for name, item in timing["elements"].items()}
+            row["predicted"] = critical_path(tasks, durations)
+
+        conflicts = set()
+        for job in row["jobs"]:
+            name = job["element"]
+            evidence = job["evidence"] = job_evidence(job["key"], job["logged_key"], keys.get(name, ()), legacy=True)
+            if evidence in ISSUES:
+                conflicts.add(f"{ISSUES[evidence]}: {name}")
+        row["issues"].extend(sorted(conflicts))
+        if row["issues"]:
+            row["observed"] = row["timeline"] = row["rerun"] = None
+            row["timeline_unavailable"] = "Incomplete job evidence"
+        else:
+            if not previous_valid:
+                row["rerun"] = None
+            if row["predicted"] is not None:
+                row["prediction_error_seconds"] = round(row["observed"]["seconds"] - row["predicted"]["seconds"], 6)
+            samples.extend(job for job in row["jobs"] if job["action"] == "build")
+        previous_valid = not row["issues"]
+
+
 def analyze_runs(pairs, *, targets=(), deps="run", cold=False, retry_failed=False, jobs=None, history=None):
     """Forecast each run before contributing its successful local jobs to later forecasts."""
     if not pairs:
@@ -275,6 +302,8 @@ def analyze_runs(pairs, *, targets=(), deps="run", cold=False, retry_failed=Fals
     # snapshot must never inherit the seed's context, even for v1 seeds.
     samples = [{k: v for k, v in row.items() if k != "context"} for row in seed] if scope else seed
     runs = []
+    keys = defaultdict(set)
+    forecasts = []
     prior = None
     for snapshot, path, graph, log in paired_runs(pairs, series):
         roots = sorted(set(targets or graph.targets))
@@ -288,24 +317,21 @@ def analyze_runs(pairs, *, targets=(), deps="run", cold=False, retry_failed=Fals
             decision = pool.decision()
             drift = decision["status"] == "conflicting"
             if drift:
-                samples.clear()
                 pool = ContextSeries()
                 pool.add(graph.metadata)
-            row, data = _analyze(graph, log, roots, deps, cold, retry_failed, samples, jobs)
+            row, data, forecast = _analyze(graph, log, roots, deps, cold, retry_failed, jobs)
         except ValueError as exc:
             raise ValueError(f"{snapshot} / {path}: {exc}") from exc
         row.update(run=len(runs) + 1, snapshot=snapshot, log=path)
         row.update(context=build_context(graph.metadata), compatibility=decision)
-        if drift:
-            row["predicted"] = row["prediction_error_seconds"] = None
-        elif runs:
+        if runs and not drift:
             row["rerun"] = _rerun(runs[-1], row, prior, data)
-        if data:
-            for event in data[1].values():
-                if event["action"] == "build":
-                    samples.append(event)
+        collect_keys(keys, graph.nodes, row["jobs"])
+        # Keep only the forecast DAG, sharing it across identical consecutive plans.
+        forecasts.append(forecasts[-1] if forecasts and forecasts[-1] == forecast else forecast)
         runs.append(row)
         prior = data
+    _forecast(runs, forecasts, samples, {name: sorted(values) for name, values in keys.items()})
     return {
         "format_version": 1,
         "query": "build-timing",

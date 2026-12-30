@@ -2391,9 +2391,15 @@ includes per-element outcomes, logged key prefixes, counts and elapsed
 seconds for successful builds and pulls. The session elapsed time includes
 other work and may differ from the sum of job times.
 
+Use `actual.consistent` for CI. Each row's `successes` lists every successful
+pull and build in log order, with its own `logged_key` and `evidence`. The
+displayed `observed_key` can match even when an earlier pull conflicts.
+Inspect `issues` for `multiple`, `missing`, `ambiguous` and `mismatch`.
+Failed attempts and skipped pulls can precede a valid retry.
+
 | Group | Meaning |
 | --- | --- |
-| `matched` | A predicted local build succeeded with no detected key mismatch. |
+| `matched` | The local build action matched and no key contradicted the plan. Check the row’s `issues` for missing evidence or multiple successes. |
 | `unexpected` | A successful build was absent from the predicted build list, including apparent cache hits. |
 | `pulled` | An artifact was successfully pulled instead of built. A failed or skipped pull supplies no evidence of a hit. |
 | `skipped` | An explicit build skip, or a predicted job with no build or successful pull in a complete successful log. Absence alone does not establish a cache hit. |
@@ -2493,9 +2499,11 @@ These measurements alone cannot establish why a job waited.
 The text view shows up to ten waits, recommendations and rerun checks
 per run. JSON `query: "build-timing"` includes all rows. `--check` exits
 1 for incomplete job evidence, including a failed session, missing or
-duplicate successes, unexpected jobs and conflicting keys. Prefix
-agreement alone cannot prove identity. Incomplete runs contribute no
-timings to later forecasts. Lack of prior history or wall-clock timestamps
+multiple successes, unexpected jobs and missing or conflicting key evidence.
+A short prefix that matches multiple full keys for the same element
+anywhere in the series is ambiguous, even if a later run reveals the
+collision. Inspect `runs[].jobs` for each successful event. Incomplete
+runs contribute no timings to later forecasts. Lack of prior history or wall-clock timestamps
 alone does not fail a complete job comparison. Invalid inputs exit 2.
 
 ### Auditing cache efficiency
@@ -2572,8 +2580,9 @@ remain in activity totals but cannot establish repetitions.
 key. JSON retains every run and successful job, including the key evidence,
 duration and previous build run number where applicable. `--check` exits 1
 for repeats of either kind, builds despite a cached state, unverifiable
-successful jobs, incomplete sessions or plans, failed builds or unobserved
-predictions. Successful pulls and implicit skips alone do not fail this
+successful jobs, multiple successes for one element within a run,
+incomplete sessions or plans, failed builds or unobserved predictions.
+Successful pulls and implicit skips alone do not fail this
 check. Invalid input, reused log files and incompatible snapshots exit 2.
 
 ### Estimating rebuild time
@@ -2603,8 +2612,9 @@ bst-build-history --snapshot before.json arm.log -o arm.json
 bst-plan --snapshot before.json --build-history arm.json
 ```
 
-This writes history v2. Each successful job must match an element in the
-snapshot by full name and have a matching full key or logged prefix. A
+This writes history v2. Each successful build or pull must match an element
+in the snapshot by full name and have a matching full key or logged prefix.
+A conflicting pull rejects the input even if a later build matches. A
 prefix alone cannot establish artifact identity. The history records the
 project, explicit options, BuildStream version and strictness once. Scoped
 measurements require all four fields to match. Keys can change across builds.
@@ -2628,7 +2638,12 @@ current environment.
 `bst-build-history` accepts multiple logs or `-` for stdin. It reads successful
 scheduler build jobs in the BuildStream 2.8 default message format, including
 the job log filename. It also accepts `%{elapsed-us}` in place of `%{elapsed}`.
-Pulls, failures, skips and nested plugin activities contribute no samples.
+Each successful local build supplies one measurement. Pulls, failures,
+skips and nested plugin activities contribute no samples.
+As with `--run`, supplying the same log twice in one invocation exits 2.
+This covers hard links, symlinks and repeated stdin. Separate files with
+identical content count independently. Saved histories carry no log file
+identities, so pass only new logs to `--merge`.
 A log with no recognized jobs produces a warning and contributes zero samples.
 Check the format when a build with fresh artifacts gives this warning.
 File output is replaced atomically. Use a single writer for a shared history.

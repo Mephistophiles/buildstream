@@ -3,10 +3,9 @@
 Reviewed 2026-12-30 at [b0d6958](https://github.com/Mephistophiles/buildstream/tree/b0d6958ceebf9c5f9699afc0d174d57363249434/contrib/bst-tools).
 [Roadmap P54–P63](roadmap.md#next-stages) · [P44 audit](#architecture-review-of-bst-tools-after-p44)
 
-**Fix the scheduler check first.** A successful build can hide a conflicting
-successful pull in a passing CI check. This matters when explaining why an
-expensive package was rebuilt. A cache investigation needs both reliable
-scheduler records and a record of what was actually retained.
+**[P54](roadmap.md#p54) fixed the scheduler check.** CI now checks every
+successful job before accepting a prediction. The next step is to detect
+changes while measuring what the local cache retained.
 
 **Keep the single wheel, standalone commands and offline API.** Use a
 portable inventory to connect local measurements with offline analysis. Let
@@ -76,30 +75,28 @@ event was observed. This environment lacks the Yama scope control, so
 
 ### A30. A successful build masks other scheduler evidence
 
-**Reproduced · [P54](roadmap.md#p54).** Used the log syntax from
-[test_cache_audit.py](tests/tree/test_cache_audit.py) with a single
-buildable `app.bst`, full snapshot key `a` repeated 64 times, matching
-strict context and a successful session. Each column gives the process
-exit status. The plan columns use `--actual --check` and `--run --check`,
-respectively. History collection used `--snapshot`.
+**Resolved in [P54](roadmap.md#p54).** The [regression matrix](tests/tree/test_scheduler.py)
+uses one buildable `app.bst`, full snapshot key A, matching strict context
+and a successful session. The table shows exit codes before and after the
+fix. Both plan modes and cache audit use `--check`. History uses `--snapshot`.
 
-| Scheduler events | Plan actual check | Plan run check | Cache audit check | History |
+| Scheduler events | Plan actual | Plan run | Cache audit | History |
 | --- | ---: | ---: | ---: | ---: |
 | Matching build | 0 | 0 | 0 | 0 |
-| Pull of key B, then build of A | 0 | 1 | 1 | 0 |
-| Build with `????????` key | 0 | 1 | 1 | 2 |
-| Build with blank key | 0 | 0 | 1 | 2 |
+| Pull of key B, then build of A | 0 → 1 | 1 | 1 | 0 → 2 |
+| Build with `????????` key | 0 → 1 | 1 | 1 | 2 |
+| Build with blank key | 0 → 1 | 0 → 1 | 1 | 2 |
 | Skipped pull followed by matching build | 0 | 0 | 0 | 0 |
+| Two matching builds | 1 | 1 | 1 | 0 |
 
-[compare_log](src/bst_tools/tree/build_log.py) chooses the last successful
-build and checks only that event's key. Its consistency test counts builds.
-[Timing](src/bst_tools/tree/build_timing.py) detects multiple successes
-but can then report the same job as missing. [Cache audit](src/bst_tools/tree/cache_analysis.py)
-classifies each success, including later prefix collisions. [History](src/bst_tools/tree/build_history_cli.py)
-intentionally samples only successful builds. Passing a log and a hard
-link to that log produced two history samples. Paired runs rejected the
-duplicate. Share event classification and input identity while keeping each
-command's documented selection policy.
+[The shared reader](src/bst_tools/tree/build_log.py) checks all successes
+and rejects duplicate input logs by file identity. Plan comparison retains
+the last successful build for display. Timing and cache audit resolve
+prefix collisions across the selected series. Timing excludes incomplete
+runs before forecasting. Cache audit keeps each observation for repeat
+analysis. History checks scoped keys and preserves each successful local
+build, including repeated measurements in distinct files. Merged history
+contains no source file identities.
 
 ### Reproducing the CAS measurements
 

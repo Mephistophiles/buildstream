@@ -13,33 +13,14 @@
 #
 """Analyze saved pre-build snapshots and logs across a series of runs."""
 
-import re
-from bisect import bisect_left
 from collections import Counter, defaultdict
 
-from .build_log import compare_log, paired_runs
-from .context import ContextSeries, build_context, key_evidence
+from .build_log import collect_keys, compare_log, full_key, job_evidence, job_record, paired_runs, successful_jobs
+from .context import ContextSeries, build_context
 from .explain import build_inputs
 from .json_values import same_value
 from .model import DETAIL_FIELDS, snapshot_window
 from .plan import plan
-
-
-def _full(key):
-    return bool(key and re.fullmatch("[0-9a-f]{64}", key))
-
-
-def _identity(job, keys):
-    """Treat short log keys as supporting evidence only, even when unique in this series."""
-    key, logged = job["key"], job["logged_key"]
-    evidence = key_evidence(key, logged)
-    if evidence != "prefix":
-        return evidence
-    matches = keys[job["element"]]
-    next_index = bisect_left(matches, logged) + 1
-    if next_index < len(matches) and matches[next_index].startswith(logged):
-        return "ambiguous"
-    return "prefix"
 
 
 def _transition(previous, current, name):
@@ -48,7 +29,7 @@ def _transition(previous, current, name):
     if previous is None or name not in previous.nodes:
         return "first_seen"
     old, new = previous.nodes[name]["key"], current.nodes[name]["key"]
-    if not _full(old) or not _full(new):
+    if not full_key(old) or not full_key(new):
         return "unresolved"
     return "changed" if old != new else "unchanged"
 
@@ -102,6 +83,7 @@ def _observe(graph, previous, log, deps, explain):
             counts["planned_" + field] = len(prediction[field])
     for field in ("failed", "skipped", "unobserved"):
         counts[field] = len(actual[field])
+    counts["multiple_successes"] = sum("multiple" in row["issues"] for row in actual["elements"].values())
     if explain:
         detail = _explanation(previous, graph, explain)
         if prediction is not None:
@@ -110,28 +92,17 @@ def _observe(graph, previous, log, deps, explain):
         detail["events"] = log["jobs"].get(explain, [])
         result["explanation"] = detail
     for name, events in sorted(log["jobs"].items()):
-        pull_status = None
-        for event in events:
-            action, status = event["action"], event["status"]
-            if action == "pull":
-                pull_status = status
-            if status != "SUCCESS":
-                continue
+        for event, prior_pull in successful_jobs(events):
             result["jobs"].append(
                 {
-                    "element": name,
-                    "action": action,
-                    "key": graph.nodes.get(name, {}).get("key"),
-                    "logged_key": event["key"],
-                    "seconds": event["seconds"],
-                    "resolution_seconds": event["resolution_seconds"],
+                    **job_record(event, graph.nodes),
                     "state": (graph.cache_state or {}).get(name),
                     "previous_state": (previous.cache_state or {}).get(name) if previous is not None else None,
                     "prediction": prediction["elements"].get(name, {}).get("action")
                     if prediction is not None
                     else None,
                     "transition": _transition(previous, graph, name),
-                    "prior_pull_status": pull_status if action == "build" else None,
+                    "prior_pull_status": prior_pull,
                 }
             )
     return result
@@ -149,12 +120,7 @@ def _collect(pairs, deps, explain):
             raise ValueError(f"{snapshot} / {path}: {exc}") from exc
         run.update(snapshot=snapshot, log=path, context=build_context(graph.metadata), compatibility=series.decision())
         runs.append(run)
-        for name, node in graph.nodes.items():
-            if _full(node["key"]):
-                keys[name].add(node["key"])
-        for job in run["jobs"]:
-            if _full(job["logged_key"]):
-                keys[job["element"]].add(job["logged_key"])
+        collect_keys(keys, graph.nodes, run["jobs"])
         previous = graph
     if explain and all(
         run["explanation"]["transition"] == "absent" and not run["explanation"]["events"] for run in runs
@@ -219,7 +185,7 @@ def _classify(runs, keys):
             action = job["action"]
             counts[action + "s"] += 1
             counts[action + "_seconds"] += job["seconds"]
-            evidence = job["evidence"] = _identity(job, keys)
+            evidence = job["evidence"] = job_evidence(job["key"], job["logged_key"], keys.get(job["element"], ()))
             if evidence not in ("full", "prefix"):
                 counts[evidence] += 1
             elif action == "pull":
@@ -281,6 +247,7 @@ def audit(pairs, *, days=None, deps="run", explain=None, limit=10):
             "repeats",
             "built_despite_cached",
             "incomplete_sessions",
+            "multiple_successes",
             "missing",
             "mismatch",
             "ambiguous",

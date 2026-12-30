@@ -2071,6 +2071,15 @@
         "via": {"type": "string"}
       }
     },
+    "schedulerSuccess": {
+      "type": "object",
+      "required": ["action", "logged_key", "evidence"],
+      "properties": {
+        "action": {"enum": ["build", "pull"]},
+        "logged_key": {"type": "string"},
+        "evidence": {"enum": ["full", "prefix", "ambiguous", "missing", "mismatch", "name_only"]}
+      }
+    },
     "actualJob": {
       "type": "object",
       "required": [
@@ -2088,6 +2097,12 @@
         "outcome": {"enum": ["matched", "unexpected", "key_mismatch", "pulled", "failed", "skipped", "unobserved"]},
         "predicted": {"type": "string"},
         "key_mismatch": {"type": "boolean"},
+        "successes": {"type": "array", "items": {"$ref": "#/$defs/schedulerSuccess"}},
+        "issues": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {"enum": ["multiple", "missing", "mismatch", "ambiguous"]}
+        },
         "observed_key": {"type": ["string", "null"]},
         "build_count": {"type": "integer", "minimum": 0},
         "build_seconds": {"$ref": "#/$defs/seconds"},
@@ -2289,6 +2304,18 @@
         "builds": {"type": "integer", "minimum": 0},
         "pulls": {"type": "integer", "minimum": 0},
         "pull_job_seconds": {"type": "number"},
+        "jobs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/schedulerSuccess",
+            "required": ["element", "key", "seconds"],
+            "properties": {
+              "element": {"type": "string"},
+              "key": {"type": ["string", "null"]},
+              "seconds": {"type": "number", "minimum": 0}
+            }
+          }
+        },
         "issues": {"type": "array", "items": {"type": "string"}},
         "timeline": {"anyOf": [{"$ref": "#/$defs/timeline"}, {"type": "null"}]},
         "timeline_unavailable": {"type": ["string", "null"]},

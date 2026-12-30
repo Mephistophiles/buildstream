@@ -15,9 +15,6 @@ import copy
 import sys
 
 import pytest
-from .test_cache_audit import A, B, job, pair
-from .test_diff_tui import pair as graphs
-from .test_review import detail
 from textual.widgets import Input, RichLog, Select
 
 from bst_tools.tree.review import main
@@ -25,6 +22,10 @@ from bst_tools.tree.review_analysis import ReviewSeries, cache_rows, compare_pla
 from bst_tools.tree.review_cache import CacheScreen
 from bst_tools.tree.review_plans import PlanScreen
 from bst_tools.tree.review_tui import ReviewApp
+
+from .test_cache_audit import A, B, job, pair
+from .test_diff_tui import pair as graphs
+from .test_review import detail
 
 TOOL = "tool[1].bst"
 
@@ -198,3 +199,21 @@ async def test_series_changes_root_and_reloads_the_right_log(tmp_path, monkeypat
         await pilot.press("p")
         await pilot.pause()
         assert app.screen.observed[TOOL]["outcome"] == "matched"
+
+
+async def test_plan_displays_both_successes_when_last_key_matches(tmp_path):
+    from bst_tools.tree.build_log import read_log
+
+    old, new = graphs()
+    for graph in (old, new):
+        graph.cache_state = dict.fromkeys(graph.nodes, "buildable")
+    _, log = pair(tmp_path, 1, new, job(TOOL, A, action="pull") + job(TOOL, B))
+    app = ReviewApp(old, new, build_log=read_log(log))
+    async with app.run_test(size=(140, 36)) as pilot:
+        await pilot.press("p", "/", "t", "o", "o", "l", "escape")
+        await pilot.pause()
+        assert app.screen.selected() == TOOL
+        assert app.screen.cells(0)[2] == "Key mismatch"
+        text = " ".join(detail(app).split())
+        assert "Multiple successful jobs" in text
+        assert f"pull · {A} · mismatch" in text and f"build · {B} · full" in text

@@ -59,6 +59,10 @@ class ReviewSeries:
         old = read_snapshot(paths[0])
         new = read_snapshot(paths[1]) if paths[1] != paths[0] else old
         log = read_log(paths[2])
+        # Preserve collisions found outside the two snapshots selected for review.
+        log["ambiguous"] = {
+            (job["element"], job["logged_key"]) for job in last["jobs"] if job["evidence"] == "ambiguous"
+        }
         self.check((*paths, first["log"]))
         labels = (f"#{before} {Path(paths[0]).name}", f"#{after} {Path(paths[1]).name}")
         return old, new, log, labels
@@ -93,11 +97,7 @@ def plan_rows(reports, actual):
     before, after = [report["elements"] if report else {} for report in reports]
     observed = actual["elements"] if actual else {}
     names = before.keys() | after.keys() | observed.keys()
-    discrepancies = {
-        name
-        for name, row in observed.items()
-        if row["outcome"] != "matched" or row["key_mismatch"] or row["build_count"] > 1
-    }
+    discrepancies = {name for name, row in observed.items() if row["outcome"] != "matched" or row["issues"]}
     changed = {name for name in names if before.get(name) != after.get(name)}
     return sorted(names, key=lambda n: (n not in discrepancies, n not in changed, n)), changed | discrepancies
 

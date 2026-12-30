@@ -10,16 +10,16 @@ of the offline work below.
 
 ## Priorities after the P53 audit
 
-**Start with [P54](#p54).** A CI check can pass despite conflicting
-scheduler records. Then make the local CAS explorer useful for a recurring
-question on a shared worker. When a large toolchain changes often, how many
-new bytes arrive, which other keys disappear and how much local work
-recurs afterwards?
+**Next is [P55](#p55).** Detect changes to local CAS refs while the
+explorer is scanning them. Stable observations are the first step towards
+answering a recurring question on a shared worker. When a large toolchain
+changes often, how many new bytes arrive, which other keys disappear and
+how much local work recurs afterwards?
 
 | Phase | Deliverable | Depends on | Status |
 | --- | --- | --- | --- |
-| [P54](#p54) | Detect conflicting scheduler evidence in CI | P50 | Next |
-| [P55](#p55) | Detect changes during a cache scan | P46 | Planned |
+| [P54](#p54) | Detect conflicting scheduler evidence in CI | P50 | Complete |
+| [P55](#p55) | Detect changes during a cache scan | P46 | Next |
 | [P56](#p56) | Retain key-to-tree identity and report content changes | P55 | Planned |
 | [P57](#p57) | Reduce redundant CAS file checks | P55 | Planned |
 | [P58](#p58) | Rank cache turnover over ordered observations | P56 | Planned |
@@ -42,25 +42,27 @@ what can be run today.
 [Finding A30](ARCHITECTURE.md#a30) · [Log reader](src/bst_tools/tree/build_log.py) ·
 [Key evidence](src/bst_tools/tree/context.py)
 
-- [ ] Give plan comparison, timing, cache audit and scoped history a
+- [x] Give plan comparison, timing, cache audit and scoped history a
   common classification of successful jobs, failed attempts, skipped pulls
   and key evidence. Preserve the role of each command. A pull contributes
   no local build timing sample.
-- [ ] Check every successful event before selecting a displayed outcome.
+- [x] Check every successful event before selecting a displayed outcome.
   A matching final build cannot clear a contradictory pull. Separate
   multiple successes from missing jobs. Keep missing, prefix, ambiguous,
   mismatch and full evidence distinct. Preserve name-only replay of old
   plans with no expected key.
-- [ ] Share duplicate-log detection for repeated input arguments, including
+- [x] Share duplicate-log detection for repeated input arguments, including
   hard links and stdin. Preserve legitimate retries and distinct logs.
   Keep history merges compatible without claiming cross-file deduplication
   when original log identities are unavailable.
 
-**Exit test.** Replay the A30 matrix against saved plans and snapshots.
+**Complete.** [The A30 regression tests](tests/tree/test_scheduler.py)
+replay saved plans and snapshots across all four commands.
 A conflicting successful pull followed by a matching build gives exit 1
 with `--actual --check`. A skipped pull followed by a matching build
-passes. Test missing keys, short prefixes, late collisions, failed retries,
-two successes and reused input files. Check text, JSON, API and review.
+passes. Tests cover missing keys, short prefixes, late collisions, failed
+retries, two successes and reused input files across text, JSON, API and
+[interactive review](tests/tree/test_review_cache.py).
 
 <a id="p55"></a>
 

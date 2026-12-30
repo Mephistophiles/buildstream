@@ -375,6 +375,14 @@ For commands with `--check`, omit the flag for an informational report.
   pool including any seed. A conflict starts a fresh pool at that run.
   Cache observations and actual job durations remain independent of
   forecast confidence.
+- `bst-plan --actual` keeps the displayed outcome and adds per-element
+  `successes` and `issues`. Read `actual.consistent` for the whole decision.
+  A `key_mismatch` may refer to a success before the displayed job.
+  Timing reports add `runs[].jobs`. Each success records its action,
+  logged key and evidence (`full`, `prefix`, `ambiguous`, `missing`,
+  `mismatch` or `name_only` for a plan without an expected key).
+  Cache audit counts elements with multiple successes per run under
+  `multiple_successes`. It retains each job for repeat analysis.
 - `bst-plan --run` can have an observed path but no prediction or timeline.
   Read `missing_history`, `issues` and `timeline_unavailable`. Cache
   availability is a fraction from 0 to 1, or null without eligible entries.

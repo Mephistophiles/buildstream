@@ -13,7 +13,7 @@
 #
 """Text output shared by planning, impact and rebuild commands."""
 
-from .build_log import LABELS
+from .build_log import ISSUES, LABELS, describe_success
 from .context import describe_context
 
 
@@ -67,7 +67,8 @@ def render(report):
 
 
 def render_actual(actual):
-    lines = [f"Observed build ({actual['session']})   {len(actual['matched'])} as planned"]
+    clean = sum(not actual["elements"][name]["issues"] for name in actual["matched"])
+    lines = [f"Observed build ({actual['session']})   {clean} as planned"]
     if not actual["plan_complete"]:
         lines.append("The prediction was incomplete. Some jobs could not be classified in advance.")
     if actual["elapsed_seconds"] is not None:
@@ -76,8 +77,11 @@ def render_actual(actual):
         if group != "matched":
             lines.extend(f"  {label:<18} {name}" for name in actual[group])
     for name, row in actual["elements"].items():
-        if row["build_count"] > 1:
-            lines.append(f"  Built {row['build_count']} times   {name}")
+        for issue in row["issues"]:
+            if issue != "mismatch":  # Already listed in the key_mismatch group.
+                lines.append(f"  {ISSUES[issue]:<18} {name}")
+        if row["issues"]:
+            lines.extend("    " + describe_success(job) for job in row["successes"])
     if actual["session"] != "success":
         lines.append("Incomplete build evidence. Missing jobs cannot be inferred as skipped.")
     return "\n".join(lines)

@@ -22,8 +22,8 @@ from textual.binding import Binding
 from textual.screen import Screen
 from textual.widgets import DataTable, Footer, Input, RichLog, Static
 
+from .build_log import ISSUES, LABELS, describe_success
 from .context import describe_context
-from .build_log import LABELS
 from .result_table import ResultTable, compact_name
 from .review_analysis import compare_plans, covering_root, plan_rows
 
@@ -128,7 +128,7 @@ class PlanScreen(Screen):
         row = self.observed.get(name)
         label = "—"
         if row:
-            label = "Key mismatch" if row["key_mismatch"] else LABELS[row["outcome"]]
+            label = next((title for issue, title in ISSUES.items() if issue in row["issues"]), LABELS[row["outcome"]])
         return *actions, label, compact_name(name, self.app.size.width - 47)
 
     def selected(self):
@@ -155,15 +155,18 @@ class PlanScreen(Screen):
             log.write(Text(f"{label}   {row['action']} [{row['state'] or 'unobserved'}] · {reason}{duration}"))
         row = self.observed.get(name)
         if row:
-            text = "Observed   " + LABELS[row["outcome"]]
-            if row["observed_key"]:
+            labels = [ISSUES[issue] for issue in row["issues"]]
+            if row["outcome"] not in ("matched", "key_mismatch") or not labels:
+                labels.insert(0, LABELS[row["outcome"]])
+            text = "Observed   " + " · ".join(labels)
+            if row["observed_key"] and not row["successes"]:
                 text += " · " + row["observed_key"]
-            if row["key_mismatch"] and row["outcome"] != "key_mismatch":
-                text += " · key mismatch"
             for kind in ("build", "pull"):
                 if row[kind + "_count"]:
                     text += f" · {row[kind + '_count']} {kind} ({row[kind + '_seconds']:g}s)"
             log.write(Text(text))
+            for job in row["successes"]:
+                log.write(Text("  " + describe_success(job)))
         log.scroll_home(animate=False)
 
     def check_action(self, action, parameters):
