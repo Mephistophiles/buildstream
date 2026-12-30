@@ -72,6 +72,12 @@ needs one load. An unavailable recorder is marked skipped. External
 plugin inventories are unknown. A successful load tests this target
 and these options only.
 
+When a build exits before its first recorded attempt, check the original
+stderr. With hints enabled, `bst-trace` prints its recorder Python and a
+`bst-doctor --probe-project` command for the first target. Repeat any
+project options yourself. Replay cannot identify the original interpreter.
+The journal omits the interpreter path, raw errors and option values.
+
 If the external CLI loads the target but the recorder reports a missing
 distribution, check the plugin package and compatible version in the
 project's pip origin. Add the approved pin to your profile, preview it,

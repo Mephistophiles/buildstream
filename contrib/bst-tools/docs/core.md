@@ -38,7 +38,7 @@ The [installer](../install_suite.py) takes an exclusive lock in
 on the same filesystem. Avoid concurrent manual pipx operations.
 The candidate uses its own pipx home and private command directory.
 Plugin-only changes start from a copy of the active environment.
-The installer runs `pip check`, compares entry points with pipx metadata,
+The installer runs `pipx runpip bst-tools check`, compares entry points with pipx metadata,
 executes every tool's `--help` and checks selected plugins and the private
 tracer. It then rewrites candidate script paths and pipx metadata for the
 final location. The old directory stays available for recovery until the
@@ -126,7 +126,7 @@ Use one exact `distribution==version` per line. Blank lines and `#`
 comments are allowed. Each UTF-8 file is limited to 64 KiB. Constraints
 can also specify ranges such as `requests>=2.32,<3`. Use a single line
 per normalized name. URLs, extras, markers, nested files and pip options
-are rejected. Put index configuration in your trusted pip settings.
+are rejected. Use trusted index settings for your pipx backend.
 
 | Installation | What to select |
 | --- | --- |
@@ -136,15 +136,23 @@ are rejected. Put index configuration in your trusted pip settings.
 | Fresh `--no-trace` | Manage plugins with the external engine. To use profiles, install the suite with `--force --trace --plugins FILE`. |
 | YAML history | `--provenance` separately installs its own runtime. Manage [additional history plugins](../README.md#configuration-provenance) in that runtime. Profiles affect only bst-tools. |
 
-The preview asks pip to resolve the requested set together with the
-recorder pin before pipx changes the environment. Fresh installations
-and suite updates resolve the checkout in a temporary venv. Plugin-only
-updates resolve against the installed tools. Use a Python with venv and
-pip supporting `install --dry-run --report`. Resolution may download
-packages and run build backends, so use trusted inputs even for previews.
-A preview covers Python dependencies. Native tracer preparation and
-provenance installation are separate. Applying the profile resolves it
-again, constrains pipx to the resulting versions and runs `pip check`.
+The preview checks the pins and constraints together with the suite,
+its selected extras and the pinned recorder. Plugin-only updates work on
+a disposable copy of the installed environment. Fresh installs and
+`--force` resolve the chosen suite in an empty environment. The installer
+reads the existing pipx backend for updates and the pipx default for new
+environments. It uses the native uv JSON dry run when available. For pip
+it checks support for `install --dry-run --report`. Older uv versions can
+use a temporary venv with pip supporting `--python` for the preview.
+This fallback requires Python with venv and ensurepip. No system pip or
+pip injection into the uv recorder is required.
+
+Resolution may download packages and run build backends. Use trusted
+inputs even for previews. Pass the same `--wheelhouse DIR` to preview
+and apply for offline operation. Applying resolves again, constrains
+pipx to the selected versions and verifies the installed candidate before
+switching any commands. A preview covers Python dependencies only.
+Native tracer preparation and provenance installation are separate.
 See [updates and recovery](#updates-and-recovery) for interrupted publication.
 
 Next, [check a trusted target](doctor.md#check-a-project) to compare

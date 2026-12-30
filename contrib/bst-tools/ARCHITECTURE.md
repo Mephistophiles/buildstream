@@ -122,17 +122,13 @@ uv without an importable pip returned 1 with `No module named pip`.
 The failure occurred before publication. The key difference to test is
 whether the selected environment supplies pip. Versions alone cannot tell us.
 
-[Plugin resolution](install_plugins.py) creates a resolver for a suite
-install but invokes the installed interpreter's `-m pip` for a plugin-only
-preview. Preserve its knowledge of installed dependencies when isolating
-the resolver. Also check the backend used for the eventual candidate
-installation. A successful dry run alone cannot certify the update.
-
-[Doctor](src/bst_tools/tree/doctor_project.py) can identify a missing
-distribution during a project probe. [Trace hints](src/bst_tools/tree/hints.py)
-give a generic startup message when there are zero attempts. Point to
-the recorder's project probe before suggesting more tracing. A plugin
-in a separate PATH installation may be invisible to the recorder.
+**P47 follow-up.** [Plugin resolution](install_plugins.py) now runs on
+a disposable copy for plugin updates. The [installer](install_suite.py)
+selects the pipx backend and [checks the staged versions](verify_install.py)
+before publication. The [plugin fixture](tests/core/pipx_plugins.sh)
+exercises pip and pip-free uv environments. On a startup failure without
+attempts, [trace hints](src/bst_tools/tree/hints.py) identify the recorder
+interpreter and suggest a [project probe](docs/doctor.md#check-a-project).
 
 <a id="a24"></a>
 

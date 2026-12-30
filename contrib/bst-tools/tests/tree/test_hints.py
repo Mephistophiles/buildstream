@@ -71,6 +71,39 @@ def test_terminal_defaults_and_opt_out(monkeypatch, capsys):
     assert trace_cli.main([*args, "--error-lines", "30"]) == 2
 
 
+def test_startup_failure_points_to_recorder(monkeypatch, tmp_path, capfd):
+    path = tmp_path / "failed.jsonl"
+    project = str(tmp_path / "a project")
+    target = "toolchain.bst:llvm/runtimes.bst"
+    monkeypatch.setattr(trace_cli, "version", lambda _: trace_cli.LIVE_BST_VERSION)
+    monkeypatch.setattr(trace_cli, "project_name", lambda _: "demo")
+    monkeypatch.setattr(trace_cli, "plugin_digest", lambda: "a" * 64)
+    monkeypatch.setattr(sys, "platform", "linux")
+    popen = subprocess.Popen
+
+    def startup_error(argv, **kwargs):
+        worker = "import sys; print('original plugin error', file=sys.stderr); sys.exit(255)"
+        return popen([sys.executable, "-I", "-c", worker], **kwargs)
+
+    monkeypatch.setattr(subprocess, "Popen", startup_error)
+    options = ["--hints", "always", "--json"]
+    assert trace_cli.main(["-o", str(path), *options, "-C", project, "--option", "token", "PRIVATE", target]) == 255
+    result = capfd.readouterr()
+    assert json.loads(result.out)["attempts"] == []
+    assert "original plugin error" in result.err and sys.executable in result.err
+    assert "PRIVATE" not in result.err
+    assert commands(result.err) == [
+        ["bst-doctor", "-C", project, "--probe-project", target, "--check"],
+        ["bst-trace", "--replay", str(path), "--json"],
+    ]
+    for private in ("PRIVATE", "original plugin error", project, sys.executable):
+        assert private not in path.read_text()
+    assert trace_cli.main(["--replay", str(path), *options]) == 0
+    replay = capfd.readouterr()
+    assert commands(replay.err) == [["bst-doctor", "--probe-project", target, "--check"]]
+    assert sys.executable not in replay.err
+
+
 def test_new_recording_and_build_failure(monkeypatch, tmp_path, capsys):
     path = tmp_path / "failed.jsonl"
     project = str(tmp_path / "a project")

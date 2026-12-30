@@ -61,6 +61,32 @@ jobs:
           name: bst-tools-strace-${{ runner.arch }}
           path: ${{ runner.temp }}/wheels/*.whl
           if-no-files-found: error
+  pipx-uv-plugins:
+    runs-on: ubuntu-latest
+    env:
+      PIPX_DEFAULT_BACKEND: uv
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install a pip-free recorder with uv
+        run: |
+          python -m pip install 'pipx==1.22.0' 'uv==0.13.15'
+          echo "PIPX_HOME=$RUNNER_TEMP/uv-home" >> "$GITHUB_ENV"
+          echo "PIPX_BIN_DIR=$RUNNER_TEMP/uv-bin" >> "$GITHUB_ENV"
+          echo "TMPDIR=$RUNNER_TEMP" >> "$GITHUB_ENV"
+      - name: Load the fixture in the recorder and compare an unrelated installation
+        run: |
+          ./contrib/install-bst-tools.sh --headless --system-strace
+          bash contrib/bst-tools/tests/core/pipx_plugins.sh
+      - name: Verify offline preview, failure recovery and publication
+        run: |
+          house="$RUNNER_TEMP/house"
+          python -m pip wheel --wheel-dir "$house" \
+            './contrib/bst-tools[cas,elf,trace]' ./contrib/bst-tools/tests/core/plugin_fixture
+          sudo unshare --net -- sudo -u "$(id -un)" env PATH="$PATH" TMPDIR="$RUNNER_TEMP" \
+            PIPX_DEFAULT_BACKEND=uv bash contrib/bst-tools/tests/core/pipx_recovery.sh "$house"
   pipx-install:
     runs-on: ubuntu-latest
     steps:

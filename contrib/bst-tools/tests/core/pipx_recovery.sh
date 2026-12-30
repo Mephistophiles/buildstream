@@ -22,6 +22,13 @@ if [[ $1 == "${FAIL_AT:-}" && $* != *bst_tools_strace* ]]; then
     echo "$1" > "$(dirname "$0")/failed"
     exit 47
 fi
+if [[ ${FAIL_AT:-} == drift && $1 == runpip ]]; then
+    "$REAL_PIPX" "$@" || exit 1
+    # Simulate a compatible but unplanned version after the backend check.
+    [[ $PIPX_HOME == */.bst-tools-installer/stage ]] || exit 1
+    sed -i 's/^Version: .*/Version: 0.99/' "$PIPX_HOME"/venvs/bst-tools/lib/python*/site-packages/pyelftools-*.dist-info/METADATA
+    exit $?
+fi
 exec "$REAL_PIPX" "$@"
 EOF
 chmod +x "$PIPX_BIN_DIR/pipx"
@@ -40,12 +47,19 @@ verify_active() {
 }
 verify_active
 cp "$suite/pipx_metadata.json" "$root/before"
+"$script" --plugins "$root/pins" --wheelhouse "$house" --dry-run
+cmp "$root/before" "$suite/pipx_metadata.json"
+verify_active
 for failure in inject runpip; do
     if FAIL_AT=$failure "$script" --plugins "$root/pins" --wheelhouse "$house"; then exit 1; fi
     test "$(cat "$PIPX_BIN_DIR/failed")" = "$failure"
     cmp "$root/before" "$suite/pipx_metadata.json"
     verify_active
 done
+if FAIL_AT=drift "$script" --plugins "$root/pins" --wheelhouse "$house" > "$root/drift" 2>&1; then exit 1; fi
+grep -q 'Candidate differs from resolution for pyelftools' "$root/drift" || { cat "$root/drift"; exit 1; }
+cmp "$root/before" "$suite/pipx_metadata.json"
+verify_active
 bad="$root/bst_tools_strace-6.13-py3-none-linux_x86_64.whl"
 echo broken > "$bad"
 if BST_TOOLS_STRACE_WHEEL="$bad" BST_TOOLS_STRACE_SHA256=$(printf '%064d' 0) \
@@ -62,7 +76,7 @@ fi
 verify_active
 "$suite/bin/python" -I -c 'from bst_tools.tree.trace_host import bundled_strace; assert bundled_strace() is None'
 # Fail the separate history installation without touching the committed suite.
-if PIP_NO_INDEX=1 PIP_CONFIG_FILE=/dev/null PIP_FIND_LINKS="$root/empty" \
+if UV_OFFLINE=1 UV_NO_INDEX=1 UV_FIND_LINKS="$root/empty" PIP_NO_INDEX=1 PIP_CONFIG_FILE=/dev/null PIP_FIND_LINKS="$root/empty" \
     "$script" --provenance > "$root/provenance.log" 2>&1; then exit 1; fi
 grep -q 'Suite is active' "$root/provenance.log"
 "$script" --recover

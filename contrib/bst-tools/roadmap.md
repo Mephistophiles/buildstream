@@ -4,23 +4,24 @@
 [498cf88](https://github.com/Mephistophiles/buildstream/tree/498cf8822b4b2f4fa01a4be00b88cb43a30be0f4/contrib/bst-tools).
 P25–P44 are complete. [P45](#p45) adds the Linux tracing preflight.
 Worker acceptance at scope 2 is open. [P46](#p46) protects both SQLite
-indexes. [P47](#p47) is next.
+indexes. [P47](#p47) adds plugin profiles for pip-free recorders.
+[P48](#p48) is next.
 
 <a id="next-stages"></a>
 
 ## Priorities after the P44 audit
 
-P45 and P46 cover tracing permission and index ownership. Next resolve
-plugin installation in pipx and make it easier to follow an observation
-from a sandbox path to a provider and evaluate the evidence in CI. The final three
-stages address measured costs in trace, release and graph queries.
+P45–P47 cover tracing permissions, index ownership and pipx plugin
+installation. Next, follow observations from sandbox paths to providers
+and evaluate the evidence in CI. The final three stages address measured
+costs in trace, release and graph queries.
 
 | Phase | Outcome | Depends on | Status |
 | --- | --- | --- | --- |
 | [P45](#p45) | Check Linux tracing permissions before project commands run | P39, P40 | Worker acceptance |
 | [P46](#p46) | Reject foreign SQLite files before a CAS write | Existing CAS and SBOM indexes | Complete |
-| [P47](#p47) | Install project plugins when the pipx environment lacks pip | P40, P41 | Next |
-| [P48](#p48) | Explain ambiguous file ownership after a trace | P39 | Planned |
+| [P47](#p47) | Install project plugins when the pipx environment lacks pip | P40, P41 | Complete |
+| [P48](#p48) | Explain ambiguous file ownership after a trace | P39 | Next |
 | [P49](#p49) | Distinguish gaps that can hide dependency use | P39, P48 | Planned |
 | [P50](#p50) | Preserve plugin context across timing and cache comparisons | P39, P40 | Planned |
 | [P51](#p51) | Bound retained event detail for dependency decisions | P49 | Planned |
@@ -122,14 +123,14 @@ schema, journal mode and contents. Verify the reciprocal rejection by
 
 [Finding A23](ARCHITECTURE.md#a23) · [Profile guide](docs/core.md#project-plugin-profiles)
 
-- [ ] Detect the installer backend and resolver capabilities. Resolve the
+- [x] Detect the installer backend and resolver capabilities. Resolve the
   requested pins against the installed suite, selected extras, constraints
   and recorder version even when the tools interpreter lacks pip.
-- [ ] Keep preview, candidate verification and publication separate. Use
+- [x] Keep preview, candidate verification and publication separate. Use
   the verified resolution for installation, including a local wheelhouse.
   Leave system Python, other pipx environments and live links unchanged
   during preview or failure. Keep project plugin selection explicit.
-- [ ] On a startup failure with zero attempts, suggest a targeted
+- [x] On a startup failure with zero attempts, suggest a targeted
   `bst-doctor --probe-project` check. Show which interpreter needs the
   plugin. Preserve the original error without copying raw logs into a journal.
 
@@ -138,6 +139,8 @@ with the [plugin fixture](tests/core/pipx_plugins.sh). Preview and apply
 one compatible profile, load the target in the recorder, then try an
 incompatible profile and an interrupted update. Verify offline recovery,
 unchanged unrelated installations and no global pip requirement.
+The [recovery fixture](tests/core/pipx_recovery.sh) also checks that
+a version mismatch after the backend dependency check prevents publication.
 
 <a id="p48"></a>
 

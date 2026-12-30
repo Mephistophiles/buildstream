@@ -16,7 +16,7 @@
 import json
 import subprocess
 import sys
-from importlib.metadata import distribution
+from importlib.metadata import PackageNotFoundError, distribution, version
 from pathlib import Path
 
 
@@ -28,6 +28,15 @@ def check_plugin(name, status, detail, *args):
 def verify(selected, private):
     root = Path(sys.prefix)
     data = json.loads((root / "pipx_metadata.json").read_text())
+    if selected.stat().st_size:
+        resolved = json.loads(selected.with_name("resolved.json").read_text())
+        for name, expected in resolved.items():
+            try:
+                actual = version(name)
+            except PackageNotFoundError:
+                raise SystemExit(f"Candidate is missing {name}=={expected}") from None
+            if actual != expected:
+                raise SystemExit(f"Candidate differs from resolution for {name}: expected {expected}, got {actual}")
     names = data["main_package"]["apps"]
     actual = [ep.name for ep in distribution("bst-tools").entry_points if ep.group == "console_scripts"]
     if sorted(names) != sorted(actual) or "bst-print" not in names:

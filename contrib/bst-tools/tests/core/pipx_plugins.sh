@@ -13,6 +13,7 @@ sed -i 's/version = "1.0"/version = "2.0"/; s/BuildStream>=2.8/BuildStream<2.8/'
 python -m pip wheel --no-deps -w "$root/wheels" "$root/plugin"
 PIPX_HOME="$root/other" PIPX_BIN_DIR="$root/external" pipx install 'BuildStream==2.8.2'
 export PIP_FIND_LINKS="$root/wheels" PIP_NO_INDEX=1 BST_TOOLS_BST=private
+export UV_FIND_LINKS="$root/wheels" UV_NO_INDEX=1 UV_OFFLINE=1
 mkdir -p "$root/project/elements"
 cat > "$root/project/project.conf" <<'EOF'
 name: profilefixture
@@ -29,6 +30,7 @@ echo 'bst-demo-fixture==1.0' > "$root/pins"
 echo 'bst-demo-fixture==2.0' > "$root/bad"
 echo 'buildstream>=2.8,<2.9' > "$root/constraints"
 echo 'buildstream<2.8' > "$root/conflict"
+echo 'pyelftools<0.32' > "$root/extra-conflict"
 
 probe=(bst-doctor -C "$root/project" --probe-project demo.bst --check --json)
 assert_missing() {
@@ -44,25 +46,44 @@ assert "bst-demo-fixture" in checks["project.live"]["detail"], checks
 assert checks["project.recorder"]["status"] == sys.argv[2], checks
 PY
 }
+inventory() {
+    "$1" -I - <<'PY'
+from importlib.metadata import distributions
+for name, version in sorted((d.name, d.version) for d in distributions() if d.name):
+    print(name, version)
+PY
+}
 snapshot_other() {
-    python -I -m pip freeze --all
-    "$root/other/venvs/buildstream/bin/python" -I -m pip freeze --all
+    inventory python
+    inventory "$root/other/venvs/buildstream/bin/python"
     cat "$root/other/venvs/buildstream/pipx_metadata.json"
     readlink "$root/external/bst"
 }
 
 snapshot_other > "$root/other-before"
 assert_missing blocked
-pipx runpip bst-tools freeze --all > "$root/before"
+inventory "$suite/bin/python" > "$root/before"
 cp "$suite/pipx_metadata.json" "$root/metadata"
 if "$installer" --plugins "$root/bad" > "$root/log" 2>&1; then exit 1; fi
-grep -i 'ResolutionImpossible\|conflicting dependencies' "$root/log"
+grep -Ei 'ResolutionImpossible|conflicting dependencies|No solution found' "$root/log"
+if "$installer" --plugins "$root/pins" --constraints "$root/extra-conflict" --dry-run; then exit 1; fi
 if "$installer" --plugins "$root/pins" --constraints "$root/conflict"; then exit 1; fi
 profile=(--plugins "$root/pins" --constraints "$root/constraints")
 "$installer" "${profile[@]}" --dry-run
-pipx runpip bst-tools freeze --all | diff -u "$root/before" -
+inventory "$suite/bin/python" | diff -u "$root/before" -
 cmp "$root/metadata" "$suite/pipx_metadata.json"
 "$installer" "${profile[@]}"
+if [[ ${PIPX_DEFAULT_BACKEND:-} == uv ]]; then
+    "$suite/bin/python" -I - <<'PY'
+import importlib.util, json, sys
+from pathlib import Path
+assert json.loads((Path(sys.prefix) / "pipx_metadata.json").read_text())["backend"] == "uv"
+assert importlib.util.find_spec("pip") is None
+PY
+fi
+cp "$suite/pipx_metadata.json" "$root/metadata"
+if "$installer" --plugins "$root/bad" > "$root/log" 2>&1; then exit 1; fi
+cmp "$root/metadata" "$suite/pipx_metadata.json"
 "${probe[@]}" --plugins "$root/pins" > "$root/ready.json"
 BST_TOOLS_BST="$root/external/bst" assert_missing ok
 snapshot_other | diff -u "$root/other-before" -

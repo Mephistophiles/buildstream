@@ -99,9 +99,16 @@ def offline(house):
     if len(wheels) != 1:
         raise SystemExit("Expected exactly one bst_tools suite wheel in --wheelhouse")
     for key in list(os.environ):
-        if key.startswith("PIP_"):
+        if key.startswith(("PIP_", "UV_")):
             del os.environ[key]
     os.environ.update(
+        UV_NO_CONFIG="1",
+        UV_OFFLINE="1",
+        UV_NO_INDEX="1",
+        UV_FIND_LINKS=house.as_uri(),
+        UV_NO_BUILD="1",
+        UV_NO_CACHE="1",
+        UV_PYTHON_DOWNLOADS="never",
         PIP_CONFIG_FILE=os.devnull,
         PIP_NO_INDEX="1",
         PIP_FIND_LINKS=house.as_uri(),
@@ -148,6 +155,21 @@ def profile(args, live, stage):
     return "cas,elf" + (",tui" if tui else "") + (",trace" if trace else ""), bool(private), pins
 
 
+def installer_backend(candidate):
+    # Existing environments retain their backend even if pipx defaults change.
+    if candidate.exists():
+        backend = metadata(candidate).get("backend", "pip")
+    else:
+        result = subprocess.run(
+            ["pipx", "environment", "--value", "PIPX_RESOLVED_BACKEND"], capture_output=True, text=True
+        )
+        # pipx before backend selection supported only pip.
+        backend = result.stdout.strip() if result.returncode == 0 else "pip"
+    if backend not in ("pip", "uv"):
+        raise SystemExit(f"Unsupported pipx backend {backend!r}")
+    return backend
+
+
 def prepare(args, live, stage, shared):
     stage.mkdir(mode=0o700)
     candidate = stage / "venvs/bst-tools"
@@ -158,32 +180,39 @@ def prepare(args, live, stage, shared):
     spec = f"{offline(args.wheelhouse.resolve()) if args.wheelhouse else SUITE}[{extras}]"
     env = dict(
         os.environ,
+        UV_LINK_MODE="copy",
         PIPX_HOME=str(stage),
         PIPX_BIN_DIR=str(stage / "bin"),
         PIPX_MAN_DIR=str(stage / "man"),
         PIPX_SHARED_LIBS=str(shared),
     )
-    if pins:
-        python = live / "bin/python" if live.exists() else pipx_value("PIPX_DEFAULT_PYTHON")
-        command = [python, "-I", SUITE / "install_plugins.py", stage, stage / "selected.txt"]
-        if not plugins_only:
-            command.extend(["--suite", spec])
-        if (stage / "limits.txt").exists():
-            command.extend(["--constraints", stage / "limits.txt"])
-        subprocess.run(command, check=True)
-        if args.dry_run:
-            print("Preview only. No installation changes made.")
-            return
-        env["PIP_CONSTRAINT"] = (env.get("PIP_CONSTRAINT", "") + " " + (stage / "constraints.txt").as_uri()).strip()
-
-    def pipx(*command):
-        subprocess.run(["pipx", *command], check=True, env=env)
-
     if plugins_only:
         private = "bst-tools-strace" in metadata(live)["injected_packages"]
         shutil.copytree(live, candidate, symlinks=True)
         relocate(candidate, live, candidate)
-    else:
+    if pins:
+        backend = installer_backend(candidate)
+        python = candidate / "bin/python" if plugins_only else pipx_value("PIPX_DEFAULT_PYTHON")
+        command = [python, "-I", SUITE / "install_plugins.py", stage, stage / "selected.txt"]
+        if backend == "uv":
+            command.extend(["--uv", pipx_value("PIPX_UV_BINARY")])
+        if plugins_only:
+            command.extend(["--extras", extras])
+        else:
+            command.extend(["--suite", spec])
+        if (stage / "limits.txt").exists():
+            command.extend(["--constraints", stage / "limits.txt"])
+        subprocess.run(command, check=True, env=env)
+        if args.dry_run:
+            print("Preview only. No installation changes made.")
+            return
+        for key in ("PIP_CONSTRAINT", "UV_CONSTRAINT"):
+            env[key] = (env.get(key, "") + " " + (stage / "constraints.txt").as_uri()).strip()
+
+    def pipx(*command):
+        subprocess.run(["pipx", *command], check=True, env=env)
+
+    if not plugins_only:
         pipx("install", spec)
         if private:
             cache = live.parent.parent / "bst-tools-wheels"

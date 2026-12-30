@@ -55,6 +55,18 @@ def failure(args, report, replay):
         print(
             "  The run ended without a recorded attempt. Check startup and project errors on stderr.", file=sys.stderr
         )
+        if args.replay:
+            print("  Probe the original project in the recorder environment with the same options.", file=sys.stderr)
+        else:
+            print(f"  Recorder Python {ascii(sys.executable)} needs the project plugins.", file=sys.stderr)
+            if args.option or args.config:
+                print("  Repeat project options and use the same BuildStream configuration.", file=sys.stderr)
+        project = ["-C", filename(args.directory)] if args.directory else []
+        targets = report.get("targets") or args.targets
+        if targets:
+            target = targets[0]
+            probe = ["--probe-project=" + target] if target.startswith("-") else ["--probe-project", target]
+            suggest("Check project loading and plugins for a trusted target", "bst-doctor", *project, *probe, "--check")
     elif not failed:
         print("  No failed element in this selection. Check the original BuildStream stderr.", file=sys.stderr)
     else:
