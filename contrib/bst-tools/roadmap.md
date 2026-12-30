@@ -6,7 +6,8 @@ P25–P44 are complete. [P45](#p45) adds the Linux tracing preflight.
 Worker acceptance at scope 2 is open. [P46](#p46) protects both SQLite
 indexes. [P47](#p47) adds plugin profiles for pip-free recorders.
 [P48](#p48) explains ambiguous staged inputs. [P49](#p49) classifies
-syscall gaps. [P50](#p50) checks timing context. [P51](#p51) is next.
+syscall gaps. [P50](#p50) checks timing context. [P51](#p51) bounds
+retained trace evidence for dependency decisions. [P52](#p52) is next.
 
 <a id="next-stages"></a>
 
@@ -25,8 +26,8 @@ The final three stages address measured costs in trace, release and graph querie
 | [P48](#p48) | Explain ambiguous file ownership after a trace | P39 | Complete |
 | [P49](#p49) | Distinguish gaps that can hide dependency use | P39, P48 | Complete |
 | [P50](#p50) | Preserve plugin context across timing and cache comparisons | P39, P40 | Complete |
-| [P51](#p51) | Bound retained event detail for dependency decisions | P49 | Next |
-| [P52](#p52) | Reuse one journal across release input bindings | P34, P37 | Planned |
+| [P51](#p51) | Bound retained event detail for dependency decisions | P49 | Complete |
+| [P52](#p52) | Reuse one journal across release input bindings | P34, P37 | Next |
 | [P53](#p53) | Reduce repeated traversal in impact reports | P44 | Planned |
 
 P47 is independent of the remaining P45 worker check. The order describes
@@ -226,21 +227,21 @@ and [timing guide](README.md#estimating-rebuild-time).
 [Finding A27](ARCHITECTURE.md#a27) · [Collector](src/bst_tools/tree/usage_review.py) ·
 [P36 measurements](benchmarks/README.md#usage-analysis)
 
-- [ ] Add a summary projection to the validated replay and usage pipeline.
+- [x] Add a summary projection to the validated replay and usage pipeline.
   Update attribution, overlap, runtime suppliers and coverage before
   discarding event detail. Keep full witnesses for interactive inspection.
-- [ ] Use it in lint, impact and optimization. Preserve attempt identity,
+- [x] Use it in lint, impact and optimization. Preserve attempt identity,
   duplicate-run rejection, key validation, eligibility intersections and
   identical skipped reasons. Validate hidden records through the footer.
-- [ ] Measure retained events, active ownership, peak Python memory,
+- [x] Measure retained events, active ownership, peak Python memory,
   result bytes and elapsed time for repeated inputs and many distinct
   files. Track concurrent attempts separately.
 
-**Exit test.** Scale the A27 replay from 100 to 100,000 input records with
-fixed ownership and actions. Retain no list of raw witnesses during summary
-replay. Show that peak memory stays bounded as repeat count grows.
-Match full analysis on statuses, decisions and errors.
-Publish measurements for both projections and rerun the P36 benchmarks.
+**Exit test.** The [A27 replay and P36 rerun](benchmarks/README.md#dependency-review-memory)
+cover 100 to 100,000 selected inputs. Summary replay retains zero input
+records at every size. The [regression tests](tests/tree/test_usage_summary.py)
+compare decisions, skipped reasons and validation errors with full analysis
+and check that witnesses are released before the attempt finishes.
 
 <a id="p52"></a>
 

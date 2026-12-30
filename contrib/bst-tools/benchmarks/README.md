@@ -356,6 +356,94 @@ actions and evidence. The [regression tests](../tests/tree/test_usage_scaling.py
 check that hidden observations can be released before an attempt ends
 and compare filtered replay with the full report and validation errors.
 
+## Dependency review memory
+
+Run the [P51 benchmark](usage_summary.py) and the [P36 benchmark](usage.py)
+from the repository root with the base installation.
+
+```sh
+python3 contrib/bst-tools/benchmarks/usage_summary.py
+python3 contrib/bst-tools/benchmarks/usage.py
+```
+
+The [A27 fixture](../ARCHITECTURE.md#a27) uses one selected consumer
+with two staged providers. Full analysis calls `usage.analyze`. Summary
+analysis calls `usage_review.collect`, the shared review path for impact
+and optimization. Lint uses its underlying attempt collector. Both modes
+report the generator as observed and the library as unobserved. The
+summary selects only `lib.bst` for review.
+
+The tables show a run with CPython 3.12.16 on Linux. Each pair uses the
+same in-memory journal. Timing and peak Python allocations (`tracemalloc`)
+include replay and analysis, excluding journal construction, graph loading
+and serialization. Times vary with machine load and tracing overhead.
+Result size counts bytes from `json.dumps(result, sort_keys=True)` on ASCII
+data. Retained inputs count both input and file events at replay return.
+A [weak reference test](../tests/tree/test_usage_summary.py) separately
+checks release before the attempt ends.
+
+### Repeated and distinct observations
+
+Repeated events use one generator path in one syscall action. This stresses
+replay because live capture normally coalesces identical observations.
+The distinct case stages one generator path per observation. Both include
+one additional library path. Active paths count ownership entries across
+open attempts at the busiest point in the generated workload.
+
+| Paths | Inputs | Active paths | Mode | Retained inputs | Peak bytes | Result bytes | ms |
+| --- | ---: | ---: | --- | ---: | ---: | ---: | ---: |
+| Repeated | 100 | 2 | full | 100 | 61,982 | 19,156 | 9.27 |
+| Repeated | 100 | 2 | summary | 0 | 26,197 | 491 | 8.50 |
+| Repeated | 10,000 | 2 | full | 10,000 | 3,070,824 | 1,781,356 | 1,038.05 |
+| Repeated | 10,000 | 2 | summary | 0 | 32,041 | 491 | 920.14 |
+| Repeated | 100,000 | 2 | full | 100,000 | 30,242,326 | 17,801,356 | 9,078.09 |
+| Repeated | 100,000 | 2 | summary | 0 | 43,093 | 491 | 9,744.22 |
+| Distinct | 100 | 101 | full | 100 | 61,143 | 19,448 | 12.55 |
+| Distinct | 100 | 101 | summary | 0 | 35,123 | 491 | 12.98 |
+| Distinct | 10,000 | 10,001 | full | 10,000 | 4,798,362 | 1,830,250 | 1,191.43 |
+| Distinct | 10,000 | 10,001 | summary | 0 | 876,236 | 491 | 1,089.96 |
+| Distinct | 100,000 | 100,001 | full | 100,000 | 40,977,574 | 18,390,251 | 11,916.21 |
+| Distinct | 100,000 | 100,001 | summary | 0 | 12,157,057 | 491 | 11,755.39 |
+
+Before P51 the same 100,000 repeated observations took 30,247,671 peak
+bytes in the collector on [P50](https://github.com/Mephistophiles/buildstream/commit/0975cc5d67f63312c9a68769c93c59196d0a2583).
+The 491-byte decision is unchanged. With fixed ownership, the summary
+retains no input events and stays below 44 KiB across these runs.
+Each record still requires parsing and validation. The distinct case
+also pays for the ownership map until the attempt closes.
+
+### Concurrent attempts
+
+Eight attempts each stage 1,250 generator paths and a library path.
+The same names in two active attempts need independent ownership maps.
+The sequential case finishes each attempt before the next starts. The
+overlapping case defers all eight finishes. Both journals are 1,110,819 bytes.
+
+| Active attempts | Active paths | Mode | Retained inputs | Peak bytes | Result bytes | ms |
+| ---: | ---: | --- | ---: | ---: | ---: | ---: |
+| 1 | 1,251 | full | 10,000 | 4,117,369 | 1,827,547 | 1,175.07 |
+| 1 | 1,251 | summary | 0 | 199,648 | 2,843 | 1,134.05 |
+| 8 | 10,008 | full | 10,000 | 4,817,045 | 1,827,547 | 1,059.94 |
+| 8 | 10,008 | summary | 0 | 1,868,725 | 2,843 | 975.48 |
+
+### P36 rerun
+
+The [shared runtime chain](#shared-runtime-chain) retained the same path
+and root entry counts. For both sparse and dense staging, 250, 500 and
+1,000 direct inputs required 501, 1,001 and 2,001 adjacency visits on
+both revisions. Each filtered report kept one input and serialized to
+910 bytes on both revisions. Earlier P36 measurements above predate
+additional report fields.
+
+| Filter | Unrelated events | P50 peak bytes | P51 peak bytes |
+| --- | ---: | ---: | ---: |
+| consumer | 0 | 16,516 | 17,221 |
+| provider | 0 | 13,450 | 13,762 |
+| consumer | 10,000 | 861,153 | 859,231 |
+| provider | 10,000 | 22,751 | 27,759 |
+| consumer | 100,000 | 857,986 | 858,469 |
+| provider | 100,000 | 25,804 | 24,000 |
+
 ## Live dependency paths
 
 From the repository root run the same [driver](dependency_paths.py) against

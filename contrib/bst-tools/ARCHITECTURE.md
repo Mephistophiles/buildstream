@@ -211,7 +211,7 @@ for legacy samples.
 
 ### A27. A fixed-size trace decision retains every matching event during replay
 
-**Measured · [P51](roadmap.md#p51).** Repeated the existing generator input record in
+**Resolved · [P51](roadmap.md#p51).** Repeated the existing generator input record in
 `usage-tool.jsonl` within the same action, keeping the staged paths,
 provider keys and matching snapshot fixed. Measured Python allocations
 with `tracemalloc` around [usage_review.collect](src/bst_tools/tree/usage_review.py)
@@ -225,13 +225,15 @@ The live reader normally coalesces identical events within one action.
 | 100,000 | 8,501,207 | 30,245,796 | 491 |
 
 All three returned the same eligible provider. Summary size uses
-`len(json.dumps(result, sort_keys=True))` on this ASCII fixture. The
-[collector](src/bst_tools/tree/usage_review.py) calls full usage analysis
-before discarding witnesses. P36 limits retention for filtered queries.
-A decision-only consumer needs a projection that also drops selected
-witnesses after updating statuses. Keep full validation, including malformed
-events in hidden attempts. Measure unique paths and parallel attempts
-separately because their ownership state can genuinely grow.
+`len(json.dumps(result, sort_keys=True))` on this ASCII fixture. Before P51 the
+[collector](src/bst_tools/tree/usage_review.py) built a full report even
+for a decision that needed only provider statuses. It now uses the
+[summary projection](src/bst_tools/tree/usage.py). The shared replay
+validates each event, updates provider evidence and releases the input.
+Full inspection retains its witnesses. The [measurements](benchmarks/README.md#dependency-review-memory)
+separate repeated observations from distinct ownership and concurrency.
+The [tests](tests/tree/test_usage_summary.py) compare both projections
+including interleaved attempts, hidden events and malformed footers.
 
 <a id="a28"></a>
 

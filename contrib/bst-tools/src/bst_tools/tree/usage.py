@@ -43,10 +43,10 @@ class _Evidence:
                 {
                     "provider": provider,
                     "artifact": candidate.artifact,
-                    "after_action": len(item["actions"]),
+                    "after_action": item["action_count"],
                 }
             )
-        if item["actions"]:
+        if item["action_count"]:
             self.uncertain[index][provider].add("late-stage")
         if candidate != first:
             self.uncertain[index][provider].add("overlapping-path")
@@ -99,12 +99,12 @@ def _runtime_graph(adjacency, roots):
     return list(index), parents, forward, reverse
 
 
-def _routes(adjacency, consumer, staged):
+def _routes(adjacency, consumer, staged, *, witnesses=True):
     """One example path and every direct build root for each staged provider."""
     roles = {}
     if adjacency is not None:
         roles = {root: sorted(kinds) for root, kinds in adjacency[consumer] if "build" in kinds}
-    paths = {root: [consumer, root] for root in roles}
+    paths = {root: [consumer, root] for root in roles} if witnesses else {}
     roots = defaultdict(list)
     if not staged or not roles:
         return roles, paths, roots
@@ -132,7 +132,7 @@ def _routes(adjacency, consumer, staged):
             if name not in staged:
                 continue
             roots[name] = members(mask, ordered)
-            if name not in paths:
+            if witnesses and name not in paths:
                 path = []
                 current = node
                 while current is not None:
@@ -142,21 +142,21 @@ def _routes(adjacency, consumer, staged):
     return roles, paths, roots
 
 
-def _dependencies(item, adjacency, evidence, exit_code, context_gaps):
+def _dependencies(item, adjacency, evidence, exit_code, context_gaps, *, summary):
     uncertain = evidence.uncertain[item["attempt"]]
     observed = evidence.observed[item["attempt"]]
     staged = item["staged"]
     providers = set(staged) | set(item.get("integrations", ()))
     for name in item.get("integrations", ()):
         uncertain[name].add("integration-command")
-    roles, paths, roots = _routes(adjacency, item["element"], providers)
+    roles, paths, roots = _routes(adjacency, item["element"], providers, witnesses=not summary)
     inputs = defaultdict(list)
     files = defaultdict(list)
     for event in item.get("file_events", ()):
         if event["provider"] is not None:
             files[event["provider"]].append(event)
     supplies = defaultdict(list)
-    for event in item["inputs"]:
+    for event in item.get("inputs", ()):
         if event["provider"] is not None:
             inputs[event["provider"]].append(event)
 
@@ -183,7 +183,7 @@ def _dependencies(item, adjacency, evidence, exit_code, context_gaps):
     if not item["key"]:
         blockers.add("missing-key")
 
-    for name in sorted(providers | roles.keys()):
+    for name in sorted(roles if summary else providers | roles.keys()):
         reasons = set(uncertain[name])
         if not staged.get(name):
             reasons.add("no-staged-files")
@@ -194,6 +194,9 @@ def _dependencies(item, adjacency, evidence, exit_code, context_gaps):
         else:
             reasons.update(blockers)
             status = "unknown" if reasons else "unobserved"
+        if summary:
+            yield {"provider": name, "status": status}
+            continue
         yield {
             "provider": name,
             "roles": roles.get(name, []),
@@ -223,6 +226,16 @@ def analyze(
     if filename is not None:
         filename = sandbox_path(filename)
     evidence = _Evidence(filename, provider, only_unobserved)
+    return _analyze(stream, graph, consumer, consumers, limit, evidence, summary=False)
+
+
+def summarize(stream, *, graph, consumer=None, consumers=None, limit=DEFAULT_LIMIT):
+    """Internal review projection. Keep direct build statuses and attempt coverage only."""
+    evidence = _Evidence(None, None, False)
+    return _analyze(stream, graph, consumer, consumers, limit, evidence, summary=True)
+
+
+def _analyze(stream, graph, consumer, consumers, limit, evidence, *, summary):
     report = replay(
         stream,
         graph=graph,
@@ -231,6 +244,7 @@ def analyze(
         limit=limit,
         on_stage=evidence.stage,
         keep_input=evidence.keep_input,
+        summary=summary,
     )
     if graph is not None and graph.metadata.get("strict") is not True:
         raise ValueError("Use a strict snapshot for usage analysis")
@@ -239,6 +253,15 @@ def analyze(
     # Without a snapshot these are staged-file observations only. No declared
     # role can be selected for an edit. With a graph, gate before filtering.
     context_gaps = report["compatibility"]["reasons"] if graph is not None else ()
+    if summary:
+        for item in report["attempts"]:
+            rows = _dependencies(item, adjacency, evidence, report["exit_code"], context_gaps, summary=True)
+            item["providers"] = {row["provider"]: row["status"] for row in rows}
+            del item["staged"]
+            item.pop("integrations", None)
+        return report
+
+    provider, filename, only_unobserved = evidence.provider, evidence.filename, evidence.only_unobserved
     report["query"] = "usage"
     report["snapshot"] = graph is not None
     report["filters"] = {
@@ -250,7 +273,7 @@ def analyze(
     for item in report["attempts"]:
         index = item["attempt"]
         rows = []
-        for row in _dependencies(item, adjacency, evidence, report["exit_code"], context_gaps):
+        for row in _dependencies(item, adjacency, evidence, report["exit_code"], context_gaps, summary=False):
             if provider is not None and row["provider"] != provider:
                 continue
             if only_unobserved and row["status"] != "unobserved":

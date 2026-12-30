@@ -336,6 +336,20 @@ affect coverage, provider status and uncertainty. Only matching witnesses
 are retained for display, along with any required ambiguous observations
 and staging history. See the [usage measurements](benchmarks/README.md#usage-analysis).
 
+For dependency decisions, `bst-lint`, `bst-impact` and `bst-optimize` use
+a summary of the same replay. Each input updates attribution and uncertainty
+before its details are released. Staging still tracks overlapping owners
+until the attempt closes. Runtime suppliers are resolved from the accumulated
+provider evidence. Only direct build roles contribute statuses to the
+decision. The summary keeps action counts and classified syscall coverage,
+including evidence of missing summaries. It still validates hidden records
+through the footer. Use `bst-usage` or `bst-trace --replay` to inspect
+individual observations.
+
+With fixed owners and actions, repeated observations do not accumulate.
+Memory can still grow with distinct staged paths, simultaneous attempts,
+graph reachability and per-attempt coverage. See the [P51 measurements](benchmarks/README.md#dependency-review-memory).
+
 [Trace review](README.md#simulating-unobserved-build-roles) in `bst-impact`
 and `bst-optimize` reuses the same evidence for read-only simulations.
 It intersects direct unobserved build roles across all supplied attempts.

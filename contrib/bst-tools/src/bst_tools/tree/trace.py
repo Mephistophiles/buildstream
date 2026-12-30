@@ -134,7 +134,7 @@ def _check_snapshot(graph, item):
         raise ValueError("Use a strict snapshot for replay")
 
 
-def _attempt(row):
+def _attempt(row, summary):
     key = row.get("key")
     if key is not None and not re.fullmatch("[0-9a-f]{64}", _text(key)):
         raise ValueError("Invalid trace key")
@@ -147,11 +147,11 @@ def _attempt(row):
         "digest": _text(row["digest"]) if row.get("digest") is not None else None,
         "unresolved": 0,
         "coverage": "unknown",
-        "requests": [],
-        "actions": [],
         "staged": Counter(),
-        "inputs": [],
-        "gaps": [] if status == "started" else [status],
+        "gaps": set() if status == "started" else {status},
+        "action_count": 0,
+        "syscall_actions": 0,
+        **({} if summary else {"requests": [], "actions": [], "inputs": []}),
     }
 
 
@@ -202,9 +202,12 @@ def _update(state, row, graph, on_stage, keep_input):
         executable = _text(row.get("executable"))
         integration = _text(row["integration"]) if row.get("integration") is not None else None
         if item is not None:
-            item["requests"].append(executable)
-            if integration is not None:
-                item.setdefault("integrations", []).append(integration)
+            if "requests" in item:
+                item["requests"].append(executable)
+                if integration is not None:
+                    item.setdefault("integrations", []).append(integration)
+            elif integration is not None:
+                item.setdefault("integrations", set()).add(integration)
     elif kind == "action":
         action = _number(row.get("action"))
         if action != state.action + 1:
@@ -217,9 +220,13 @@ def _update(state, row, graph, on_stage, keep_input):
             record["tracer"] = _choice(row["tracer"], ("host", "sandbox", "bundled"))
         state.action, state.mode = action, mode
         if item is not None:
-            item["actions"].append(record)
-            if mode != "syscalls":
-                item["gaps"].append(mode)
+            item["action_count"] = action
+            if "actions" in item:
+                item["actions"].append(record)
+            if mode == "syscalls":
+                item["syscall_actions"] += 1
+            else:
+                item["gaps"].add(mode)
     elif kind == "input":
         action = _number(row.get("action"))
         if not action or action != state.action or state.mode != "syscalls":
@@ -240,7 +247,9 @@ def _update(state, row, graph, on_stage, keep_input):
                 "provider": provider,
                 "artifact": artifact,
             }
-            if keep_input is None or keep_input(item, event):
+            # Update usage even when the caller needs no individual witnesses.
+            keep = keep_input is None or keep_input(item, event)
+            if keep and "inputs" in item:
                 if owner is None:
                     count = state.owners.candidate_count(path)
                     event["candidate_count"] = count
@@ -259,7 +268,7 @@ def _update(state, row, graph, on_stage, keep_input):
             item["syscall_coverage"]["actions"].append({"action": action, "counts": row["counts"]})
             item["unresolved"] += unresolved
             if unresolved:
-                item["gaps"].append("unresolved-syscalls")
+                item["gaps"].add("unresolved-syscalls")
     elif kind == "gap":
         reason = _text(row.get("reason"))
         count = 0
@@ -270,7 +279,7 @@ def _update(state, row, graph, on_stage, keep_input):
             if not count:
                 return
         if item is not None:
-            item["gaps"].append(reason)
+            item["gaps"].add(reason)
             item["unresolved"] += count
     elif kind == "finish":
         status = _choice(row.get("status"), ("success", "failed"))
@@ -283,8 +292,10 @@ def _update(state, row, graph, on_stage, keep_input):
         raise ValueError(f"Unknown trace event {kind!r}")
 
 
-def replay(stream, *, limit=DEFAULT_LIMIT, element=None, graph=None, on_stage=None, elements=None, keep_input=None):
-    """Validate all records. Optional input retention runs after ownership and coverage checks."""
+def replay(
+    stream, *, limit=DEFAULT_LIMIT, element=None, graph=None, on_stage=None, elements=None, keep_input=None, summary=False
+):
+    """Validate through the footer. Summary callbacks see the same stages and attributed inputs."""
     rows = records(stream, limit)
     header = next(rows, {})
     if header.get("kind") != "run" or _number(header.get("format_version")) != 1:
@@ -328,7 +339,7 @@ def replay(stream, *, limit=DEFAULT_LIMIT, element=None, graph=None, on_stage=No
                 if index in seen:
                     raise ValueError("Duplicate trace attempt")
                 seen.add(index)
-                item = _attempt(row)
+                item = _attempt(row, summary)
                 name = item["element"]
                 matches = (not element or name == element) and (elements is None or name in elements)
                 if matches:
@@ -356,21 +367,22 @@ def replay(stream, *, limit=DEFAULT_LIMIT, element=None, graph=None, on_stage=No
         if item["status"] == "started":
             item["status"] = "unfinished"
         if item["status"] in ("failed", "unfinished"):
-            item["gaps"].append(item["status"])
+            item["gaps"].add(item["status"])
         if dropped is None or dropped:
-            item["gaps"].append("event-loss")
-        if detailed:
-            expected = sum(action["mode"] == "syscalls" for action in item["actions"])
-            if len(item["syscall_coverage"]["actions"]) != expected:
-                item["gaps"].append("missing-syscall-summary")
-        if not item["actions"] and item["status"] == "success":
-            item["gaps"].append("no-actions")
-        item["gaps"] = sorted(set(item["gaps"]))
+            item["gaps"].add("event-loss")
+        expected = item.pop("syscall_actions")
+        if detailed and len(item["syscall_coverage"]["actions"]) != expected:
+            item["gaps"].add("missing-syscall-summary")
+        if not item["action_count"] and item["status"] == "success":
+            item["gaps"].add("no-actions")
+        item["gaps"] = sorted(item["gaps"])
+        if not summary:
+            del item["action_count"]
     if element and not selected:
         raise ValueError(f"No recorded attempt for {element}")
     return {
-        "format_version": 1,
-        "query": "trace",
+        # Only the full projection is a portable trace report.
+        **({} if summary else {"format_version": 1, "query": "trace"}),
         **({"context": header["context"]} if "context" in header else {}),
         **({"preflight": preflight} if preflight else {}),
         "observer": observer,

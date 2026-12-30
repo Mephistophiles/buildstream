@@ -18,7 +18,7 @@ from dataclasses import replace
 from .build_history import estimate
 from .impact import build_input_changes, simulate, simulation_report
 from .traversal import walk
-from .usage import analyze
+from .usage import summarize
 
 
 def collect_attempts(graph, traces, *, consumer=None, consumers=None):
@@ -26,13 +26,12 @@ def collect_attempts(graph, traces, *, consumer=None, consumers=None):
     attempts = {}
     runs = set()
     for stream in traces:
-        usage = analyze(stream, graph=graph, consumer=consumer, consumers=consumers)
+        usage = summarize(stream, graph=graph, consumer=consumer, consumers=consumers)
         run_id = usage["run_id"]
         if run_id in runs:
             raise ValueError(f"Duplicate trace run: {run_id}")
         runs.add(run_id)
         for item in usage["attempts"]:
-            statuses = {row["provider"]: row["status"] for row in item["dependencies"] if "build" in row["roles"]}
             attempts.setdefault(item["element"], []).append(
                 {
                     "run_id": run_id,
@@ -43,7 +42,7 @@ def collect_attempts(graph, traces, *, consumer=None, consumers=None):
                     "exit_code": usage["exit_code"],
                     **{k: item[k] for k in ("attempt", "status", "coverage", "gaps", "unresolved", "action_count")},
                     **({"syscall_coverage": item["syscall_coverage"]} if "syscall_coverage" in item else {}),
-                    "providers": statuses,
+                    "providers": item["providers"],
                 }
             )
     if not runs:
