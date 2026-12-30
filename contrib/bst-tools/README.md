@@ -685,7 +685,11 @@ bst-review --run runs/2026-12-01.json runs/2026-12-01.log \
            --run runs/2026-12-03.json runs/2026-12-03.log --days 7
 ```
 
-The cache screen lists successful jobs with repeats first, longest first
+Use [`bst-review --pressure runs/pressure.json`](docs/cas.md#relate-growth-to-later-build-time)
+to start on the run list with sampled package growth, key losses and
+later build times from saved CAS observations.
+
+With `--run`, the cache screen lists successful jobs with repeats first, longest first
 within each group. The top summary covers the whole audit regardless of
 search, selected target or scope. The evidence column distinguishes matching
 full keys from snapshot-supported prefixes. For a repeated build it describes
@@ -2559,6 +2563,13 @@ bst-cache-audit "${pairs[@]}" --days 7 --format json --check > cache-report.json
 
 Open the same pairs with `bst-review "${pairs[@]}" --days 7` for
 [interactive cache history](#reviewing-cache-history).
+
+To relate package growth to work on other packages, bind each run to
+a pair of [saved CAS observations](docs/cas.md#relate-growth-to-later-build-time).
+Use `bst-cache-audit --pressure runs/pressure.json --json` or open the
+same manifest with `bst-review --pressure runs/pressure.json`. Two packages
+can grow during the same loss. Confirmed rebuild time counts each job
+once, even when both packages appear as candidates.
 
 The optional `--days` window follows [the series date rules](#recurring-rebuild-costs).
 Only runs in the window count, including the first one. Use `--deps` to match

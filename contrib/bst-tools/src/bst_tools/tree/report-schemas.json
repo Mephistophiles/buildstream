@@ -2338,6 +2338,52 @@
       }
     },
     "bst-plan-v1": {"oneOf": [{"$ref": "#/$defs/plan"}, {"$ref": "#/$defs/buildTiming"}]},
+    "cachePressure": {
+      "type": "object",
+      "required": ["worker", "project", "scope", "cas_directory", "refs_directory", "context",
+                   "causation", "observations", "intervals", "summary"],
+      "properties": {
+        "worker": {"type": "string"}, "project": {"type": "string"},
+        "scope": {"enum": ["files", "buildtree", "all"]},
+        "cas_directory": {"type": "string"}, "refs_directory": {"type": "string"},
+        "context": {"enum": ["matching", "unknown", "conflicting"]},
+        "causation": {"const": "unknown"},
+        "observations": {"type": "array", "minItems": 2, "items": {
+          "type": "object", "required": ["id", "sequence", "started_ns", "finished_ns", "unique_bytes"],
+          "properties": {"id": {"$ref": "#/$defs/sha256"}, "sequence": {"type": "integer", "minimum": 1}}
+        }},
+        "intervals": {"type": "array", "items": {
+          "type": "object", "required": ["from_sequence", "to_sequence", "before_id", "after_id", "runs", "missing", "delta"],
+          "properties": {
+            "before_id": {"$ref": "#/$defs/sha256"}, "after_id": {"$ref": "#/$defs/sha256"},
+            "from_sequence": {"type": "integer"}, "to_sequence": {"type": "integer"},
+            "runs": {"type": "array", "items": {"type": "integer", "minimum": 1}},
+            "missing": {"type": "integer", "minimum": 0}, "delta": {"type": ["object", "null"]},
+            "growth": {"type": "array", "items": {
+              "type": "object", "required": ["package", "added_bytes", "lost_bytes", "events", "uncertainty",
+                                            "other_lost_keys", "other_rebuild_seconds"],
+              "properties": {"package": {"type": "string"}, "events": {"$ref": "#/$defs/names"},
+                             "other_lost_keys": {"type": "integer", "minimum": 0},
+                             "other_rebuild_seconds": {"type": "number", "minimum": 0}}
+            }},
+            "losses": {"type": "array", "items": {
+              "type": "object", "required": ["package", "key", "element", "uncertainty", "rebuild_seconds"],
+              "properties": {"package": {"type": "string"}, "key": {"$ref": "#/$defs/sha256"},
+                             "element": {"type": ["string", "null"]}, "rebuild_seconds": {"$ref": "#/$defs/seconds"},
+                             "return_kind": {"enum": ["build", "pull", "unverified"]}, "event": {"type": "string"}}
+            }}
+          },
+          "if": {"properties": {"missing": {"const": 0}}},
+          "then": {"required": ["growth", "losses"], "properties": {"delta": {"type": "object"}}},
+          "else": {"properties": {"delta": {"type": "null"}}}
+        }},
+        "summary": {
+          "type": "object", "required": ["builds", "build_seconds", "first_build", "different_key", "repeat", "pull",
+                                        "pull_seconds", "rebuilds", "rebuild_seconds", "uncertain"],
+          "additionalProperties": {"type": "number", "minimum": 0}
+        }
+      }
+    },
     "cacheJob": {
       "type": "object",
       "required": [
@@ -2355,6 +2401,12 @@
         "evidence"
       ],
       "properties": {
+        "pressure": {
+          "type": "object", "required": ["id", "package", "kind", "to_sequence"],
+          "properties": {"id": {"type": "string"}, "package": {"type": ["string", "null"]},
+                         "kind": {"enum": ["first_build", "different_key", "repeat", "pull", "uncertain"]},
+                         "to_sequence": {"type": "integer"}, "reason": {"type": "string"}}
+        },
         "element": {"$ref": "#/$defs/elementName"},
         "action": {"enum": ["build", "pull"]},
         "key": {"type": ["string", "null"]},
@@ -2407,6 +2459,7 @@
         "compatibility": {"$ref": "#/$defs/timingCompatibility"},
         "format_version": {"const": 1},
         "query": {"const": "cache-audit"},
+        "pressure": {"$ref": "#/$defs/cachePressure"},
         "deps": {"$ref": "#/$defs/selection"},
         "requested_days": {"type": ["integer", "null"], "minimum": 0},
         "span_days": {"type": ["integer", "null"], "minimum": 0},

@@ -18,9 +18,10 @@ import json
 from bst_tools.core import cli
 from bst_tools.core.cli import positive_int
 
-from .context import describe_context
 from .cache_analysis import audit
+from .cache_pressure import Pressure, pressure_lines
 from .cli_common import command
+from .context import describe_context
 
 
 def render(report):
@@ -45,6 +46,8 @@ def render(report):
         f"Previously cached, now pending with the same key   {s['no_longer_cached']}",
         f"Built despite cached state   {s['built_despite_cached']}   First build after a pull   {s['built_after_pull']}",
     ]
+    if "pressure" in report:
+        lines.extend(pressure_lines(report))
     if report["ranking"]:
         lines.append("\nRepeated work by element and key")
     for row in report["ranking"]:
@@ -82,18 +85,25 @@ def render(report):
 
 
 def configure(parser):
-    parser.description = "Audit cache availability and repeated build jobs across ordered pre-build snapshots and logs."
-    parser.add_argument(
+    parser.description = (
+        "Audit cache availability and repeated build jobs across ordered pre-build snapshots and logs."
+    )
+    inputs = parser.add_mutually_exclusive_group(required=True)
+    inputs.add_argument(
+        "--pressure", metavar="MANIFEST", help="Relate ordered CAS observations to explicitly bound jobs offline"
+    )
+    inputs.add_argument(
         "--run",
         dest="runs",
-        required=True,
         nargs=2,
         action="append",
         metavar=("SNAPSHOT", "LOG"),
         help="One strict snapshot and its main log, oldest first (repeatable, - reads one log from stdin)",
     )
     cli.dependency_option(parser, "run", help="Same selection used by bst build")
-    parser.add_argument("--days", type=positive_int, help="Look back N days from the last YYYY-MM-DD-prefixed snapshot")
+    parser.add_argument(
+        "--days", type=positive_int, help="Look back N days from the last YYYY-MM-DD-prefixed snapshot"
+    )
     parser.add_argument("--explain", metavar="ELEMENT", help="Show key changes, local inputs and scheduler events")
     size = parser.add_mutually_exclusive_group()
     size.add_argument("--top", type=positive_int, default=10, help="Limit ranked keys (default: 10)")
@@ -103,10 +113,18 @@ def configure(parser):
 
 
 def run(args):
+    pressure = Pressure(args.pressure) if args.pressure else None
     result = audit(
-        args.runs, days=args.days, deps=args.deps, explain=args.explain, limit=None if args.all else args.top
+        pressure.pairs if pressure else args.runs,
+        days=args.days,
+        deps=args.deps,
+        explain=args.explain,
+        limit=None if args.all else args.top,
+        pressure=pressure,
     )
-    print(json.dumps(result, ensure_ascii=False, indent=2, sort_keys=True) if args.format == "json" else render(result))
+    print(
+        json.dumps(result, ensure_ascii=False, indent=2, sort_keys=True) if args.format == "json" else render(result)
+    )
     return cli.check_status(args, lambda: result["issues"])
 
 

@@ -28,18 +28,20 @@ from .traversal import walk
 class ReviewSeries:
     """Retain the audit, loading only the comparison selected in the UI."""
 
-    def __init__(self, pairs, days, deps):
+    def __init__(self, pairs, days, deps, *, pressure=None):
         if any("-" in pair for pair in pairs):
             raise ValueError("Interactive review needs snapshot and log files, not stdin")
         paths, _ = snapshot_window([p for p, _ in pairs], days)
         self.files = {str(p): self.stamp(p) for pair in pairs[-len(paths) :] for p in pair}
-        self.report = audit(pairs, days=days, deps=deps, limit=None)
+        if pressure is not None:
+            self.files.update({p: self.stamp(p) for p in pressure.paths})
+        self.report = audit(pairs, days=days, deps=deps, limit=None, pressure=pressure)
         self.runs = self.report["runs"]
         self.check(self.files)
         self.totals = {(r["element"], r["key"]): r for r in self.report["ranking"]}
         self.jobs = [(i, j) for i, run in enumerate(self.runs, 1) for j in run["jobs"]]
         self.jobs.sort(key=lambda pair: ("repeat" not in pair[1], -pair[1]["seconds"], pair[1]["element"], pair[0]))
-        self.selection = ("all" if self.jobs else "runs", "", 0, False)
+        self.selection = ("all" if self.jobs and pressure is None else "runs", "", 0, False)
 
     @staticmethod
     def stamp(path):
@@ -146,7 +148,7 @@ def cache_rows(series, mode, term):
             mode == "all"
             or (mode == "repeats" and "repeat" in job)
             or (mode == "pulls" and job["action"] == "pull")
-            or (mode == "unverified" and unverified(job))
+            or (mode == "unverified" and (unverified(job) or job.get("pressure", {}).get("kind") == "uncertain"))
         )
 
     return [

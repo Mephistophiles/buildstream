@@ -3,11 +3,13 @@
 Reviewed 2026-12-30 at [b0d6958](https://github.com/Mephistophiles/buildstream/tree/b0d6958ceebf9c5f9699afc0d174d57363249434/contrib/bst-tools).
 [Roadmap P54–P63](roadmap.md#next-stages) · [P44 audit](#architecture-review-of-bst-tools-after-p44)
 
-**[P54](roadmap.md#p54) through [P58](roadmap.md#p58) are complete.**
+**[P54](roadmap.md#p54) through [P59](roadmap.md#p59) are complete.**
 CI checks each successful job. The explorer checks for changes to refs
 during a scan and can associate strong keys with tree pairs across scans.
 Shared file probes are scoped to one metadata root or artifact batch.
 Private observations support offline turnover across multiple captures.
+The [pressure manifest](docs/cas.md#relate-growth-to-later-build-time) binds
+those observations to specific jobs in cache audit and offline review.
 
 **Keep the single wheel, standalone commands and offline API.** Use a
 portable inventory to connect local measurements with offline analysis. Let
@@ -201,14 +203,21 @@ Temporary disk usage and memory vary with package overlap and report size.
 
 ### A35. Package pressure and repeated job time use different identities
 
-**Design gap · [P59](roadmap.md#p59).** BuildStream
+**Resolved in [P59](roadmap.md#p59).** BuildStream
 [normalizes artifact names](../../src/buildstream/element.py) by flattening
 directories and dropping the extension. Both `a/b.bst` and `a-b.bst` can
-produce `a-b`. The scheduler can also use junction-qualified names.
-The [audit](src/bst_tools/tree/cache_analysis.py) groups by exact name
-and full snapshot key. Matching a basename or a prefix to an explorer
-row can charge another package for a build. Match explicit project,
-qualified element, artifact identity and full key, preserving conflicts.
+produce `a-b`. The [pressure reader](src/bst_tools/tree/cache_pressure.py)
+uses normalization to detect conflicts. Only an explicit mapping from a
+qualified name to its artifact package and an exact full key can confirm work.
+
+[Turnover](src/bst_tools/cas/turnover.py) exposes changes and checks requested
+keys before recycling the older file set. The audit joins these records to
+the saved scheduler jobs and shares the result with terminal review. A loss
+list belongs to the interval. Each grower excludes its own losses from its
+subtotal. The first sampled return closes a loss even when a pull or an
+unknown writer restored it. [The synthetic series](tests/tree/test_cache_pressure.py)
+attributes 17 seconds to one returning build despite two simultaneous
+growers. The report leaves the cause of the loss open.
 
 <a id="a36"></a>
 

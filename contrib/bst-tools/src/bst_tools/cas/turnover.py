@@ -183,13 +183,66 @@ def _ranking(db, intervals, pattern, sort, top):
     return {"matched": matched, "rows": rows, "known_intervals": known}
 
 
+def _key_changes(db, before, after):
+    return db.execute(
+        """SELECT element,value FROM facts WHERE slot=? AND kind='key'
+           EXCEPT SELECT element,value FROM facts WHERE slot=? AND kind='key'""",
+        (before, after),
+    )
+
+
+def _evidence(db, pair, slot, requested, remaining):
+    """Expose exact changes before recycling the older slot. No file sets escape SQLite."""
+    if pair["missing"]:
+        return remaining
+    before, after = pair["from_sequence"], pair["to_sequence"]
+    pair["growth"] = []
+    pair["lost"] = []
+    pair["arrived"] = []
+    pair["observed"] = set()
+    for package, added, lost in db.execute(
+        "SELECT element,added_bytes,lost_bytes FROM deltas WHERE seq=? AND element<>'' AND added_bytes>lost_bytes",
+        (after,),
+    ):
+        pair["growth"].append({"package": package, "added_bytes": added, "lost_bytes": lost})
+        remaining -= 1
+        if remaining < 0:
+            raise ValueError("Cache pressure change limit exceeded")
+    for field, a, b in (("lost", 1 - slot, slot), ("arrived", slot, 1 - slot)):
+        for package, key in _key_changes(db, a, b):
+            remaining -= 1
+            if remaining < 0:
+                raise ValueError("Cache pressure change limit exceeded")
+            pair[field].append((package, key))
+    pair["unkeyed"] = {row[0] for row in db.execute("SELECT DISTINCT element FROM facts WHERE kind='unkeyed'")}
+    remaining -= len(pair["unkeyed"])
+    if remaining < 0:
+        raise ValueError("Cache pressure change limit exceeded")
+    for package, key in requested.get((before, after), ()):
+        if db.execute(
+            "SELECT 1 FROM facts WHERE slot=? AND element=? AND kind='key' AND value=?", (slot, package, key)
+        ).fetchone():
+            pair["observed"].add((package, key))
+    return remaining
+
+
+def pressure_evidence(paths, requested):
+    """Replay for offline audit without applying ranking or display filters."""
+    return _replay(paths, requested=requested)
+
+
 def turnover(paths, *, pattern="*", sort="incoming", top=20):
+    return _replay(paths, pattern=pattern, sort=sort, top=top)
+
+
+def _replay(paths, *, pattern=None, sort=None, top=None, requested=None):
     if not 2 <= len(paths) <= MAX_CAPTURES:
         raise ValueError(f"Supply between 2 and {MAX_CAPTURES} ordered observations")
     budget = Budget(MAX_INPUT)
     captures, intervals = [], []
     ids = set()
     segment = 0
+    remaining = 100_000
     try:
         with closing(sqlite3.connect("")) as db:
             db.row_factory = sqlite3.Row
@@ -207,9 +260,16 @@ def turnover(paths, *, pattern="*", sort="incoming", top=20):
                 elif source != identity:
                     raise ValueError("Observations must share the same worker, cache, refs root and scope")
                 current["unkeyed_refs"] = db.execute("SELECT count(*) FROM refs WHERE key IS NULL").fetchone()[0]
+                if requested is not None and current["unkeyed_refs"]:
+                    db.execute(
+                        "INSERT OR IGNORE INTO facts SELECT ?,element,'unkeyed','',0 FROM refs WHERE key IS NULL",
+                        (slot,),
+                    )
                 _snapshot(db, slot, current["unique_bytes"])
                 if number:
                     pair = _interval(db, captures[-1], current, slot, segment)
+                    if requested is not None:
+                        remaining = _evidence(db, pair, slot, requested, remaining)
                     intervals.append(pair)
                     if pair["missing"]:
                         segment += 1
@@ -224,6 +284,8 @@ def turnover(paths, *, pattern="*", sort="incoming", top=20):
                         for k in ("id", "sequence", "started_ns", "finished_ns", "unique_bytes", "unkeyed_refs")
                     }
                 )
+            if requested is not None:
+                return {**identity, "observations": captures, "intervals": intervals}
             return {
                 **identity,
                 "sort": sort,

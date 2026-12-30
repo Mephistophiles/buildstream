@@ -23,6 +23,7 @@ from textual.binding import Binding
 from textual.screen import Screen
 from textual.widgets import DataTable, Footer, Input, RichLog, Static
 
+from .cache_pressure import pressure_lines
 from .context import describe_context
 from .result_table import ResultTable, compact_name
 from .review_analysis import cache_rows, comparison, unverified
@@ -108,7 +109,7 @@ class CacheScreen(Screen):
         return (
             str(number),
             "repeat" if "repeat" in job else job["action"],
-            job.get("repeat", job["evidence"]),
+            job.get("pressure", {}).get("kind", job.get("repeat", job["evidence"])),
             f"{job['seconds']:g}s",
             compact_name(job["element"], width),
         )
@@ -157,6 +158,9 @@ class CacheScreen(Screen):
                 log.write("Prior pull   " + job["prior_pull_status"])
             if "last_pull_run" in job:
                 log.write(f"Last successful pull   #{job['last_pull_run']}")
+        if "pressure" in self.series.report:
+            for line in pressure_lines(self.series.report, run_number=after, selected=job):
+                log.write(Text(line))
         counts = run["counts"]
         log.write(
             f"Run #{after} · {run['session']} · {counts.get('builds', 0)} builds · {counts.get('pulls', 0)} pulls"

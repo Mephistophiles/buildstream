@@ -108,11 +108,20 @@ def _observe(graph, previous, log, deps, explain):
     return result
 
 
-def _collect(pairs, deps, explain):
+class _PressureContexts(ContextSeries):
+    """Keep conflicting strict runs visible so the caller can exclude their costs."""
+
+    def snapshot(self, metadata):
+        if metadata.get("strict") is not True:
+            raise ValueError("Strict snapshot required")
+        self.add(metadata)
+
+
+def _collect(pairs, deps, explain, names):
     runs = []
     keys = defaultdict(set)
     previous = None
-    series = ContextSeries()
+    series = ContextSeries() if names is None else _PressureContexts()
     for snapshot, path, graph, log in paired_runs(pairs, series, level="details" if explain else "graph"):
         try:
             run = _observe(graph, previous, log, deps, explain)
@@ -120,6 +129,8 @@ def _collect(pairs, deps, explain):
             raise ValueError(f"{snapshot} / {path}: {exc}") from exc
         run.update(snapshot=snapshot, log=path, context=build_context(graph.metadata), compatibility=series.decision())
         runs.append(run)
+        if names is not None:
+            names.update(graph.nodes)
         collect_keys(keys, graph.nodes, run["jobs"])
         previous = graph
     if explain and all(
@@ -201,12 +212,17 @@ def _classify(runs, keys):
     return summary, sorted(repeats.values(), key=lambda r: (-r["seconds"], -r["count"], r["element"], r["key"]))
 
 
-def audit(pairs, *, days=None, deps="run", explain=None, limit=10):
+def audit(pairs, *, days=None, deps="run", explain=None, limit=10, pressure=None):
     if not pairs:
         raise ValueError("Supply at least one snapshot and log pair")
     paths, span = snapshot_window([p for p, _ in pairs], days)
     selected = [(str(p), str(log)) for p, log in pairs[-len(paths) :]]
-    runs, keys = _collect(selected, deps, explain)
+    names = None
+    if pressure is not None:
+        if days is not None or selected != pressure.pairs:
+            raise ValueError("Cache pressure requires the complete bound run series")
+        names = set()
+    runs, keys = _collect(selected, deps, explain, names)
     counts, ranking = _classify(runs, keys)
     for field in (
         "builds",
@@ -258,7 +274,7 @@ def audit(pairs, *, days=None, deps="run", explain=None, limit=10):
         )
         if counts[name]
     ]
-    return {
+    report = {
         "query": "cache-audit",
         "compatibility": runs[-1]["compatibility"],
         "format_version": 1,
@@ -276,3 +292,6 @@ def audit(pairs, *, days=None, deps="run", explain=None, limit=10):
         },
         "ranking": ranking[:limit],
     }
+    if pressure is not None:
+        pressure.attach(report, names)
+    return report

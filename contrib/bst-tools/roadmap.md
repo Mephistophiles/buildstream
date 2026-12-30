@@ -10,8 +10,8 @@ of the offline work below.
 
 ## Priorities after the P53 audit
 
-**Next is [P59](#p59).** Relate observed package growth and key losses
-to builds, pulls and later rebuild time using scheduler evidence.
+**Next is [P60](#p60).** Follow cached files trees into declared
+release outputs and distinguish verified imports from delivery.
 
 | Phase | Deliverable | Depends on | Status |
 | --- | --- | --- | --- |
@@ -20,8 +20,8 @@ to builds, pulls and later rebuild time using scheduler evidence.
 | [P56](#p56) | Retain key-to-tree identity and report content changes | P55 | Complete |
 | [P57](#p57) | Reduce redundant CAS file checks | P55 | Complete |
 | [P58](#p58) | Rank cache turnover over ordered observations | P56 | Complete |
-| [P59](#p59) | Correlate package growth, lost keys and later work | P54, P58 | Next |
-| [P60](#p60) | Follow an observed files tree into release outputs | P52, P56 | Planned |
+| [P59](#p59) | Correlate package growth, lost keys and later work | P54, P58 | Complete |
+| [P60](#p60) | Follow an observed files tree into release outputs | P52, P56 | Next |
 | [P61](#p61) | Carry explicit trace limits through review and lint | P49, P51 | Planned |
 | [P62](#p62) | Bound streaming diagnostics and stalled subprocesses | Shared process runner | Planned |
 | [P63](#p63) | Reduce repeated closure work in bst-du | P44, P53 | Planned |
@@ -162,23 +162,24 @@ streams two observations exceeding 64 MiB apiece.
 
 [Finding A35](ARCHITECTURE.md#a35) · [Cache audit](src/bst_tools/tree/cache_analysis.py)
 
-- [ ] Bind each interval explicitly to its worker, pre-build snapshot
+- [x] Bind each interval explicitly to its worker, pre-build snapshot
   and scheduler log. Resolve project and qualified element through
   an explicit artifact mapping and full key. Mark collisions, missing
   mappings, prefix-only keys and conflicting contexts as uncertain.
-- [ ] Report successful local builds, pulls, work across different keys
+- [x] Report successful local builds, pulls, work across different keys
   and same-key repeats separately. For each growing package show other
   keys lost in that interval and later confirmed rebuild seconds for those
   keys. Link each claim to the observation pair and job event.
-- [ ] Keep overlapping candidate intervals visible. Deduplicate job time
+- [x] Keep overlapping candidate intervals visible. Deduplicate job time
   in totals. Reserve causal eviction claims for independently correlated
   removal evidence. Label sampled presence separately from cache hits.
 
-**Exit test.** Build a synthetic LLVM series with new keys, a stable
-shared dependency and a lost package that is later rebuilt. Repeat with
-a pull, unchanged outputs, manual cleanup, simultaneous writers, colliding
-normalized names, a junction and a plugin change. No ambiguous job may
-enter confirmed costs. Check the same results in CLI and offline review.
+**Complete.** [The pressure workflow](docs/cas.md#relate-growth-to-later-build-time)
+uses the same manifest in cache audit and offline review. [Tests](tests/tree/test_cache_pressure.py)
+show two growers alongside a lost library key and one 17-second rebuild.
+They cover shared files, pulls, unchanged outputs, manual cleanup,
+simultaneous jobs, junctions, flattened names, gaps and plugin changes.
+Causation remains unknown without independent removal evidence.
 
 <a id="p60"></a>
 

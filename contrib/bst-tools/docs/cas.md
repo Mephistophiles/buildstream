@@ -240,6 +240,119 @@ deduplication. Use `--top` or `--pattern` to keep displayed packages times
 intervals at or below 50,000. Invalid inputs fail with exit 2. A reported
 gap is a successful replay with explicitly unknown deltas.
 
+## Relate growth to later build time
+
+Use `bst-cache-audit --pressure` to investigate which packages grew while
+other keys disappeared and how much time later builds of those keys took.
+`bst-review --pressure` opens the same evidence in the terminal. Both
+read saved files offline. Keep the manifest, observations, snapshots,
+logs and JSON reports private.
+
+### Capture a series
+
+Set `logging.key-length` to `64` in the worker's BuildStream user
+configuration. Use one worker and consistent BuildStream, plugin and
+project settings. Capture the graph **before** each build and use a
+separate main log per invocation. Take a new observation after the build.
+The following example uses project `p` and target `image.bst`.
+
+```sh
+mkdir -p runs
+bst-cas explore --worker linux-01 --sequence 1 --observation runs/01.jsonl
+bst-snapshot image.bst --cache-state -o runs/pre1.json
+bst --strict --log-file runs/build1.log build --deps run image.bst
+bst-cas explore --worker linux-01 --sequence 2 --observation runs/02.jsonl
+# Switch to the next revision or target on this worker.
+bst-snapshot image.bst --cache-state -o runs/pre2.json
+bst --strict --log-file runs/build2.log build --deps run image.bst
+bst-cas explore --worker linux-01 --sequence 3 --observation runs/03.jsonl
+```
+
+Save the following as `runs/pressure.json`, adjusting the mapping to
+your project. Each property in `artifacts` is the exact qualified
+element name from the snapshot and scheduler. The value is the exact
+`project/normalized-element` from the worker's artifact refs. Here
+`sdk.bst` is a junction into a project named `sdk`.
+
+```json
+{
+  "format_version": 1,
+  "worker": "linux-01",
+  "project": "p",
+  "observations": ["01.jsonl", "02.jsonl", "03.jsonl"],
+  "artifacts": {
+    "toolchain/llvm.bst": "p/toolchain-llvm",
+    "clang.bst": "p/clang",
+    "sdk.bst:lib.bst": "sdk/lib"
+  },
+  "runs": [
+    {"from_sequence": 1, "to_sequence": 2, "snapshot": "pre1.json", "log": "build1.log"},
+    {"from_sequence": 2, "to_sequence": 3, "snapshot": "pre2.json", "log": "build2.log"}
+  ]
+}
+```
+
+Paths resolve relative to the manifest. The worker applies to every run.
+You supply the correspondence between logs and sampling windows. A main
+log alone cannot establish its worker or absolute capture time. List runs
+oldest first. Bind every consecutive pair to at least one run. Multiple
+runs can share a pair. Leave gaps unbound. The normal duplicate-log checks
+apply. Use a separate manifest for a shorter window.
+
+```sh
+bst-cache-audit --pressure runs/pressure.json
+bst-cache-audit --pressure runs/pressure.json --json > runs/report.json
+bst-review --pressure runs/pressure.json
+```
+
+Review starts on the run list. Select the interval where you saw growth.
+The details include each growing package, lost keys, and any later job
+that restored a key. Press `0` for jobs, `u` for uncertain matches and
+`Enter` for the graph comparison. The normal audit and its repeat ranking
+describe raw scheduler evidence. Use `pressure.summary` for confirmed
+costs, especially when keys are abbreviated.
+
+### Read the evidence
+
+- `pressure.intervals` identifies each pair by sequence numbers and full
+  observation IDs. A job ID such as `3.1` means the first successful job
+  in run 3, using one-based positions in the report's `runs[].jobs`.
+  Each run points back to its snapshot and log.
+- `growth` lists packages whose distinct file bytes increased. A new
+  LLVM key with an identical tree can record build work with zero
+  growth. `events` links successful jobs for the package with strong
+  keys present at the end of the interval. This does not identify which
+  writer put a particular blob in storage.
+- `losses` lists keys that disappeared in this same interval. A shared
+  blob may still be present. For each grower, use the losses from other
+  packages only. If LLVM and Clang grew together and a missing library
+  was later rebuilt in 17 seconds, both rows can show 17 seconds under
+  `other_rebuild_seconds`. The summary counts the job once.
+- A loss closes on its first observed return. A matching successful
+  build supplies `rebuild_seconds`. A pull, unverified return or absent
+  return leaves it null. A gap breaks the link. Losses during cleanup
+  with no other growth remain visible outside the growth total.
+- The pressure summary separates first builds, builds of different keys,
+  same-key repeats and pulls. These durations sum job time, including
+  parallel jobs. The later rebuild total overlaps the build total.
+  Neither total measures wall-clock savings.
+
+Confirmation requires matching project, version, strict mode, options
+and plugin fingerprint, an unambiguous artifact mapping and a full key
+matching the snapshot, successful job and closing observation. A missing
+fingerprint can occur when `bst-snapshot` cannot inspect the plugins of
+an external `bst`. Multiple successes for the same element in one
+interval, normalization collisions, missing mappings, partial keys and
+contradictory cached build states remain uncertain. A ref without a key
+can interrupt attribution for its own package.
+
+The report describes sampled presence and observed work. Cache hits and
+the cause of removal remain unknown. Check independent worker cleanup
+and quota logs before attributing an eviction to LLVM. The replay uses
+the [observation limits](#private-observation-format) and caps pressure
+evidence at 100,000 growth, key-change and unkeyed package records.
+Split large series at a shared endpoint if needed.
+
 ## Index the local artifact cache
 
 ```sh

@@ -20,6 +20,7 @@ from bst_tools.core.cli import positive_int
 from . import release_args
 from .build_history import check_history, read_history
 from .build_log import read_log
+from .cache_pressure import Pressure
 from .cli_common import command, planning_arguments
 from .diff_cli import require_terminal, snapshots
 from .review_analysis import ReviewSeries
@@ -42,6 +43,7 @@ def configure(parser):
         metavar=("SNAPSHOT", "LOG"),
         help="Review cache activity across strict pre-build snapshots and logs, oldest first (repeatable)",
     )
+    parser.add_argument("--pressure", metavar="MANIFEST", help="Review offline CAS pressure and the exact bound jobs")
     parser.add_argument("--days", type=positive_int, help="Look back N days from the last dated --run snapshot")
     parser.add_argument("--target", action="append", help="Inspect this exact root (repeatable, first opens initially)")
     planning_arguments(parser.add_argument_group("Build plans (p)"))
@@ -92,6 +94,12 @@ def run(args):
         raise ValueError("Release options require --compare-releases")
     if (args.cas_directory or args.cas_index) and not args.cas_trees:
         raise ValueError("CAS options require --cas-trees ELEMENT OLD_DIGEST NEW_DIGEST")
+    pressure = None
+    if args.pressure:
+        if args.runs or args.days:
+            raise ValueError("--pressure supplies the complete series. Omit --run and --days.")
+        pressure = Pressure(args.pressure)
+        args.runs = pressure.pairs
     if args.runs:
         if args.old or args.new or args.actual or args.archives or args.artifact_report or args.cas_trees:
             raise ValueError("--run supplies its own comparison and logs. Attach artifacts in two-snapshot mode.")
@@ -101,7 +109,7 @@ def run(args):
         raise ValueError("--jobs requires --build-history")
     series = None
     if args.runs:
-        series = ReviewSeries(args.runs, args.days, args.deps or "run")
+        series = ReviewSeries(args.runs, args.days, args.deps or "run", pressure=pressure)
         end = len(series.runs)
         old, new, log, labels = series.load(max(1, end - 1), end)
     else:
