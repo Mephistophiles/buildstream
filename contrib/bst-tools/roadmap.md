@@ -3,14 +3,14 @@
 [The P44 architecture audit](ARCHITECTURE.md) covers all 33 commands at
 [498cf88](https://github.com/Mephistophiles/buildstream/tree/498cf8822b4b2f4fa01a4be00b88cb43a30be0f4/contrib/bst-tools).
 P25–P44 are complete. [P45](#p45) adds the Linux tracing preflight.
-Worker acceptance at scope 2 is open. [P46](#p46) is next.
+Worker acceptance at scope 2 is open. [P46](#p46) protects both SQLite
+indexes. [P47](#p47) is next.
 
 <a id="next-stages"></a>
 
 ## Priorities after the P44 audit
 
-First make a tracing denial actionable before scheduling a project build
-and prevent one tool from writing to another tool's database. Then make
+P45 and P46 cover tracing permission and index ownership. Next make
 it easier to follow an observation from a sandbox path to a provider and
 understand when the evidence permits a CI decision. The final three
 stages address measured costs in trace, release and graph queries.
@@ -18,8 +18,8 @@ stages address measured costs in trace, release and graph queries.
 | Phase | Outcome | Depends on | Status |
 | --- | --- | --- | --- |
 | [P45](#p45) | Check Linux tracing permissions before project commands run | P39, P40 | Worker acceptance |
-| [P46](#p46) | Reject foreign SQLite files before a CAS write | Existing CAS and SBOM indexes | Next |
-| [P47](#p47) | Install project plugins when the pipx environment lacks pip | P40, P41 | Planned |
+| [P46](#p46) | Reject foreign SQLite files before a CAS write | Existing CAS and SBOM indexes | Complete |
+| [P47](#p47) | Install project plugins when the pipx environment lacks pip | P40, P41 | Next |
 | [P48](#p48) | Explain ambiguous file ownership after a trace | P39 | Planned |
 | [P49](#p49) | Distinguish gaps that can hide dependency use | P39, P48 | Planned |
 | [P50](#p50) | Preserve plugin context across timing and cache comparisons | P39, P40 | Planned |
@@ -27,8 +27,8 @@ stages address measured costs in trace, release and graph queries.
 | [P52](#p52) | Reuse one journal across release input bindings | P34, P37 | Planned |
 | [P53](#p53) | Reduce repeated traversal in impact reports | P44 | Planned |
 
-P46 can proceed independently while a Linux worker is being prepared for
-P45. The order describes delivery priority. Only the dependency column
+P47 is independent of the remaining P45 worker check. The order describes
+delivery priority. Only the dependency column
 specifies prerequisites. Preserve standalone commands, the base wheel,
 offline operation, the acyclic package graph and the [v1 compatibility
 rules](API.md#version-policy). Keep historical results and old fixtures
@@ -91,15 +91,20 @@ only if events are captured, the build shell and its children lack
 [Finding A22](ARCHITECTURE.md#a22) · [CAS index](src/bst_tools/cas/index.py) ·
 [SBOM index](src/bst_tools/tree/sbom_index.py)
 
-- [ ] Give the CAS database a distinct application identity. Inspect identity,
+- [x] Give the CAS database a distinct application identity. Inspect identity,
   schema and layout before changing journal mode, creating tables or pruning.
   Check the requested CAS root before initializing storage.
-- [ ] Cover new empty files, recognized legacy CAS v1 files and current
+- [x] Cover new empty files, recognized legacy CAS v1 files and current
   databases. Upgrade a recognized layout transactionally. Reject ambiguous,
   foreign and mixed files with recovery guidance that preserves the original.
-- [ ] Apply the check at shared index open, including statistics, lookup,
+- [x] Apply the check at shared index open, including statistics, lookup,
   artifact inspection and TUI operations. Preserve read-only CAS object
   access and the distinction between indexed metadata and live ownership.
+
+The [shared open routine](src/bst_tools/core/sqlite_index.py) checks the
+complete layout under a write lock. CAS v2 carries the BSTC application ID.
+Only an exact untagged CAS v1 layout upgrades in place. SBOM retains BSTI
+and rejects mixed files, including those created by an older CAS writer.
 
 **Exit test.** Run `bst-cas stats`, lookup and prune on disposable SBOM,
 unrelated and mixed databases. Require exit 2 and unchanged application ID,

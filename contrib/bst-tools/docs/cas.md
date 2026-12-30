@@ -167,6 +167,23 @@ file paths in CAS. ELF records have `mode: null` and a separate `executable`
 flag in CAS mode, rather than inventing Unix permission bits. Names containing
 NUL or line breaks are rejected explicitly.
 
+## Private index ownership
+
+CAS indexes use SQLite application ID `BSTC` and schema version 2.
+On first open, an empty file is initialized. An untagged v1 file with
+the exact original CAS layout is upgraded in one transaction, retaining
+verified objects, inventories and analyses. Use separate files for
+`bst-cas --cas-index` and `bst-sbom --index` (application ID `BSTI`).
+The tools check the application ID, version and complete schema before
+writing. CAS also checks the local objects directory before creating
+the index and rechecks ownership before pruning.
+
+If either tool rejects a foreign, mixed, linked or unrecognized database,
+keep it intact. Select a fresh path for the derived index. Rebuild CAS
+inventories with `bst-cas index-cache --cas-index /path/to/new.sqlite3`
+or replay the original SBOM inputs with a new `--index`. Never clear an
+unrecognized database or edit its application ID to force an upgrade.
+
 ## Consumer behavior
 
 `bst-blame` uses the inventory for file ownership, overlaps, sizes, executable

@@ -27,9 +27,25 @@ from pathlib import Path
 from google.protobuf.message import DecodeError
 
 from bst_tools.core.cancellation import Cancelled
+from bst_tools.core.sqlite_index import begin_index, check_index
 
 from .digest import digest_parts
 from .reapi import Directory
+
+APPLICATION = 0x42535443  # BSTC
+SCHEMA = 2
+_TABLES = (
+    """CREATE TABLE trees (
+        digest TEXT PRIMARY KEY, payload TEXT NOT NULL, checksum TEXT NOT NULL,
+        accessed REAL NOT NULL)""",
+    """CREATE TABLE analyses (
+        digest TEXT NOT NULL, namespace TEXT NOT NULL,
+        payload TEXT NOT NULL, checksum TEXT NOT NULL, accessed REAL NOT NULL,
+        PRIMARY KEY (digest, namespace))""",
+    """CREATE TABLE verified (
+        location TEXT NOT NULL, digest TEXT NOT NULL, signature TEXT NOT NULL,
+        PRIMARY KEY (location, digest))""",
+)
 
 MAX_DIRECTORY = 16 * 1024 * 1024
 MAX_ENTRIES = 1_000_000
@@ -75,35 +91,22 @@ class Index:
         self.database = (
             Path(database or os.environ.get("BST_CAS_INDEX") or cache_home / "bst-cas" / "index.sqlite3")
             .expanduser()
-            .resolve()
+            .absolute()
         )
-        if self.database.is_relative_to(self.cas_directory):
+        if self.database.resolve().is_relative_to(self.cas_directory):
             raise ValueError("The derived index must be outside the read-only CAS directory")
-        self.database.parent.mkdir(parents=True, exist_ok=True)
-        # The comparison TUI serializes all access with its operation lock,
-        # but consecutive actions can run on different worker threads.
-        self.db = sqlite3.connect(self.database, timeout=30, isolation_level=None,
-                                  check_same_thread=not serialized_workers)
-        self.objects_fd = None
+        self.objects_fd = os.open(self.cas_directory / "objects", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        self.db = None
         try:
+            self.database.parent.mkdir(parents=True, exist_ok=True)
+            # The TUI serializes consecutive operations on different workers.
+            self.db = begin_index(
+                self.database, APPLICATION, SCHEMA, _TABLES, tool="bst-cas", option="--cas-index",
+                legacy=1, timeout=30, check_same_thread=not serialized_workers,
+            )
+            self.db.commit()
+            # SQLite requires a separate transaction for journal mode changes.
             self.db.execute("PRAGMA journal_mode=WAL")
-            version = self.db.execute("PRAGMA user_version").fetchone()[0]
-            if version not in (0, 1):
-                raise ValueError("Unsupported CAS index schema; use a new --cas-index path")
-            self.db.executescript("""
-                CREATE TABLE IF NOT EXISTS trees (
-                    digest TEXT PRIMARY KEY, payload TEXT NOT NULL, checksum TEXT NOT NULL,
-                    accessed REAL NOT NULL);
-                CREATE TABLE IF NOT EXISTS analyses (
-                    digest TEXT NOT NULL, namespace TEXT NOT NULL,
-                    payload TEXT NOT NULL, checksum TEXT NOT NULL, accessed REAL NOT NULL,
-                    PRIMARY KEY (digest, namespace));
-                CREATE TABLE IF NOT EXISTS verified (
-                    location TEXT NOT NULL, digest TEXT NOT NULL, signature TEXT NOT NULL,
-                    PRIMARY KEY (location, digest));
-                PRAGMA user_version=1;
-            """)
-            self.objects_fd = os.open(self.cas_directory / "objects", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
         except BaseException:
             self.close()
             raise
@@ -120,7 +123,8 @@ class Index:
         if self.objects_fd is not None:
             os.close(self.objects_fd)
             self.objects_fd = None
-        self.db.close()
+        if self.db is not None:
+            self.db.close()
 
     def check(self):
         if self.objects_fd is None:
@@ -331,6 +335,8 @@ class Index:
         cutoff = time.time() - older_than_days * 86400
         self.db.execute("BEGIN IMMEDIATE")
         try:
+            if not check_index(self.db, APPLICATION, SCHEMA, _TABLES):
+                raise ValueError("CAS index changed. Keep the original file and choose a new --cas-index path.")
             deleted = {
                 table: self.db.execute(f"DELETE FROM {table} WHERE accessed < ?", (cutoff,)).rowcount
                 for table in ("trees", "analyses")

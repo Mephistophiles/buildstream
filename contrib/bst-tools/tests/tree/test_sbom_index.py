@@ -237,3 +237,20 @@ def test_index_guards(tmp_path, capsys):
     assert not (root / "x.db").exists()
     run(capsys, [*args, "--index-stats"], status=2)
     run(capsys, ["--image", tmp_path / "img.tar"], db, status=2)
+
+
+def test_reject_cas_and_mixed_indexes(tmp_path, capsys):
+    root = bundle(tmp_path, {"img": fixture()[0]})
+    args = ["--containment", root, "--contents-of", "img"]
+    for mixed in (False, True):
+        path = tmp_path / f"index-{mixed}.db"
+        if mixed:
+            run(capsys, args, path)
+        with closing(sqlite3.connect(path, isolation_level=None)) as db:
+            if not mixed:
+                db.execute("PRAGMA application_id=0x42535443")
+                db.execute("PRAGMA user_version=2")
+            db.execute("CREATE TABLE trees(digest TEXT PRIMARY KEY)")
+        before = path.read_bytes()
+        assert "--index" in run(capsys, args, path, status=2)
+        assert path.read_bytes() == before

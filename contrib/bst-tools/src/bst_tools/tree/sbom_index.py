@@ -15,14 +15,13 @@
 
 import hashlib
 import io
-import os
 import sqlite3
-import stat
 from contextlib import contextmanager
 from pathlib import Path
 
 from bst_tools.core.json_input import bounded, decode
 from bst_tools.core.paths import normalize_path
+from bst_tools.core.sqlite_index import begin_index
 
 from .nested_tar import candidate
 from .release import _decode_report, encode_record
@@ -48,36 +47,6 @@ _TABLES = (
 )
 
 
-def _connect(path):
-    # Open as an ordinary file, never interpret the CLI value as an SQLite URI.
-    path = Path(path).absolute()
-    fd = os.open(path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
-    try:
-        info = os.fstat(fd)
-        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
-            raise ValueError("Expected a private regular index file")
-        return sqlite3.connect(path, isolation_level=None)
-    finally:
-        os.close(fd)
-
-
-def _begin(db):
-    db.execute("PRAGMA trusted_schema=OFF")
-    db.execute("PRAGMA foreign_keys=ON")
-    existing = db.execute("PRAGMA page_count").fetchone()[0]
-    db.execute("BEGIN IMMEDIATE")
-    app = db.execute("PRAGMA application_id").fetchone()[0]
-    version = db.execute("PRAGMA user_version").fetchone()[0]
-    if app == APPLICATION and version == SCHEMA:
-        return
-    if app or version or existing:
-        raise ValueError("Not a compatible bst-sbom index. Choose a new local file")
-    for sql in _TABLES:
-        db.execute(sql)
-    db.execute(f"PRAGMA application_id={APPLICATION}")
-    db.execute(f"PRAGMA user_version={SCHEMA}")
-
-
 @contextmanager
 def open_index(path, kind, *, roots=()):
     """Publish one complete selection or roll back, including on Ctrl-C."""
@@ -88,9 +57,8 @@ def open_index(path, kind, *, roots=()):
     if any(target.is_relative_to(Path(root).resolve()) for root in roots):
         raise ValueError("Keep the local index outside release directories")
     try:
-        db = _connect(path)
+        db = begin_index(path, APPLICATION, SCHEMA, _TABLES, tool="bst-sbom", option="--index")
         try:
-            _begin(db)
             index = Index(db, kind)
             yield index
             index.finish()
