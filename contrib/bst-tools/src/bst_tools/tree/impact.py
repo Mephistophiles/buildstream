@@ -13,9 +13,17 @@
 #
 """Read-only consumer analysis and counterfactual dependency graphs."""
 
+from collections import deque
 from dataclasses import replace
 
-from .traversal import ROLES, SCOPES, next_phase, path_to, walk
+from bst_tools.core.scope import (
+    ROLES,
+    SCOPES,
+    destination_state,
+    next_phase,
+    path_to,
+    walk,
+)
 
 
 def _scopes(scope):
@@ -38,23 +46,55 @@ def _names(states):
     return {name for name, _ in states}
 
 
-def _consumer_view(adjacency, target, element, scope):
-    # Reverse only the edges reachable from this root. Otherwise an unrelated
-    # consumer, or the build of a nested build tool, could leak into the report.
-    edges = {}
-    parents = walk(adjacency, [target], scope, edges=edges)
-    path = path_to(parents, element, scope)
-    direct, consumers = set(), set()
-    if path:
-        reverse = {name: [] for name, _ in parents}
-        for (parent, child), kinds in edges.items():
-            reverse[child].append((parent, kinds))
-        direct = {name for name, _ in reverse[element]} - {element}
-        consumers = _names(walk(reverse, [element], scope, reverse=True)) - {element}
+def _consumer_edges(incoming, roots, element, scope):
+    """Invert only transitions that can lead to this destination, once per scope."""
+    end = destination_state(element, scope)
+    follow = end[1]
+    forward = {end: []}
+    pending = [end]
+    if scope == "build" and element in roots:
+        forward[element, scope] = []  # Zero hops, even without a runtime route back.
+    while pending:
+        child = pending.pop()
+        for name, kinds in incoming[child[0]]:
+            # Only the initial hop can be in build phase. A root reached
+            # again at runtime has a separate set of outgoing transitions.
+            if scope == "build" and name in roots and next_phase(scope, kinds):
+                forward.setdefault((name, scope), []).append(child)
+            if next_phase(follow, kinds):
+                parent = name, follow
+                if parent not in forward:
+                    forward[parent] = []
+                    pending.append(parent)
+                forward[parent].append(child)
+    # Reverse discovery order need not match forward BFS tie breaking.
+    for children in forward.values():
+        children.sort()
+    return forward
+
+
+def _consumer_view(forward, target, element, scope):
+    start = target, scope
+    if start not in forward:
+        return {"path": None, "direct": [], "transitive": []}
+
+    # Every visited state lies on a walk from this target to the query.
+    # Continue through the destination to include consumers in its cycles.
+    parents = {start: None}
+    pending = deque(parents)
+    direct = set()
+    while pending:
+        state = pending.popleft()
+        for child in forward[state]:
+            if child[0] == element and state[0] != element:
+                direct.add(state[0])
+            if child not in parents:
+                parents[child] = state
+                pending.append(child)
     return {
-        "path": path,
+        "path": path_to(parents, element, scope),
         "direct": sorted(direct),
-        "transitive": sorted(consumers - direct),
+        "transitive": sorted(_names(parents) - direct - {element}),
     }
 
 
@@ -62,11 +102,16 @@ def consumers(graph, element, *, targets=None, scope="all"):
     """Partition consumers by minimum distance within each target's scope."""
     if element not in graph.nodes:
         raise ValueError(f"Element is absent from the loaded graph: {element}")
-    adjacency = graph.adjacency()
-    rows = []
-    for target in _targets(graph, targets):
-        views = {s: _consumer_view(adjacency, target, element, s) for s in _scopes(scope)}
-        rows.append({"target": target, "scopes": views})
+    roots = _targets(graph, targets)
+    scopes = _scopes(scope)
+    incoming = graph.adjacency(reverse=True)
+    rows = [{"target": target, "scopes": {}} for target in roots]
+    selected = set(roots)
+    for role in scopes:
+        forward = _consumer_edges(incoming, selected, element, role)
+        for row in rows:
+            row["scopes"][role] = _consumer_view(forward, row["target"], element, role)
+        del forward
     affected = [row["target"] for row in rows if row["scopes"][scope]["path"]]
     return {
         "format_version": 1,

@@ -517,3 +517,72 @@ destinations. Construction alone performs no live graph traversal.
 [Regression tests](../tests/tree/test_dependency_paths.py) compare live
 queries, saved snapshots and an independent search on generated graphs.
 They check visit and storage counts without timing thresholds.
+
+## Impact consumers
+
+Run [impact_consumers.py](impact_consumers.py) from a checkout containing
+the driver. To compare with [P52](https://github.com/Mephistophiles/buildstream/commit/d68cbfb06550d30ccfaf32f59a3172826d52843a),
+use the same Python environment with each revision's source directory
+on `PYTHONPATH`. No project or CAS is needed.
+
+```sh
+previous=$(mktemp -d)
+git archive d68cbfb contrib/bst-tools/src | tar -x -C "$previous"
+driver=contrib/bst-tools/benchmarks/impact_consumers.py
+PYTHONPATH="$previous/contrib/bst-tools/src" python3 "$driver" > before.jsonl
+PYTHONPATH=contrib/bst-tools/src python3 "$driver" > after.jsonl
+```
+
+The driver queries the same graph twice in build scope. Compare the
+`sha256` fields in corresponding rows to check the entire JSON result.
+All 32 reports matched on Linux with CPython 3.12.16. Each call rebuilds
+its own index, so first and repeated queries have identical counts.
+The `ms` field includes instrumentation and adjacency construction.
+Visit counts exclude adjacency construction, sorting and rendering.
+
+### Shared chain
+
+In [A29](../ARCHITECTURE.md#a29) each target builds against the first of
+N libraries in a runtime chain. For a query at that first library, the
+old search visited all N libraries per target. The new reverse search
+expands just that library and examines N incoming build edges. Their
+sources are initial states and cannot have predecessors in build phase.
+Each forward search visits the target and the library.
+
+| Targets | Old forward | Old reverse | New forward | New reverse | Indexed states | Indexed edges |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 250 | 62,750 | 500 | 500 | 1 | 251 | 250 |
+| 500 | 250,500 | 1,000 | 1,000 | 1 | 501 | 500 |
+| 1,000 | 1,001,000 | 2,000 | 2,000 | 1 | 1,001 | 1,000 |
+| 2,000 | 4,002,000 | 4,000 | 4,000 | 1 | 2,001 | 2,000 |
+
+Old visits count states dequeued in each search, including terminal
+build predecessors in reverse. New visits count states whose adjacency
+is read. The largest per-target predecessor map drops from N + 1 to two
+entries. The response still has N target rows, 2N path names and N
+direct consumers.
+
+### Other destinations and cycles
+
+The disjoint fixture gives each target its own library. The deep query
+selects the final library in the shared chain. The cycle adds a runtime
+edge from the last library to the first and queries the first library.
+These results use 2,000 targets. Consumer entries count both direct and
+transitive names across all target rows.
+
+| Graph | Forward | Reverse | Indexed states | Indexed edges | Largest target map | Path names | Consumer entries |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Disjoint | 2 | 1 | 2 | 1 | 2 | 2 | 1 |
+| Deep | 4,002,000 | 2,000 | 4,000 | 3,999 | 2,001 | 4,002,000 | 4,000,000 |
+| Cycle | 4,002,000 | 2,000 | 4,000 | 4,000 | 2,001 | 4,000 | 4,000,000 |
+
+The incoming adjacency, one scope's filtered edges and one target's
+predecessors take O(V + E) auxiliary space. A reverse search can include
+states outside the selected targets. Only states reached from a given
+target contribute to its row. Dense or cyclic graphs can still require
+many forward edge visits per target. Even a short path in a cycle can
+have a quadratic number of reported consumers across targets.
+
+[Regression tests](../tests/tree/test_impact_consumers.py) compare each
+scope with an independent fixed-point calculation and enforce counts
+without wall-clock thresholds.

@@ -276,13 +276,13 @@ also passed with direct, cold and warm searches.
 
 ### A29. Consumer analysis revisits a shared tail for every target
 
-**Measured · [P53](roadmap.md#p53).** Reused the [A20 shape](benchmarks/README.md#live-dependency-paths)
+**Resolved · [P53](roadmap.md#p53).** Reused the [A20 shape](benchmarks/README.md#live-dependency-paths)
 in a snapshot. Each of N targets has a build edge to library zero, followed
 by a chain of N libraries connected by run edges. Queried library zero in
 build scope. Counted calls to `__getitem__` on the forward adjacency
 dictionary, excluding its creation, reverse walks and rendering.
 
-| Targets | Saved paths | Why | Impact consumers | Impact target rows |
+| Targets | Saved paths | Why | Impact consumers before P53 | Impact target rows |
 | ---: | ---: | ---: | ---: | ---: |
 | 250 | 250 | 500 | 62,750 | 250 |
 | 500 | 500 | 1,000 | 250,500 | 500 |
@@ -290,12 +290,23 @@ dictionary, excluding its creation, reverse walks and rendering.
 
 [Saved paths](src/bst_tools/tree/model.py) stop at the destination.
 [Why](src/bst_tools/tree/graph_why.py) cuts outgoing edges there.
-[Consumer analysis](src/bst_tools/tree/impact.py) builds each target's
-full scoped edge set and then reverses it. This is repeated work, separate
-from the predecessor storage fixed by P44. Blindly cutting outgoing edges
-would change cycle behavior. Prune only states that cannot contribute to
-the query, preserving target membership, phase and direct versus transitive
-classification. Measure graphs with many legitimate consumers separately.
+[Consumer analysis](src/bst_tools/tree/impact.py) must also report
+consumers in cycles through the destination. Before P53 it built and
+reversed a full scoped graph for every target.
+
+P53 works backwards from the destination once per scope. The resulting
+forward edges distinguish the first build hop from runtime revisits of a
+target. A separate forward BFS from each selected target uses sorted
+children to preserve shortest-path ties. Every state it visits can
+reach the query. A consumer with both a direct edge and a longer route
+appears only in the direct list.
+
+The [benchmark](benchmarks/README.md#impact-consumers) recorded 4,000
+forward visits and one reverse expansion over 2,000 incoming edges for
+2,000 targets. The old search made 4,002,000 forward and 4,000 reverse
+visits. The full reports agree for the shared chain, disjoint targets,
+a deep destination and a cycle. The latter two produce four million
+consumer entries each at this size.
 
 ---
 

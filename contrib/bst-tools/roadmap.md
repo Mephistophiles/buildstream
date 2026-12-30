@@ -3,12 +3,13 @@
 [The P44 architecture audit](ARCHITECTURE.md) covers all 33 commands at
 [498cf88](https://github.com/Mephistophiles/buildstream/tree/498cf8822b4b2f4fa01a4be00b88cb43a30be0f4/contrib/bst-tools).
 P25–P44 are complete. [P45](#p45) adds the Linux tracing preflight.
-Worker acceptance at scope 2 is open. [P46](#p46) protects both SQLite
-indexes. [P47](#p47) adds plugin profiles for pip-free recorders.
+[P46](#p46) protects both SQLite indexes. [P47](#p47) adds plugin
+profiles for pip-free recorders.
 [P48](#p48) explains ambiguous staged inputs. [P49](#p49) classifies
 syscall gaps. [P50](#p50) checks timing context. [P51](#p51) bounds
 retained trace evidence for dependency decisions. [P52](#p52) shares
-release journal reads. [P53](#p53) is next.
+release journal reads. [P53](#p53) prunes consumer searches. P46–P53
+are complete. The remaining P45 check needs a worker at Yama scope 2.
 
 <a id="next-stages"></a>
 
@@ -29,7 +30,7 @@ The final three stages address measured costs in trace, release and graph querie
 | [P50](#p50) | Preserve plugin context across timing and cache comparisons | P39, P40 | Complete |
 | [P51](#p51) | Bound retained event detail for dependency decisions | P49 | Complete |
 | [P52](#p52) | Reuse one journal across release input bindings | P34, P37 | Complete |
-| [P53](#p53) | Reduce repeated traversal in impact reports | P44 | Next |
+| [P53](#p53) | Reduce repeated traversal in impact reports | P44 | Complete |
 
 P47 is independent of the remaining P45 worker check. The order describes
 delivery priority. Only the dependency column
@@ -276,20 +277,22 @@ passed, including cold and warm indexes.
 [Finding A29](ARCHITECTURE.md#a29) · [Impact analysis](src/bst_tools/tree/impact.py) ·
 [Scope transitions](src/bst_tools/core/scope.py)
 
-- [ ] Identify which scoped states can reach the queried element. Reuse
+- [x] Identify which scoped states can reach the queried element. Reuse
   the result across targets without mixing consumers from unrelated roots.
   Preserve build-root revisits, dual edges, cycles and tie breaking.
-- [ ] Keep the shortest path, direct consumers, transitive consumers and
+- [x] Keep the shortest path, direct consumers, transitive consumers and
   affected targets identical per scope. Keep simple-chain enumeration
   independent. Bound auxiliary storage without per-root closure caches.
-- [ ] Compare against the current implementation and an independent
+- [x] Compare against the current implementation and an independent
   reference on shared and disjoint graphs. Count forward and reverse
   visits, retained state, result entries and first versus repeated queries.
 
-**Exit test.** On A29 with 250, 500, 1,000 and 2,000 targets, show linear
-total traversal for a query at the first library and identical output.
-Also measure a deep destination and a cyclic graph with many real
-consumers. Retain the P44 storage bound and the acyclic import graph.
+**Exit test.** The [benchmark](benchmarks/README.md#impact-consumers)
+shows linear traversal at the first library for 250, 500, 1,000 and
+2,000 targets. All 32 reports match P52, including repeated queries,
+deep paths and cycles. [Consumer tests](tests/tree/test_impact_consumers.py)
+check independent results and visit counts. The [P44 storage checks](tests/tree/test_dependency_paths.py)
+and [acyclic import guard](tests/tree/test_imports.py) pass.
 
 ---
 
