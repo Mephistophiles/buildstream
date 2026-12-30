@@ -129,7 +129,7 @@ def test_invalid_pattern_does_not_checkout(project, monkeypatch, capsys):
 
 
 def test_interruption_is_incomplete(project, monkeypatch, capsys):
-    monkeypatch.setattr(cli, "validate", lambda args: None)
+    monkeypatch.setattr(cli, "validate", lambda args, *, timeout: None)
 
     def interrupted(*args, **kwargs):
         raise KeyboardInterrupt()
@@ -198,7 +198,7 @@ def test_why_skips_unmatched_paths_but_checks_reachability(project, capsys, monk
         pytest.fail("A search without hits should not render any dependency paths")
 
     monkeypatch.setattr(Paths, "to", unexpected)
-    monkeypatch.setattr(cli, "search", lambda *_: (item for item in ()))
+    monkeypatch.setattr(cli, "search", lambda *_, timeout: (item for item in ()))
     args = ["--json", "--why", "missing", "app.bst"]
     assert cli.main(args) == 1
     assert json.loads(capsys.readouterr().out.splitlines()[-1])["searched"] == 2
@@ -206,3 +206,47 @@ def test_why_skips_unmatched_paths_but_checks_reachability(project, capsys, monk
     monkeypatch.setattr(project, "paths", lambda *_: Paths({"app.bst": []}, ["app.bst"]))
     assert cli.main(args) == 2
     assert "Dependency graph changed" in capsys.readouterr().out
+
+
+def test_validation_timeout_before_selection(project, monkeypatch, capsys):
+    def fail(*args, **kwargs):
+        pytest.fail("validation must precede project selection")
+
+    monkeypatch.setattr(project, "select", fail)
+    command = [sys.executable, "-c", "import time; time.sleep(10)", "--", "."]
+    monkeypatch.setattr(cli, "rg_arguments", lambda args: command)
+    assert cli.main(["--json", "--timeout", "0.25", "needle", "app.bst"]) == 2
+    (error,) = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    assert error["type"] == "error" and "rg validation timed out" in error["message"]
+
+
+def test_rg_partial_timeout_preserves_rows_and_continues(project, monkeypatch, capsys):
+    script = """
+import os, sys, time
+if sys.argv[-1] == '-':
+    sys.exit(1)
+print('{"type":"match","data":{"path":{"text":"./main.c"},"lines":{"text":"needle"},"line_number":2,"submatches":[{"start":0,"end":6}]}}', flush=True)
+if os.path.basename(os.getcwd()) == 'app':
+    sys.stdout.write('{"type":')
+    sys.stdout.flush()
+    time.sleep(10)
+"""
+    monkeypatch.setattr(cli, "rg_arguments", lambda args: [sys.executable, "-c", script, "--", "."])
+    assert cli.main(["--json", "--timeout", "0.5", "needle", "app.bst"]) == 2
+    rows = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    assert [row["type"] for row in rows] == ["match", "error", "match", "summary"]
+    assert rows[1]["element"] == "app.bst" and "rg search timed out" in rows[1]["message"]
+    summary = rows[-1]
+    assert not summary["complete"] and summary["failed"] == summary["searched"] == 1
+    assert summary["matched_lines"] == summary["matched_files"] == 2
+
+
+def test_rg_bounded_validation_diagnostic(project, monkeypatch, capsys):
+    script = "import sys; sys.stderr.buffer.write(b'bad regex' + b'x'*4194304 + b'final'); sys.exit(2)"
+    monkeypatch.setattr(cli, "rg_arguments", lambda args: [sys.executable, "-c", script, "--", "."])
+    assert cli.main(["--json", "needle", "app.bst"]) == 2
+    error = json.loads(capsys.readouterr().out)
+    assert error["type"] == "error"
+    assert error["message"].startswith("rg validation exited 2: bad regex")
+    assert "[stderr truncated]" in error["message"] and error["message"].endswith("final")
+    assert len(error["message"]) < 17000

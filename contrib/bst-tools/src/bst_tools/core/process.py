@@ -13,12 +13,15 @@
 #
 """Bounded analyzer output and cancellable process groups, independent of Textual."""
 
+import io
+import math
 import os
 import signal
 import subprocess
 import sys
-import tempfile
+import tarfile
 import threading
+import time
 from contextlib import contextmanager
 from dataclasses import dataclass
 
@@ -147,44 +150,133 @@ def execute(arguments):
     return CliRunner(quiet=True)(arguments).stdout
 
 
-def stop(process):
-    if process.poll() is None:
-        try:
-            if os.name == "posix":
-                os.killpg(process.pid, signal.SIGTERM)
-            else:
-                process.terminate()
-        except ProcessLookupError:
-            pass
-        try:
-            process.wait(timeout=2)
-        except subprocess.TimeoutExpired:
-            kill_group(process)
-            process.wait()
-    # Reap descendants even if their group leader has already exited.
-    kill_group(process)
+STREAM_TIMEOUT = 120
+DIAGNOSTIC_LIMIT = 16 * 1024
+
+
+class _Diagnostics:
+    """Drain the pipe continuously. Keep the start and the last part of long errors."""
+
+    def __init__(self):
+        self.head = bytearray()
+        self.tail = bytearray()
+        self.truncated = False
+
+    def drain(self, stream):
+        half = DIAGNOSTIC_LIMIT // 2
+        with stream:
+            while chunk := stream.read1(16384):
+                take = min(half - len(self.head), len(chunk))
+                self.head.extend(chunk[:take])
+                self.tail.extend(chunk[take:])
+                if len(self.tail) > half:
+                    self.truncated = True
+                    del self.tail[:-half]
+
+
+def diagnostic_text(diagnostics):
+    """Format the bounded excerpt after the drain thread has finished."""
+    marker = b"\n[stderr truncated]\n" if diagnostics.truncated else b""
+    return (diagnostics.head + marker + diagnostics.tail).decode("utf-8", errors="replace").strip()
 
 
 @contextmanager
-def child(arguments, *, cwd=None, binary=False):
-    """Stream unbounded stdout; diagnostics go to disk, never a blocking pipe."""
-    with tempfile.TemporaryFile(mode="w+b") as diagnostics:
+def child(arguments, *, cwd=None, binary=False, timeout=STREAM_TIMEOUT, operation=None, cancelled=None):
+    """Own a streaming process until the consumer finishes, times out or leaves early."""
+    if not math.isfinite(timeout) or timeout <= 0:
+        raise ValueError("Expected a finite positive stream timeout")
+    operation = operation or os.path.basename(os.fsdecode(arguments[0]))
+    if cancelled is not None and cancelled.is_set():
+        raise Cancelled(f"{operation} cancelled")
+    deadline = time.monotonic() + timeout
+    done = threading.Event()
+    diagnostics = _Diagnostics()
+    failure = None
+    try:
         process = subprocess.Popen(
             arguments,
             cwd=cwd,
             stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
-            stderr=diagnostics,
+            stderr=subprocess.PIPE,
             start_new_session=os.name == "posix",
-            **({} if binary else {"text": True, "encoding": "utf-8", "errors": "strict"}),
         )
+    except OSError as exc:
+        raise ValueError(f"{operation} failed to start: {exc.strerror}") from exc
+
+    def watch():
+        # A blocking read cannot poll a deadline. The group may still hold a
+        # pipe after its leader exits, so never use poll() to disarm the timer.
+        nonlocal failure
+        while not done.is_set():
+            remaining = deadline - time.monotonic()
+            if cancelled is not None and cancelled.is_set():
+                failure = Cancelled(f"{operation} cancelled")
+            elif remaining <= 0:
+                failure = ValueError(f"{operation} timed out after {timeout:g}s")
+            else:
+                done.wait(min(remaining, 0.05 if cancelled is not None else threading.TIMEOUT_MAX))
+                continue
+            kill_group(process)
+            return
+
+    reader = threading.Thread(target=diagnostics.drain, args=(process.stderr,), daemon=True)
+    guard = threading.Thread(target=watch, daemon=True)
+    try:
+        if not binary:
+            process.stdout = io.TextIOWrapper(process.stdout, encoding="utf-8", errors="strict")
+        reader.start()
+        guard.start()
+        yield process, diagnostics
+    finally:
+        done.set()
+        if guard.ident is not None:
+            guard.join()
+        # Early closure, interrupts and helpers with inherited descriptors
+        # all require group cleanup, even after a successful wait().
+        kill_group(process)
+        process.wait()
+        process.stdout.close()
+        if reader.ident is not None:
+            reader.join()
+        else:
+            process.stderr.close()
+    if failure is not None:
+        detail = diagnostic_text(diagnostics)
+        if detail:
+            raise type(failure)(f"{failure}: {detail}")
+        raise failure
+
+
+@contextmanager
+def stream_output(
+    arguments, *, operation, timeout=STREAM_TIMEOUT, cwd=None, binary=False, accepted=(0,), cancelled=None
+):
+    """Deliver stdout incrementally and check the producer before committing a result."""
+    problem = None
+    with child(arguments, cwd=cwd, binary=binary, timeout=timeout, operation=operation, cancelled=cancelled) as (
+        process,
+        diagnostics,
+    ):
         try:
-            yield process, diagnostics
-        finally:
-            stop(process)
-            process.stdout.close()
-
-
-def diagnostic_text(diagnostics):
-    diagnostics.seek(0)
-    return diagnostics.read().decode("utf-8", errors="replace").strip()
+            yield process.stdout
+        except Cancelled:
+            raise
+        except (ValueError, tarfile.TarError) as exc:
+            # Empty or truncated output may be the first symptom of a tool
+            # failure. Let the deadline and stderr take precedence in that case.
+            problem = exc
+            status = process.poll()
+        else:
+            # Tar readers stop at an end marker. Drain remaining padding, or
+            # discard validation output, without blocking a writer on wait().
+            while process.stdout.read(64 * 1024):
+                pass
+            status = process.wait()
+    if problem is not None or status not in accepted:
+        if status is not None and status not in accepted:
+            reason = f"exited {status}"
+        else:
+            reason = f"invalid output: {problem}"
+        detail = diagnostic_text(diagnostics)
+        raise ValueError(f"{operation} {reason}" + (f": {detail}" if detail else "")) from problem

@@ -127,6 +127,18 @@ or integration command is executed. There is no strict offline switch in this
 version. Exporting a large LLVM artifact can take time and read substantial data
 even when only one file is compared.
 
+Use `bst-blame --timeout 600 --compare-content /usr/lib/libc++.so product.bst`
+to allow up to ten minutes per streamed artifact checkout. The default is
+120 seconds per owner, including the final tar padding, EOF and process
+exit. This option leaves project queries, local CAS reads and saved
+archives unchanged.
+
+A timeout or failed checkout leaves the affected comparison `incomplete`.
+The listing still identifies owners, but the failed export contributes
+no hash or text. Check `coverage.errors` and the exit code. Long checkout
+diagnostics retain the first and last 8 KiB of stderr with a visible
+`[stderr truncated]` marker.
+
 SHA-256 comparisons distinguish byte-identical and different contents; executable
 flags and other displayed metadata are reported independently. `--diff` implies
 comparison and adds unified text diffs against the first owner for UTF-8 files

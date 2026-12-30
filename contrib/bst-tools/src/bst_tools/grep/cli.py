@@ -22,6 +22,7 @@ import sys
 
 from bst_tools import artifacts
 from bst_tools.core import cli
+from bst_tools.core.process import STREAM_TIMEOUT
 from bst_tools.core.project import Project
 from .search import rg_arguments, search, validate
 
@@ -41,6 +42,10 @@ def parser():
         "Source checkout may fetch missing sources; open workspaces are searched directly.",
     )
     cli.project_options(result)
+    result.add_argument(
+        "--timeout", type=cli.positive_float, default=STREAM_TIMEOUT, metavar="SECONDS",
+        help="Deadline per ripgrep validation or search (default 120 seconds)",
+    )
     result.add_argument(
         "--in",
         dest="area",
@@ -167,7 +172,7 @@ def _run(args, output, cas):
     if shutil.which("rg") is None:
         raise ValueError("rg is missing from PATH")
     command = rg_arguments(args)
-    validate(command)
+    validate(command, timeout=args.timeout)
     skipped = []
     if archives:
         selected = dict.fromkeys(archives, "")
@@ -216,7 +221,7 @@ def _run(args, output, cas):
                     raise ValueError("Dependency graph changed while loading; retry the search")
                 # Stop rg before the checkout context removes its files, even
                 # when the output consumer closes the pipe or the user interrupts.
-                with closing(search(root, command)) as records:
+                with closing(search(root, command, timeout=args.timeout)) as records:
                     for record in records:
                         record.update(element=name, area=args.area, origin=origin)
                         if paths is not None:
@@ -259,7 +264,7 @@ def cached_sources(args, output, cas):
     if shutil.which("rg") is None:
         raise ValueError("rg is missing from PATH")
     command = rg_arguments(args)
-    validate(command)
+    validate(command, timeout=args.timeout)
     matched_lines, matched_files, searched = 0, set(), 0
     seen, reports = set(), []
     owners, owner_errors = source_owners(cas)
@@ -267,7 +272,7 @@ def cached_sources(args, output, cas):
     def scan(ref, digest, entries):
         nonlocal matched_lines, searched
         with artifacts.Artifact.from_indexed_tree(cas, digest, entries).files() as (root, origin):
-            with closing(search(root, command)) as records:
+            with closing(search(root, command, timeout=args.timeout)) as records:
                 for record in records:
                     known = owners.get(digest, [])
                     labels = [owner["element"] for owner in known]

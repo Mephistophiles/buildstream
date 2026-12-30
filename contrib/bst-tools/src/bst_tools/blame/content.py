@@ -19,6 +19,7 @@ import tarfile
 
 from .index import normalize_path
 from bst_tools.artifacts import checkout_stream
+from bst_tools.core.process import STREAM_TIMEOUT
 
 TEXT_LIMIT = 64 * 1024
 DIFF_LIMIT = 200
@@ -65,7 +66,7 @@ def inspect_archive(stream, wanted, *, text=False):
     return result
 
 
-def fingerprints(project, name, wanted, *, text=False):
+def fingerprints(project, name, wanted, *, text=False, timeout=STREAM_TIMEOUT):
     artifact = next(iter(wanted.values())).get("_artifact")
     if artifact is not None:
         result = {}
@@ -82,11 +83,11 @@ def fingerprints(project, name, wanted, *, text=False):
                 result[path] = record
         return result
     expected_key = next(iter(wanted.values()))["artifact_key"]
-    with checkout_stream(project, name, expected_key) as stream:
+    with checkout_stream(project, name, expected_key, timeout=timeout) as stream:
         return inspect_archive(stream, wanted, text=text)
 
 
-def compare(project, index, coverage, *, text=False):
+def compare(project, index, coverage, *, text=False, timeout=STREAM_TIMEOUT):
     by_element = {}
     for path, owners in index.items():
         if len(owners) < 2:
@@ -96,7 +97,7 @@ def compare(project, index, coverage, *, text=False):
                 by_element.setdefault(owner["element"], {})[path] = owner
     for name, wanted in sorted(by_element.items()):
         try:
-            result = fingerprints(project, name, wanted, text=text)
+            result = fingerprints(project, name, wanted, text=text, timeout=timeout)
             for path, record in result.items():
                 wanted[path].update(record)
         except (OSError, ValueError, tarfile.TarError) as error:

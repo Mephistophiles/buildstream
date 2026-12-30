@@ -21,6 +21,7 @@ from .content import compare, describe
 from .index import collect, normalize_path
 from bst_tools import artifacts
 from bst_tools.core import cli
+from bst_tools.core.process import STREAM_TIMEOUT
 from bst_tools.core.project import Project
 
 
@@ -33,6 +34,10 @@ def parser():
         "Optional content comparison exports artifacts and may retrieve missing data.",
     )
     cli.project_options(result)
+    result.add_argument(
+        "--timeout", type=cli.positive_float, default=STREAM_TIMEOUT, metavar="SECONDS",
+        help="Deadline per streamed artifact checkout (default 120 seconds)",
+    )
     cli.dependency_option(result, "all")
     result.add_argument("--glob", action="store_true", help="Interpret PATH as a case-sensitive shell-style pattern")
     result.add_argument(
@@ -167,7 +172,7 @@ def _run(args, output, cas):
     if comparing:
         if sys.stderr.isatty() and not archives and cas is None:
             print("Comparing artifact contents (checkout may retrieve missing data)...", file=sys.stderr)
-        compare(project, index, coverage, text=args.diff)
+        compare(project, index, coverage, text=args.diff, timeout=args.timeout)
     for path, owners in sorted(index.items()):
         if args.commands:
             for owner in owners:

@@ -18,7 +18,7 @@ import json
 import os
 from pathlib import PurePosixPath
 
-from bst_tools.core.process import child, diagnostic_text
+from bst_tools.core.process import STREAM_TIMEOUT, stream_output
 
 
 def rg_arguments(args):
@@ -51,14 +51,12 @@ def rg_arguments(args):
     return command
 
 
-def validate(command):
+def validate(command, *, timeout=STREAM_TIMEOUT):
     # Validate regex/globs before project loading or a potentially large checkout.
     # --files doesn't compile regexes; an empty stdin search does.
     validation = command[:-2] + ["-"]
-    with child(validation) as (process, diagnostics):
-        process.communicate()
-        if process.returncode not in (0, 1):
-            raise ValueError(diagnostic_text(diagnostics) or "Invalid ripgrep search")
+    with stream_output(validation, operation="rg validation", binary=True, timeout=timeout, accepted=(0, 1)):
+        pass
 
 
 def data_bytes(value):
@@ -67,9 +65,9 @@ def data_bytes(value):
     return base64.b64decode(value["bytes"], validate=True)
 
 
-def search(root, command):
-    with child(command, cwd=root) as (process, diagnostics):
-        for line in process.stdout:
+def search(root, command, *, timeout=STREAM_TIMEOUT):
+    with stream_output(command, cwd=root, operation="rg search", timeout=timeout, accepted=(0, 1)) as stdout:
+        for line in stdout:
             event = json.loads(line)
             if event["type"] not in ("match", "context"):
                 continue
@@ -95,6 +93,3 @@ def search(root, command):
             if "bytes" in data["path"]:
                 record["path_base64"] = base64.b64encode(os.fsencode(path)).decode("ascii")
             yield record
-        process.wait()
-        if process.returncode not in (0, 1):
-            raise ValueError(diagnostic_text(diagnostics) or f"ripgrep exited {process.returncode}")

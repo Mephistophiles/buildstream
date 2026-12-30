@@ -72,6 +72,7 @@ syntax; `-F` selects literal text. Multiline and PCRE2 matching are not exposed.
 | `--option NAME VALUE` | Project option; repeat as needed |
 | `-g GLOB` | Include/exclude relative paths; repeat, e.g. `-g '*.c' -g '!vendor/**'` |
 | `--why` | One shortest dependency path per applicable target |
+| `--timeout SECONDS` | Deadline for each ripgrep invocation, including pattern validation (default 120) |
 | `--json` | Versioned JSON Lines without color escapes |
 | `--color auto/always/never` | Text coloring; auto respects `NO_COLOR` |
 
@@ -126,6 +127,20 @@ must require a final `complete: true` summary and check the process exit status.
 | 1 | Complete search without matches |
 | 2 | Invalid arguments, unavailable data, command failure, or incomplete search |
 | 130 | Interrupted; child processes are stopped before temporary files are removed |
+
+## Slow searches and diagnostics
+
+For a large tree, try `bst-grep --timeout 600 needle app.bst`. The timer
+starts separately for pattern validation and each tree, including cached
+sources and saved archives. It covers the whole ripgrep invocation, even
+when matches keep arriving. BuildStream project queries and source exports
+retain their own limits.
+
+A validation timeout stops the command before checkout. A search timeout
+keeps earlier rows, reports an error for that tree and allows other trees
+to be searched. Check the final summary and exit code. Long diagnostics
+show the first and last 8 KiB of stderr around `[stderr truncated]`.
+The reader streams matches independently of this diagnostic limit.
 
 ## Source and configuration semantics
 

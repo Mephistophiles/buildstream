@@ -3,7 +3,7 @@
 Reviewed 2026-12-30 at [b0d6958](https://github.com/Mephistophiles/buildstream/tree/b0d6958ceebf9c5f9699afc0d174d57363249434/contrib/bst-tools).
 [Roadmap P54–P63](roadmap.md#next-stages) · [P44 audit](#architecture-review-of-bst-tools-after-p44)
 
-**[P54](roadmap.md#p54) through [P61](roadmap.md#p61) are complete.**
+**[P54](roadmap.md#p54) through [P62](roadmap.md#p62) are complete.**
 CI checks each successful job. The explorer checks for changes to refs
 during a scan and can associate strong keys with tree pairs across scans.
 Shared file probes are scoped to one metadata root or artifact batch.
@@ -253,14 +253,21 @@ Release publication retains its independent document and work budgets.
 
 ### A38. Streaming subprocess errors are materialized in full
 
-**Reproduced · [P62](roadmap.md#p62).** A local stand-in for a failed
-checkout wrote 4 MiB to stderr. [checkout_stream](src/bst_tools/artifacts.py)
-raised a 4,194,304-character diagnostic. The [streaming runner](src/bst_tools/core/process.py)
-spools diagnostics to disk and reads the whole file on error.
-[Blame](src/bst_tools/blame/content.py) can retain one such string per
-failed owner. [Grep](src/bst_tools/grep/search.py) also uses this runner.
-Unlike the bounded command runner, this path has no elapsed-time limit.
-Streaming tar bytes and search matches should remain incremental.
+**Resolved in [P62](roadmap.md#p62).** A failed checkout that wrote
+4 MiB of ASCII diagnostics previously produced a 4,194,304-character
+exception. Replaying a 4 MiB failure with exit code 9 through
+[`checkout_stream`](src/bst_tools/artifacts.py) now produced 16,436
+characters including the operation, exit code and truncation marker.
+The [streaming runner](src/bst_tools/core/process.py) drains stderr
+concurrently and keeps 8 KiB at each end without a temporary file.
+Diagnostics identify the operation without printing the invocation or
+environment. Treat the tool's own stderr as potentially sensitive.
+
+One elapsed deadline covers stdout reads, tar padding and process exit.
+The watchdog targets the owned process group on POSIX even if the group
+leader has exited. [Grep](docs/grep.md#slow-searches-and-diagnostics)
+preserves partial matches and [blame](docs/blame.md#optional-content-comparison)
+retains owner metadata without publishing a failed comparison's hashes.
 
 <a id="a39"></a>
 

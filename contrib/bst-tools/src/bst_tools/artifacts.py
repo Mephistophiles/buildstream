@@ -29,7 +29,7 @@ from .core.archive import (
     check_cancelled,
 )
 from .core.paths import normalize_path
-from .core.process import Cancelled, CommandRunner, child, diagnostic_text
+from .core.process import STREAM_TIMEOUT, Cancelled, CommandRunner, stream_output
 
 
 @dataclass(frozen=True)
@@ -247,16 +247,12 @@ def preview_member(path, name):
 
 
 @contextmanager
-def checkout_stream(project, name, expected_key):
+def checkout_stream(project, name, expected_key, *, timeout=STREAM_TIMEOUT):
     """Stream a selected-file comparison without retaining an entire live export."""
-    with child(project.checkout_command(name), binary=True) as (process, diagnostics):
-        yield process.stdout
-        # Drain padding past the tar end marker before waiting on a pipe writer.
-        while process.stdout.read(64 * 1024):
-            pass
-        process.wait()
-        if process.returncode:
-            raise ValueError(diagnostic_text(diagnostics) or f"bst checkout exited {process.returncode}")
+    with stream_output(
+        project.checkout_command(name), operation="bst artifact checkout", binary=True, timeout=timeout
+    ) as stream:
+        yield stream
     records = project.report([name], ("full-key",))
     if len(records) != 1 or records[0]["full-key"].strip() != expected_key:
         raise ValueError("Artifact key changed while comparing; retry")

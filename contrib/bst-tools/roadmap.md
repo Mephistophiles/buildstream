@@ -10,8 +10,8 @@ of the offline work below.
 
 ## Priorities after the P53 audit
 
-**Next is [P62](#p62).** Bound diagnostic output and execution time
-for streaming subprocesses.
+**Next is [P63](#p63).** Reduce repeated graph traversal and memory
+use for multi-target `bst-du` reports.
 
 | Phase | Deliverable | Depends on | Status |
 | --- | --- | --- | --- |
@@ -23,8 +23,8 @@ for streaming subprocesses.
 | [P59](#p59) | Correlate package growth, lost keys and later work | P54, P58 | Complete |
 | [P60](#p60) | Follow an observed files tree into release outputs | P52, P56 | Complete |
 | [P61](#p61) | Carry explicit trace limits through review and lint | P49, P51 | Complete |
-| [P62](#p62) | Bound streaming diagnostics and stalled subprocesses | Shared process runner | Next |
-| [P63](#p63) | Reduce repeated closure work in bst-du | P44, P53 | Planned |
+| [P62](#p62) | Bound streaming diagnostics and stalled subprocesses | Shared process runner | Complete |
+| [P63](#p63) | Reduce repeated closure work in bst-du | P44, P53 | Next |
 
 The dependency column shows which stages can proceed independently.
 Preserve standalone commands, the base wheel, [API v1 compatibility](API.md#version-policy) and the acyclic
@@ -235,17 +235,20 @@ See [reviewing large trace journals](README.md#reviewing-large-trace-journals).
 
 [Finding A38](ARCHITECTURE.md#a38) · [Process adapter](src/bst_tools/core/process.py)
 
-- [ ] Keep streaming stdout for archive comparison and ripgrep. Drain
+- [x] Keep streaming stdout for archive comparison and ripgrep. Drain
   stderr into a bounded buffer with a visible truncation marker. Include
   the tool, operation and failure reason without exposing environment data.
-- [ ] Apply configurable deadlines while consuming streams, waiting for
+- [x] Apply configurable deadlines while consuming streams, waiting for
   EOF and draining tar padding. Cancel and reap the owned process group.
   Keep partial output and final coverage consistent with existing contracts.
 
-**Exit test.** Use disposable helpers emitting 4 MiB of diagnostics,
-a delayed stream, a failed checkout and a child retaining a pipe.
-Check bounded memory and temporary storage, prompt cancellation, no
-surviving helpers, successful large streams and unchanged JSONL framing.
+**Complete.** [Streaming tests](tests/core/test_streaming.py) check
+4 MiB diagnostics without disk spooling, successful large streams,
+timeouts under continuous output and after EOF, cancellation and a
+descendant holding a pipe. [Blame](tests/blame/test_cli.py) covers
+failed checkouts and stalled tar padding. [Grep](tests/grep/test_cli.py)
+checks validation and partial searches with JSON Lines output.
+Both commands accept `--timeout` per streamed operation.
 
 <a id="p63"></a>
 

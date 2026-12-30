@@ -93,7 +93,7 @@ def test_no_match_distinguishes_complete_and_incomplete(fake_project, capsys):
 
 def test_diff_implies_content_comparison(fake_project, monkeypatch, capsys):
     calls = []
-    monkeypatch.setattr(cli, "compare", lambda project, index, coverage, *, text: calls.append(text))
+    monkeypatch.setattr(cli, "compare", lambda project, index, coverage, *, text, timeout: calls.append(text))
     assert cli.main(["--json", "--diff", "/usr/lib/a", "app.bst"]) == 0
     assert calls == [True]
     assert json_rows(capsys)[0]["content_comparison"] == "incomplete"
@@ -133,3 +133,29 @@ def test_help_is_independent_of_other_tools():
 
 def test_terminal_control_characters_are_escaped():
     assert cli.safe("path\n\x1b[31m") == "path\\x0a\\x1b[31m"
+
+
+def test_checkout_failure_and_padding_timeout_keep_owners(fake_project, monkeypatch, capsys):
+    from .test_content import archive
+
+    data = archive([("usr/lib/a", b"test", "file")]).getvalue()
+
+    def command(self, name):
+        if name == "a.bst":
+            code = "import sys; sys.stderr.write('checkout failed' + 'x'*4194304 + 'end'); sys.exit(7)"
+        else:
+            # The tar and all selected bytes are valid, but the writer never closes the pipe.
+            code = f"import sys,time; sys.stdout.buffer.write({data!r} + b'\\0'*200000); sys.stdout.flush(); time.sleep(10)"
+        return [sys.executable, "-c", code]
+
+    monkeypatch.setattr(fake_project, "checkout_command", command, raising=False)
+    assert cli.main(["--json", "--timeout", "0.5", "--diff", "/usr/lib/a", "app.bst"]) == 2
+    path, summary = json_rows(capsys)
+    assert path["type"] == "path" and path["content_comparison"] == "incomplete"
+    assert len(path["owners"]) == 2 and not any("sha256" in owner for owner in path["owners"])
+    assert summary["type"] == "summary" and not summary["coverage"]["complete"]
+    failed, stalled = summary["coverage"]["errors"]
+    message = failed["message"]
+    assert "bst artifact checkout" in message and "checkout failed" in message
+    assert "[stderr truncated]" in message and message.endswith("end") and len(message) < 17000
+    assert "bst artifact checkout timed out" in stalled["message"]

@@ -333,6 +333,14 @@ See [CLI conventions](docs/cli.md) for output selection and compatibility.
 Use `--format jsonl` for `bst-blame`, `bst-grep` and project `bst-cas find`.
 These streams retain `--json` as an alias for JSON Lines.
 
+The [grep search](docs/grep.md#slow-searches-and-diagnostics) and
+[blame comparison](docs/blame.md#optional-content-comparison) use
+`--timeout SECONDS` per streamed command (default 120). A failed search
+can follow valid matches. A failed checkout can leave valid owner rows.
+Require the terminal summary, check `complete` or `coverage.complete`
+and inspect exit status. The `[stderr truncated]` marker concerns the
+diagnostic excerpt only.
+
 Use `--format json` for document reports. `bst-snapshot` and `bst-build-history`
 already write JSON by default. For a compressed snapshot, first export it
 with `bst-snapshot --from-snapshot FILE --format json`. `bst-browse` and
