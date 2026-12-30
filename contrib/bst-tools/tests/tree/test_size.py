@@ -74,3 +74,33 @@ def test_offline_size_cli_snapshot_budget_and_missing(tmp_path, capsys):
     assert json.loads(capsys.readouterr().out)["coverage"]["missing"] == ["shared"]
     assert main(["--archive", "a", str(tmp_path / "a.tar")]) == 0
     assert "4 B" in capsys.readouterr().out
+
+
+def test_shared_archive_hardlink_counts_paths_and_missing_occurrences(tmp_path, capsys):
+    snapshot = tmp_path / "graph.json"
+    write_snapshot(graph(), snapshot)
+    args = ["--snapshot", str(snapshot), "--format", "json"]
+    for name in ("a", "b"):
+        path = archive(tmp_path / (name + ".tar"), [(name, b"same")])
+        args.extend(["--archive", name, str(path)])
+    assert main(args) == 2
+    incomplete = json.loads(capsys.readouterr().out)
+    for row in incomplete["roots"]:
+        assert row["closure"]["missing"] == ["shared"]
+        assert row["closure"]["file_bytes"] is None
+        assert row["closure"]["known_file_bytes"] == row["exclusive"]["file_bytes"] == 4
+
+    path = archive(tmp_path / "shared.tar", [("file", b"same")])
+    with tarfile.open(path, "a") as bundle:
+        link = tarfile.TarInfo("other")
+        link.type = tarfile.LNKTYPE
+        link.linkname = "file"
+        bundle.addfile(link)
+    assert main([*args, "--archive", "shared", str(path)]) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["total"]["file_bytes"] == 16
+    assert report["total"]["content_unique_bytes"] == 4
+    for row in report["roots"]:
+        assert row["closure"]["file_bytes"] == 12
+        assert row["closure"]["regular_file_paths"] == 3
+        assert row["closure"]["content_unique_bytes"] == row["exclusive"]["file_bytes"] == 4

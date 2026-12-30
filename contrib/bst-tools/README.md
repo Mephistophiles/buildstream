@@ -1356,6 +1356,19 @@ symlink bodies and archive headers are excluded. These distinctions also appear
 in the versioned JSON report. `--check-max BYTES` exits 1 only for a complete total
 above the budget; incomplete/error exits 2. Normal success exits 0.
 
+For example, if both `product.bst` and `sdk.bst` depend on `lib.bst`, each
+closure includes the library and neither root counts it as exclusive.
+If each root instead ships its own copy of the same file, both paths
+count towards their respective exclusive sizes. The total counts both
+paths and the content-unique total counts the bytes once. For local CAS
+storage by package, use [bst-cas explore](docs/cas.md#explore-retained-packages).
+
+A single multi-target invocation reuses work along shared dependency
+chains. For `--scope build`, each target starts with its build dependencies
+and follows runtime edges thereafter, even when the path revisits a target.
+Large incomplete reports can still repeat missing names in many closures.
+See the [size benchmarks](benchmarks/README.md#multi-target-artifact-sizes).
+
 For binary growth attribution, use [bst-diff --bloaty](docs/diff.md).
 
 ## Configuration provenance

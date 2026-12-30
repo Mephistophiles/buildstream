@@ -10,8 +10,8 @@ of the offline work below.
 
 ## Priorities after the P53 audit
 
-**Next is [P63](#p63).** Reduce repeated graph traversal and memory
-use for multi-target `bst-du` reports.
+**[P54](#p54) through [P63](#p63) are complete.** The remaining
+[P45 worker check](#p45) is independent of these stages.
 
 | Phase | Deliverable | Depends on | Status |
 | --- | --- | --- | --- |
@@ -24,7 +24,7 @@ use for multi-target `bst-du` reports.
 | [P60](#p60) | Follow an observed files tree into release outputs | P52, P56 | Complete |
 | [P61](#p61) | Carry explicit trace limits through review and lint | P49, P51 | Complete |
 | [P62](#p62) | Bound streaming diagnostics and stalled subprocesses | Shared process runner | Complete |
-| [P63](#p63) | Reduce repeated closure work in bst-du | P44, P53 | Next |
+| [P63](#p63) | Reduce repeated closure work in bst-du | P44, P53 | Complete |
 
 The dependency column shows which stages can proceed independently.
 Preserve standalone commands, the base wheel, [API v1 compatibility](API.md#version-policy) and the acyclic
@@ -256,18 +256,20 @@ Both commands accept `--timeout` per streamed operation.
 
 [Finding A39](ARCHITECTURE.md#a39) · [Size reports](src/bst_tools/tree/size.py)
 
-- [ ] Remove retained closure sets per root. Compute root membership
+- [x] Remove retained closure sets per root. Compute root membership
   sufficient for exclusive element totals. Reuse shared suffix metrics
   on chains with multiple roots and keep a bounded general graph fallback.
-- [ ] Preserve build-root revisits, runtime dependencies, cycles, hardlink
+- [x] Preserve build-root revisits, runtime dependencies, cycles, hardlink
   paths, content sharing, skipped elements and unknown totals. Distinguish
   root-exclusive logical bytes from CAS ownership and disk usage.
 
-**Exit test.** Compare full reports with an independent traversal on
-generated graphs. Measure 250, 500, 1,000 and 2,000 roots with shared and
-disjoint tails. Require linear auxiliary state and linear graph visits on
-the A39 fixture. Account separately for manifests, file work and output
-including repeated missing names. Test archive and CAS providers.
+**Complete.** [Graph tests](tests/tree/test_size_graphs.py) compare
+full reports with independent traversal and bound visits, scans and
+traced allocations on shared and disjoint chains. [Archive](tests/tree/test_size.py)
+and [CAS](tests/cas/test_consumers.py) fixtures cover logical paths,
+identical content and exclusive elements. All 24 [benchmark reports](benchmarks/README.md#multi-target-artifact-sizes)
+matched P62 across 250 to 2,000 targets. At 2,000 targets sharing
+one chain, forward visits fell from 6,003,000 to 10,000.
 
 ---
 

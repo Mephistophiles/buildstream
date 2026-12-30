@@ -3,7 +3,7 @@
 Reviewed 2026-12-30 at [b0d6958](https://github.com/Mephistophiles/buildstream/tree/b0d6958ceebf9c5f9699afc0d174d57363249434/contrib/bst-tools).
 [Roadmap P54–P63](roadmap.md#next-stages) · [P44 audit](#architecture-review-of-bst-tools-after-p44)
 
-**[P54](roadmap.md#p54) through [P62](roadmap.md#p62) are complete.**
+**[P54](roadmap.md#p54) through [P63](roadmap.md#p63) are complete.**
 CI checks each successful job. The explorer checks for changes to refs
 during a scan and can associate strong keys with tree pairs across scans.
 Shared file probes are scoped to one metadata root or artifact batch.
@@ -273,7 +273,7 @@ retains owner metadata without publishing a failed comparison's hashes.
 
 ### A39. Logical size reports retain a closure per target
 
-**Measured · [P63](roadmap.md#p63).** Used the [A29](#a29) graph in build
+**Resolved in [P63](roadmap.md#p63).** The baseline used the [A29](#a29) graph in build
 scope with empty manifests for all elements. Counted forward adjacency
 lookups inside [size_report](src/bst_tools/tree/size.py), excluding graph
 construction. This isolates graph work from artifact I/O.
@@ -284,10 +284,19 @@ construction. This isolates graph work from artifact I/O.
 | 500 | 375,750 | 250,500 | 1,000 |
 | 1,000 | 1,501,500 | 1,001,000 | 2,000 |
 
-Each root reaches itself and all N libraries. The library closures add
-N(N+1)/2 visits. The existing linear fast path applies to one non-build
-root. P53 prunes paths to a known destination, while size accounting must
-include every reachable file and deduplicate content across elements.
+Each root reaches itself and all N libraries. The old library closures
+added N(N+1)/2 visits. The [new traversal](src/bst_tools/tree/size.py)
+labels each (element, phase) with a single root or marks it shared.
+Only two distinct roots need to expand a state. Build and runtime labels
+merge by element after the walks finish.
+
+From each leaf, a reverse walk follows parents with one allowed child.
+Reversible counts track file paths, digest multiplicity and missing names
+on the active chain. A runtime revisit of a build root contributes once.
+For branches and cycles, each unresolved closure uses one independent
+traversal. Auxiliary graph state remains O(V + E), plus digest counters,
+input manifests and report data. General graphs can still take quadratic
+or greater work. See [measurements and output costs](benchmarks/README.md#multi-target-artifact-sizes).
 
 ---
 

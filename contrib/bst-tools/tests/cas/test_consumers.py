@@ -182,6 +182,22 @@ def test_size_uses_digests_and_shared_tree_once(cas, database, project, monkeypa
     assert report["total"]["content_unique_bytes"] == 20
     assert report["coverage"]["cas_index"]["trees"] == 1
     assert report["coverage"]["cas_index"]["shared_tree_reuses"] == 1
+    assert [r["exclusive"]["file_bytes"] for r in report["roots"]] == [20, 20]
+
+    # The same CAS tree backs three logical elements. Only the dependency
+    # shared in the graph is excluded from both roots' exclusive sizes.
+    project.roots["shared.bst"] = project.roots["one.bst"]
+    graph.nodes["shared.bst"] = {"kind": "import", "key": "key-shared.bst"}
+    for name in graph.targets:
+        graph.edges[name, "shared.bst"] = frozenset(["build"])
+    assert size.main([*args, "--scope", "build"]) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["total"]["file_bytes"] == 60
+    assert report["total"]["content_unique_bytes"] == 20
+    assert report["coverage"]["cas_index"]["shared_tree_reuses"] == 2
+    for row in report["roots"]:
+        assert row["closure"]["file_bytes"] == 40
+        assert row["closure"]["content_unique_bytes"] == row["exclusive"]["file_bytes"] == 20
 
 
 def test_wire_projection_matches_buildstream_proto(cas, database):

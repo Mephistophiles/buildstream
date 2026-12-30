@@ -284,8 +284,9 @@ produce a consistent time improvement for switching.
 Suggestion cases use one consumer with 1,000 direct build inputs and no
 timing history or rebuild explanation. With those options, each candidate
 still requires scheduling or propagation through a modified graph. The size
-case has 1,000 edges and one distinct file per element. Branched graphs,
-multiple roots and build scope use general closure traversal. Missing-element
+case has 1,000 edges and one distinct file per element. P20 used general
+traversal for multiple roots and build scope. [P63](#multi-target-artifact-sizes)
+extends chain reuse to those cases. Missing-element
 lists and the report itself can still grow quadratically. Regression tests
 check work counts and report equality independently of wall time.
 
@@ -586,3 +587,63 @@ have a quadratic number of reported consumers across targets.
 [Regression tests](../tests/tree/test_impact_consumers.py) compare each
 scope with an independent fixed-point calculation and enforce counts
 without wall-clock thresholds.
+
+## Multi-target artifact sizes
+
+[Size driver](size.py) for [A39](../ARCHITECTURE.md#a39). Run from the
+repository root using the same Python interpreter for both revisions.
+Each invocation measures 250, 500, 1,000 and 2,000 targets in build scope.
+Each target has one build edge. On the shared graph it leads to the
+first library of an N-library runtime chain. On the disjoint graph each
+target has its own library.
+
+```sh
+previous=$(mktemp -d)
+git archive 6adde4d contrib/bst-tools/src | tar -x -C "$previous"
+driver=contrib/bst-tools/benchmarks/size.py
+for data in empty files missing; do
+    PYTHONPATH="$previous/contrib/bst-tools/src" python3 "$driver" --data "$data" > "before-$data.jsonl"
+    PYTHONPATH=contrib/bst-tools/src python3 "$driver" --data "$data" > "after-$data.jsonl"
+done
+```
+
+All 24 pairs of full JSON reports had identical `sha256` values on
+Linux with CPython 3.12.16. The table uses empty manifests to isolate
+graph and report costs. Visits count forward adjacency lookups, excluding
+construction. Times and Python allocation peaks include adjacency
+construction, report creation and instrumentation. They exclude fixture
+generation, provider I/O and JSON serialization. These are single runs.
+
+| Graph | Targets | P62 visits | P63 visits | P62 peak MiB | P63 peak MiB |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Shared | 250 | 94,125 | 1,250 | 2.79 | 0.78 |
+| Shared | 500 | 375,750 | 2,500 | 17.34 | 1.58 |
+| Shared | 1,000 | 1,501,500 | 5,000 | 34.60 | 3.07 |
+| Shared | 2,000 | 6,003,000 | 10,000 | 256.73 | 6.09 |
+| Disjoint | 250 | 750 | 1,000 | 0.78 | 0.75 |
+| Disjoint | 500 | 1,500 | 2,000 | 1.57 | 1.51 |
+| Disjoint | 1,000 | 3,000 | 4,000 | 3.11 | 2.99 |
+| Disjoint | 2,000 | 6,000 | 8,000 | 6.28 | 5.92 |
+
+At 2,000 targets the shared case took 49,087.8 ms before and 280.6 ms
+after. The disjoint case took 236.0 and 272.3 ms respectively. Disjoint
+libraries get an extra visit to classify their chain, with no common
+suffix to reuse. [Tests](../tests/tree/test_size_graphs.py) enforce
+linear budgets for graph visits, manifest scans and traced memory on
+these fixtures. Timing varies by host.
+
+- `manifests` counts input inventories. `scans` counts in-memory iterations
+  over those inventories. `files` counts file entries visited. With
+  `--data files` each manifest contains one file, distributed across 31
+  digests. For 4,000 manifests the shared case dropped from 10,015,000
+  file visits to 18,000. The disjoint case dropped from 22,000 to 20,000.
+- `retained` and `peak` are traced bytes at return and at peak.
+  `rows` counts root and element rows. `missing` counts repeated missing
+  names across these rows, excluding total and coverage. With 2,000
+  shared targets and all library manifests absent, 6,000 rows contained
+  10,003,000 missing names. The serialized report occupied 107,249,520
+  bytes in the driver's JSON encoding. Sharing metric records in memory
+  still leaves all those names in the output.
+- General graphs can require a traversal for each branching or cyclic
+  closure and its ancestors. Only one such traversal is retained at a
+  time. Sorting and emitting missing names can dominate incomplete reports.

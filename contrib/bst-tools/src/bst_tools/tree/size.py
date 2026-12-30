@@ -13,20 +13,21 @@
 #
 """Logical artifact/closure sizes with explicit content-unique and root-exclusive metrics."""
 
-from collections import Counter
 import json
 import threading
+from collections import Counter, defaultdict
 
-from .adapter import capture
 from bst_tools import artifacts
-from bst_tools.core.project import Project
 from bst_tools.core.archive import FILE_KINDS
 from bst_tools.core.cli import positive_int
-from bst_tools.core.runtime import resolve_bst
 from bst_tools.core.process import CliRunner
+from bst_tools.core.project import Project
+from bst_tools.core.runtime import resolve_bst
+
+from .adapter import capture
 from .cli_common import command, project_arguments
 from .model import Graph, read_snapshot
-from .traversal import reachable
+from .traversal import reachable, steps
 
 
 def configure_parser(p):
@@ -52,82 +53,157 @@ def configure_parser(p):
     artifacts.cas_arguments(p)
 
 
+class _Metrics:
+    """Accumulate one set of elements, with reversible updates for shared chains."""
+
+    def __init__(self, manifests, skipped):
+        self.manifests = manifests
+        self.skipped = skipped
+        self.absent = set()
+        self.copies = Counter()
+        self.count = self.total = self.unique = 0
+
+    def update(self, name, delta=1):
+        if name in self.skipped:
+            return
+        if name not in self.manifests:
+            if delta > 0:
+                self.absent.add(name)
+            else:
+                self.absent.remove(name)
+            return
+        for entry in self.manifests[name].values():
+            if entry["type"] not in FILE_KINDS:
+                continue
+            size, digest = entry["size"], entry["sha256"]
+            self.count += delta
+            self.total += delta * size
+            if digest not in self.copies:
+                self.unique += size
+            self.copies[digest] += delta
+            if not self.copies[digest]:
+                self.unique -= size
+                del self.copies[digest]
+
+    def result(self):
+        return {
+            "file_bytes": None if self.absent else self.total,
+            "known_file_bytes": self.total,
+            "content_unique_bytes": None if self.absent else self.unique,
+            "known_content_unique_bytes": self.unique,
+            "regular_file_paths": self.count,
+            "missing": sorted(self.absent),
+        }
+
+
+def _membership(adjacency, targets, scope):
+    """Return exclusive elements by target and all reachable traversal states."""
+    # Finish one root before starting the next. A state already reached by
+    # two distinct roots has only shared descendants. Expand it at most twice.
+    owners = {}
+    for root in targets:
+        pending = [(root, scope)]
+        while pending:
+            state = pending.pop()
+            if state in owners and owners[state] in (root, None):
+                continue
+            owners[state] = None if state in owners else root
+            pending.extend(child for child, _ in steps(adjacency, state))
+
+    # A build root may also occur in runtime phase. Merge the two labels
+    # only after traversal, since their outgoing edges differ.
+    elements = {}
+    for (name, _), owner in owners.items():
+        if elements.setdefault(name, owner) != owner:
+            elements[name] = None
+    exclusive = {root: [] for root in targets}
+    for name, owner in elements.items():
+        if owner is not None:
+            exclusive[owner].append(name)
+    return exclusive, set(owners)
+
+
+def _chain_metrics(adjacency, states, starts, metrics):
+    """Walk backward from leaves through states with just one dependency.
+
+    Each active path is a complete closure. Undo the latest addition before
+    visiting a sibling so that trees with a common tail share its file work.
+    Branching states, cycles and their ancestors never enter this walk.
+    """
+    parents = defaultdict(list)
+    pending = []
+    for state in states:
+        children = steps(adjacency, state)
+        first = next(children, None)
+        if first is None:
+            pending.append((state, False))
+        elif next(children, None) is None:
+            parents[first[0]].append(state)
+
+    results = {}
+    active = set()
+    while pending:
+        state, leaving = pending.pop()
+        name, _ = state
+        if leaving:
+            active.remove(name)
+            metrics.update(name, -1)
+            continue
+        # A build root revisited via a runtime edge counts once. Its build
+        # state has no predecessors, so no additional unwind is needed.
+        if name not in active:
+            metrics.update(name)
+            active.add(name)
+            pending.append((state, True))
+        if starts[name] == state:
+            results[name] = metrics.result()
+        pending.extend((parent, False) for parent in parents.get(state, ()))
+    return results
+
+
 def size_report(graph, manifests, errors=()):
     skipped = {n for n, v in graph.nodes.items() if v["kind"] in ("stack", "junction")}
-    expected = set(graph.nodes) - skipped
-    missing = sorted(expected - manifests.keys())
 
-    def metrics(names, *, prefixes=None):
-        # Callers pass each element once. On a linear graph each prefix of
-        # the leaf-to-root order is also the complete closure of its last node.
-        absent = []
-        content = {}
-        count = total = unique = 0
-
-        def result():
-            return {
-                "file_bytes": None if absent else total,
-                "known_file_bytes": total,
-                "content_unique_bytes": None if absent else unique,
-                "known_content_unique_bytes": unique,
-                "regular_file_paths": count,
-                "missing": sorted(absent),
-            }
-
+    def metrics(names):
+        values = _Metrics(manifests, skipped)
         for name in names:
-            if name in expected:
-                if name not in manifests:
-                    absent.append(name)
-                else:
-                    for entry in manifests[name].values():
-                        if entry["type"] in FILE_KINDS:
-                            size, digest = entry["size"], entry["sha256"]
-                            total += size
-                            count += 1
-                            unique += size - content.get(digest, 0)
-                            content[digest] = size
-            if prefixes is not None:
-                prefixes[name] = result()
-        return result()
+            values.update(name)
+        return values.result()
 
     adjacency = graph.adjacency()
     targets = set(graph.targets)
-
-    def closure(name):
-        # A non-root in a build view is already in the runtime phase.
-        scope = "run" if graph.scope == "build" and name not in targets else graph.scope
-        return reachable(adjacency, name, scope)
-
-    closures = {root: closure(root) for root in targets}
-    linear = {}
-    if len(targets) == 1 and graph.scope != "build" and len(graph.edges) == len(graph.nodes) - 1:
-        root = graph.targets[0]
-        if len(closures[root]) == len(graph.nodes) and all(len(row) <= 1 for row in adjacency.values()):
-            chain = [root]
-            while children := adjacency[chain[-1]]:
-                chain.append(children[0][0])
-            metrics(reversed(chain), prefixes=linear)
-
-    used = Counter(n for names in closures.values() for n in names)
+    exclusive, states = _membership(adjacency, targets, graph.scope)
+    starts = {
+        name: (name, "run" if graph.scope == "build" and name not in targets else graph.scope) for name in graph.nodes
+    }
+    # An unscoped snapshot can contain elements outside the requested roots.
+    states.update(starts.values())
+    closures = _chain_metrics(adjacency, states, starts, _Metrics(manifests, skipped))
+    rows = []
+    for name in sorted(graph.nodes):
+        if name not in closures:
+            # General graphs need exact deduplication. Retain only the metrics
+            # for the report, releasing each traversal before the next one.
+            closures[name] = metrics(reachable(adjacency, *starts[name]))
+        rows.append(
+            {
+                "element": name,
+                "kind": graph.nodes[name]["kind"],
+                "key": graph.nodes[name]["key"],
+                "own": metrics([name]),
+                "closure": closures[name],
+            }
+        )
     roots = [
-        {"element": root, "closure": metrics(names), "exclusive": metrics(n for n in names if used[n] == 1)}
-        for root, names in sorted(closures.items())
+        {"element": root, "closure": closures[root], "exclusive": metrics(exclusive[root])} for root in sorted(targets)
     ]
-    rows = [
-        {
-            "element": name,
-            "kind": graph.nodes[name]["kind"],
-            "key": graph.nodes[name]["key"],
-            "own": metrics([name]),
-            "closure": linear[name] if linear else metrics(closures[name] if name in closures else closure(name)),
-        }
-        for name in sorted(graph.nodes)
-    ]
+    total = metrics(graph.nodes)
+    missing = total["missing"]
     return {
         "format_version": 1,
         "query": "size",
         "scope": graph.scope,
-        "total": metrics(graph.nodes),
+        "total": total,
         "roots": roots,
         "elements": rows,
         "coverage": {

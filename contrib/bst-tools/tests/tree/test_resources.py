@@ -225,6 +225,8 @@ def test_chain_sizes_match_independent_closures():
     }
     rows = size_report(g, manifests)["elements"]
     assert Manifest.scans <= 5 * len(names)
-    # A second root disables the single-chain shortcut without changing any element's closure.
+    # Adding a nested root changes exclusivity without changing any element's closure.
+    Manifest.scans = 0
     g.targets.append("49")
     assert rows == size_report(g, manifests)["elements"]
+    assert Manifest.scans <= 5 * len(names)
