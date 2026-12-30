@@ -210,8 +210,7 @@ class Artifact(FileContent):
         if self.index is None:
             return self.entries[name]["elf"]
         # A header probe is not a verified content read or a reusable analysis.
-        with self.index._open(self.digest(name)) as stream:
-            return stream.read(4) == b"\x7fELF"
+        return self.index.read_header(self.digest(name)) == b"\x7fELF"
 
     def analyze(self, name, namespace, analyzer):
         self.check()

@@ -81,6 +81,31 @@ class _Inventory:
         )
         return total, largest
 
+    def summarize(self, packages):
+        rows = []
+        for number, (name, item) in enumerate(sorted(packages.items())):
+            self.index.check()
+            keys = {key for key, _ in item.values() if key}
+            variants = {variant for _, variant in item.values()}
+            total, largest = self.measure(number, variants)
+            rows.append(
+                {
+                    "element": name,
+                    "refs": len(item),
+                    "keys": len(keys),
+                    "strong_keys": sorted(keys),
+                    "unkeyed_refs": sum(not key for key, _ in item.values()),
+                    "variants": len(variants),
+                    "bytes": total,
+                    "largest_bytes": largest,
+                    "extra_bytes": total - largest,
+                }
+            )
+        amounts = dict(self.db.execute("SELECT owner,sum(size) FROM inventory GROUP BY owner"))
+        for number, row in enumerate(rows):
+            row["exclusive_bytes"] = amounts.get(number, 0)
+        return rows, amounts
+
 
 @database_errors
 def explore(
@@ -95,6 +120,7 @@ def explore(
     ref_count = 0
     packages = {}
     skipped = 0
+    removed = False
     with closing(sqlite3.connect("")) as db:
         content = _Inventory(index, db)
 
@@ -124,34 +150,30 @@ def explore(
             if variant == (None, None):
                 skipped += 1
                 return
-            item = packages.setdefault(name, {"refs": 0, "keys": set(), "variants": set(), "unkeyed_refs": 0})
-            item["refs"] += 1
-            if artifact.strong_key:
-                item["keys"].add(artifact.strong_key)
-            else:
-                item["unkeyed_refs"] += 1
-            item["variants"].add(variant)
+            packages.setdefault(name, {})[ref] = (artifact.strong_key, variant)
 
-        with scan_cache(index, refs_directory, on_metadata=record) as scan:
-            rows = []
-            for number, (name, item) in enumerate(sorted(packages.items())):
-                total, largest = content.measure(number, item["variants"])
-                rows.append(
-                    {
-                        "element": name,
-                        "refs": item["refs"],
-                        "keys": len(item["keys"]),
-                        "strong_keys": sorted(item["keys"]),
-                        "unkeyed_refs": item["unkeyed_refs"],
-                        "variants": len(item["variants"]),
-                        "bytes": total,
-                        "largest_bytes": largest,
-                        "extra_bytes": total - largest,
-                    }
-                )
-            amounts = dict(db.execute("SELECT owner,sum(size) FROM inventory GROUP BY owner"))
-            for number, row in enumerate(rows):
-                row["exclusive_bytes"] = amounts.get(number, 0)
+        def remove_missing(failed, error):
+            nonlocal removed
+            missing = {content.trees[root]: reason for root, reason in failed.items() if root in content.trees}
+            for name in list(packages):
+                item = packages[name]
+                for ref in list(item):
+                    index.check()
+                    for tree in item[ref][1]:
+                        if tree in missing:
+                            error(ref, missing[tree])
+                            removed = True
+                            del item[ref]
+                            break
+                if not item:
+                    del packages[name]
+
+        with scan_cache(index, refs_directory, on_metadata=record, on_missing=remove_missing) as scan:
+            rows, amounts = content.summarize(packages)
+        if removed:
+            # Late GC can also change exclusivity for surviving packages.
+            db.execute("DELETE FROM inventory")
+            rows, amounts = content.summarize(packages)
     # Filtering must never turn a shared blob into an exclusive one.
     matches = [row for row in rows if fnmatch.fnmatchcase(row["element"], pattern)]
     field = {"extra": "extra_bytes", "exclusive": "exclusive_bytes"}.get(sort, sort)

@@ -10,17 +10,17 @@ of the offline work below.
 
 ## Priorities after the P53 audit
 
-**Next is [P57](#p57).** Reduce repeated presence checks for shared CAS
-blobs. The [64-tree benchmark](benchmarks/cas_explore.py) opens one shared
-blob 2,048 times even on a warm index.
+**Next is [P58](#p58).** Rank packages by storage turnover across a
+sequence of complete cache observations. Track additions and losses
+even when the final size equals the initial size.
 
 | Phase | Deliverable | Depends on | Status |
 | --- | --- | --- | --- |
 | [P54](#p54) | Detect conflicting scheduler evidence in CI | P50 | Complete |
 | [P55](#p55) | Detect changes during a cache scan | P46 | Complete |
 | [P56](#p56) | Retain key-to-tree identity and report content changes | P55 | Complete |
-| [P57](#p57) | Reduce redundant CAS file checks | P55 | Next |
-| [P58](#p58) | Rank cache turnover over ordered observations | P56 | Planned |
+| [P57](#p57) | Reduce redundant CAS file checks | P55 | Complete |
+| [P58](#p58) | Rank cache turnover over ordered observations | P56 | Next |
 | [P59](#p59) | Correlate package growth, lost keys and later work | P54, P58 | Planned |
 | [P60](#p60) | Follow an observed files tree into release outputs | P52, P56 | Planned |
 | [P61](#p61) | Carry explicit trace limits through review and lint | P49, P51 | Planned |
@@ -114,19 +114,22 @@ output, scope selection, limits and incomplete observations. See the
 
 [Finding A33](ARCHITECTURE.md#a33) · [CAS index](src/bst_tools/cas/index.py)
 
-- [ ] Measure directory verification, file presence probes and actual
+- [x] Measure directory verification, file presence probes and actual
   file reads separately. Reuse presence evidence by digest and size in
   a bounded operation-local store. Recheck at the scan boundary and
   account for every affected ref if an object disappears.
-- [ ] Keep content verification on reads, cancellation, path metadata,
+- [x] Keep content verification on reads, cancellation, path metadata,
   duplicate paths with distinct names and per-consumer diagnostics.
   No persisted positive presence verdict may outlive the operation.
 
-**Exit test.** For the 64-tree fixture, preserve 4,105 unique bytes and
-64 variants. Bound shared blob opens by the number of validation passes
-on cold and warm scans. Vary path and tree counts independently. Test GC
-between passes, a wrong size, a new scan after deletion and cancellation.
-Run live CAS, grep, blame, ELF, diff and artifact regressions.
+**Complete.** The [64-tree benchmark](benchmarks/cas_explore.py) opens
+the shared blob twice per scan, down from 2,048 on both cold and warm
+indexes. Both retain 4,105 unique bytes and 64 variants, with no reads
+of file bodies. [Regression tests](tests/cas/test_presence.py) vary
+path and tree counts independently and cover late GC, bad sizes,
+cancellation, retry, alias diagnostics and the temporary storage limit.
+The [live suite](tests/cas/test_cas_live.py) exercises the shared CAS
+through grep, blame, ELF, diff and artifact consumers.
 
 <a id="p58"></a>
 

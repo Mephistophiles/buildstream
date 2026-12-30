@@ -88,24 +88,32 @@ def replacement(index):
     }
 
 
-def shared(index):
+def shared(index, *, trees=64, paths=32):
     common = put(index, b"libshared")
-    files = {f"lib{i}": common for i in range(32)}
-    for number in range(64):
+    files = {f"lib{i}": common for i in range(paths)}
+    for number in range(trees):
         key = f"{number:064x}"
         root = tree(index, {**files, "other": put(index, key.encode())})
         publish(index, "llvm", key, root)
 
     result = {}
     for label in ("cold", "warm"):
-        hits = index.hits
+        before = index.stats()
         with patch.object(index, "_open", wraps=index._open) as calls:
             scan = explore(index)
-        assert scan["complete"] and scan["unique_bytes"] == 4105
+        after = index.stats()
+        assert scan["complete"] and scan["unique_bytes"] == 9 + trees * 64
+        assert scan["rows"][0]["variants"] == trees
         result[label] = {
-            "tree_hits": index.hits - hits,
+            "tree_hits": after["hits"] - before["hits"],
+            "unique_bytes": scan["unique_bytes"],
+            "variants": scan["rows"][0]["variants"],
+            **{key: after[key] - before[key] for key in ("directory_verifications", "file_probes", "file_reads")},
             "shared_blob_opens": sum(call.args[0] == f"{common[0]}/{common[1]}" for call in calls.call_args_list),
         }
+        assert result[label]["shared_blob_opens"] == 2
+        assert result[label]["file_probes"] == 2 * (trees + 1)
+        assert result[label]["file_reads"] == 0
     return result
 
 

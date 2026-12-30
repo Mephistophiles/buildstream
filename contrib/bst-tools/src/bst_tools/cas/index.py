@@ -101,8 +101,15 @@ class Index:
             self.database.parent.mkdir(parents=True, exist_ok=True)
             # The TUI serializes consecutive operations on different workers.
             self.db = begin_index(
-                self.database, APPLICATION, SCHEMA, _TABLES, tool="bst-cas", option="--cas-index",
-                legacy=1, timeout=30, check_same_thread=not serialized_workers,
+                self.database,
+                APPLICATION,
+                SCHEMA,
+                _TABLES,
+                tool="bst-cas",
+                option="--cas-index",
+                legacy=1,
+                timeout=30,
+                check_same_thread=not serialized_workers,
             )
             self.db.commit()
             # SQLite requires a separate transaction for journal mode changes.
@@ -112,6 +119,8 @@ class Index:
             raise
         self.hits = self.misses = self.analysis_hits = self.analysis_misses = 0
         self.identity_queries = self.shared_tree_reuses = 0
+        self.directory_verifications = self.file_probes = self.file_reads = 0
+        self._presence = None
 
     def __enter__(self):
         return self
@@ -157,15 +166,39 @@ class Index:
         info = os.fstat(stream.fileno())
         return repr((info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns))
 
-    @contextmanager
+    def probe_file(self, digest):
+        """Check existence, type and declared size without reading the file body."""
+        self.file_probes += 1
+        with self._open(digest):
+            pass
+
+    def read_header(self, digest):
+        """Read only the four-byte magic for format detection, without caching a verdict."""
+        with self._open(digest) as stream:
+            self.file_reads += 1
+            return stream.read(4)
+
+    def verify_directory(self, digest):
+        with self._verified(digest, directory=True):
+            pass
+
     def blob(self, digest):
         """Verified seekable read-only content. No links, fetching or execution."""
+        return self._verified(digest)
+
+    @contextmanager
+    def _verified(self, digest, *, directory=False, cached_analysis=False):
+        if directory:
+            self.directory_verifications += 1
         with self._database_context(), self._open(digest) as stream:
             before = self._signature(stream)
             row = self.db.execute(
                 "SELECT signature FROM verified WHERE location=? AND digest=?", (str(self.cas_directory), digest)
             ).fetchone()
-            if row is None or row[0] != before:
+            verify = row is None or row[0] != before
+            if not directory and (verify or not cached_analysis):
+                self.file_reads += 1
+            if verify:
                 hash_ = hashlib.sha256()
                 while chunk := stream.read(1024 * 1024):
                     self.check()
@@ -195,8 +228,10 @@ class Index:
         row = self.db.execute("SELECT payload, checksum FROM trees WHERE digest=?", (digest,)).fetchone()
         if row:
             inventory = decode(*row)
-            if not isinstance(inventory, dict) or not isinstance(inventory.get("directories"), list) or (
-                digest not in inventory["directories"] or not isinstance(inventory.get("entries"), list)
+            if (
+                not isinstance(inventory, dict)
+                or not isinstance(inventory.get("directories"), list)
+                or (digest not in inventory["directories"] or not isinstance(inventory.get("entries"), list))
             ):
                 raise ValueError("Invalid cached CAS tree identity or inventory")
             self.hits += 1
@@ -206,17 +241,30 @@ class Index:
         # Derived metadata must never make a GC'd local artifact look present.
         # Directories are checksum-verified, file presence is checked without
         # reading file bodies. File content is verified on blob()/analyze().
+        if len(inventory["entries"]) > MAX_ENTRIES:
+            raise ValueError("CAS tree exceeds entry limit")
         for directory in inventory["directories"]:
-            with self.blob(directory):
-                pass
+            self.verify_directory(directory)
+            if self._presence is not None:
+                self._presence.add(digest, directory, directory=True)
+        checked = set()
         for entry in inventory["entries"]:
-            if not isinstance(entry, dict) or not {"kind", "path", "size", "executable", "link_target"} <= entry.keys():
+            self.check()
+            if (
+                not isinstance(entry, dict)
+                or not {"kind", "path", "size", "executable", "link_target"} <= entry.keys()
+            ):
                 raise ValueError("Invalid cached CAS entry")
             if entry["kind"] != "symlink":
-                digest_parts(entry.get("digest"))
-            if entry["kind"] == "file":
-                with self._open(entry["digest"]):
-                    pass
+                _, size = digest_parts(entry.get("digest"))
+                if entry["kind"] == "file" and (type(entry["size"]) is not int or entry["size"] != size):
+                    raise ValueError("Inconsistent cached CAS entry size")
+            if entry["kind"] == "file" and entry["digest"] not in checked:
+                if self._presence is None:
+                    self.probe_file(entry["digest"])
+                else:
+                    self._presence.add(digest, entry["digest"])
+                checked.add(entry["digest"])
         if not row:
             payload, checksum = encode(inventory)
             self.db.execute(
@@ -235,7 +283,7 @@ class Index:
                 raise ValueError("CAS tree exceeds depth/entry limit")
             if digest_parts(digest)[1] > MAX_DIRECTORY:
                 raise ValueError("CAS Directory exceeds 16 MiB")
-            with self.blob(digest) as stream:
+            with self._verified(digest, directory=True) as stream:
                 try:
                     directory = Directory.FromString(stream.read())
                 except DecodeError as error:
@@ -281,10 +329,12 @@ class Index:
     @database_errors
     def analyze(self, digest, namespace, analyzer):
         """Cache a JSON-serializable analysis; caller versions its parser/options."""
-        with self.blob(digest) as stream:
-            row = self.db.execute(
-                "SELECT payload, checksum FROM analyses WHERE digest=? AND namespace=?", (digest, namespace)
-            ).fetchone()
+        self.check()
+        digest_parts(digest)
+        row = self.db.execute(
+            "SELECT payload, checksum FROM analyses WHERE digest=? AND namespace=?", (digest, namespace)
+        ).fetchone()
+        with self._verified(digest, cached_analysis=row is not None) as stream:
             if row:
                 result = decode(*row)
                 self.analysis_hits += 1
@@ -328,6 +378,9 @@ class Index:
             "analysis_misses": self.analysis_misses,
             "identity_queries": self.identity_queries,
             "shared_tree_reuses": self.shared_tree_reuses,
+            "directory_verifications": self.directory_verifications,
+            "file_probes": self.file_probes,
+            "file_reads": self.file_reads,
         }
 
     @database_errors

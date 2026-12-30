@@ -16,6 +16,7 @@
 from bst_tools.core.cancellation import Cancelled
 
 from .digest import digest_parts
+from .presence import presence_scan
 
 BATCH_SIZE = 64
 ARGUMENT_BYTES = 24 * 1024
@@ -72,38 +73,41 @@ def load_artifacts(index, project, names, expected_keys=None):
         index.check()
         before, errors = identities(index, project, batch)
         manifests, tree_errors = {}, {}
-        for name, identity in before.items():
-            try:
-                digest = identity["artifact-cas-digest"]
-                digest_parts(digest)
-                if (
-                    name in expected_keys
-                    and expected_keys[name] is not None
-                    and identity["full-key"] != expected_keys[name]
-                ):
-                    raise ValueError("Project key changed while indexing; retry")
-                if digest in tree_errors:
-                    raise ValueError(tree_errors[digest])
-                if digest in manifests:
-                    index.shared_tree_reuses += 1
-                else:
-                    try:
-                        manifests[digest] = index.tree(digest)
-                    except (OSError, ValueError) as error:
-                        tree_errors[digest] = str(error)
-                        raise
-            except Cancelled:
-                raise
-            except (OSError, ValueError) as error:
-                errors[name] = str(error)
-        after, after_errors = (
-            identities(index, project, [name for name in batch if name in before]) if before else ({}, {})
-        )
+        with presence_scan(index) as presence:
+            for name, identity in before.items():
+                try:
+                    digest = identity["artifact-cas-digest"]
+                    digest_parts(digest)
+                    if (
+                        name in expected_keys
+                        and expected_keys[name] is not None
+                        and identity["full-key"] != expected_keys[name]
+                    ):
+                        raise ValueError("Project key changed while indexing; retry")
+                    if digest in tree_errors:
+                        raise ValueError(tree_errors[digest])
+                    if digest in manifests:
+                        index.shared_tree_reuses += 1
+                    else:
+                        try:
+                            manifests[digest] = index.tree(digest)
+                        except (OSError, ValueError) as error:
+                            tree_errors[digest] = str(error)
+                            raise
+                except Cancelled:
+                    raise
+                except (OSError, ValueError) as error:
+                    errors[name] = str(error)
+            after, after_errors = (
+                identities(index, project, [name for name in batch if name in before]) if before else ({}, {})
+            )
         for name in batch:
             index.check()
             error = errors.get(name) or after_errors.get(name)
             identity = before.get(name)
             if not error and after.get(name) != identity:
                 error = "Artifact identity changed while indexing; retry"
+            if not error:
+                error = presence.failed.get(identity["artifact-cas-digest"])
             entries = None if error else manifests[identity["artifact-cas-digest"]]
             yield name, entries, identity, error

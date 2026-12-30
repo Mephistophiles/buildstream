@@ -16,8 +16,8 @@
 import argparse
 import json
 import os
-from pathlib import Path
 import tempfile
+from pathlib import Path
 from time import perf_counter
 
 from .batch import load_artifacts
@@ -52,7 +52,15 @@ def measure(project, cas_directory, keys):
                             "seconds": elapsed,
                             **{
                                 key: after[key] - before[key]
-                                for key in ("identity_queries", "shared_tree_reuses", "hits", "misses")
+                                for key in (
+                                    "identity_queries",
+                                    "shared_tree_reuses",
+                                    "hits",
+                                    "misses",
+                                    "directory_verifications",
+                                    "file_probes",
+                                    "file_reads",
+                                )
                             },
                         }
                     )

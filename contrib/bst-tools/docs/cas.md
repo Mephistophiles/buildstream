@@ -42,7 +42,9 @@ The scan counts readable trees even for failed builds. It excludes logs,
 sources, sandbox roots, orphaned blobs, directory metadata, symlinks and
 disk allocation overhead. Use filesystem metrics separately for quota
 investigations. Scanning many trees can take time and temporary SQLite
-space. Each distinct tree is checked once per scan.
+space. Each distinct tree inventory is loaded once per scan. A shared
+file with the same hash and size is probed on first use and once more
+at the end, regardless of its names or the number of trees using it.
 
 ### Compare before and after a build
 
@@ -108,10 +110,18 @@ and checks the names and identities of files and directories again.
 This includes packages hidden by the glob or ranking limit because their
 contents affect sharing. Symlinks at the root or within it are rejected.
 
+After metadata reconciliation the reader rechecks each distinct file
+and directory. If GC removed an object, every affected ref contributes
+a diagnostic. The explorer drops those refs and recalculates totals and
+exclusive bytes for surviving variants. A temporary SQLite table tracks
+which trees depend on each object. Its page cache target is 4 MiB and
+its database limit is 1 GiB. Exhausting it aborts the scan. No positive
+presence result is carried into the next scan.
+
 The two passes do not freeze a live cache. A change before the first
 observation, after the last check of a path or between checks with no
 visible identity change can escape detection. CAS objects can also be
-collected after their trees were checked. Use a quiet worker for
+collected after their final check. Use a quiet worker for
 comparisons that need a consistent baseline.
 
 Each metadata scan uses a separate temporary SQLite database outside the
@@ -143,8 +153,9 @@ A null root is absent within the selected scope or outside that scope.
 The final `end` record confirms completion, package and ref counts and
 global unique bytes. The limits are 16 KiB per record, 128 MiB per file
 and 200,000 refs per inventory. The comparison keeps both binding maps
-in memory. Regular scans without inventory export or input keep only the
-existing aggregate representation.
+in memory. Regular scans retain each selected ref, strong key and a pair
+of local tree numbers until final validation. The metadata scan limits
+above apply to these refs.
 
 ## Index the local artifact cache
 
@@ -282,8 +293,10 @@ Directory metadata. Future layout/hash changes require an adapter update.
   one record. Ownership and dependency paths are supplied by the current graph.
 - Live full keys and digests are checked before and after each bounded batch
   of up to 64 artifacts (24 KiB target argument budget). Identical tree digests
-  are loaded/validated once per batch, preserving separate owner records. Changes are reported as incomplete, rather than attributed to
-  an old owner. A graph-wide atomic snapshot is not claimed.
+  share one inventory per batch, preserving separate owner records. After
+  the second identity query the batch rechecks shared objects before
+  yielding any manifests. A lost object invalidates every affected owner.
+  A graph-wide atomic snapshot is not claimed.
 - ELF metadata is keyed by the file digest and a versioned parser namespace,
   including the pyelftools version. Changed trees can reuse unchanged files.
   Loader resolution is rerun for each selected graph and search profile.
@@ -291,6 +304,12 @@ Directory metadata. Future layout/hash changes require an adapter update.
   and checksums when their filesystem signature changes, and check file presence
   and sizes. Analysis/content reads also verify file checksums, with verification
   reused only for the same device, inode, size, mtime and ctime in the same CAS.
+- Index statistics count operations during this index session. The
+  `directory_verifications` counter includes Directory decoding and
+  validation, `file_probes` counts attempted type and size checks, and
+  `file_reads` counts content stream accesses, header reads and checksum
+  revalidation on cached analysis hits. An unchanged analysis hit adds
+  no file read. These counters do not count individual OS read calls.
 - Missing, malformed, mutated or garbage-collected objects produce incomplete
   coverage/errors. A cached inventory never stands in for a missing local tree.
   Objects are not pinned: concurrent CAS garbage collection may require a retry.

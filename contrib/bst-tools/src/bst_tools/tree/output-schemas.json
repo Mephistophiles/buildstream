@@ -75,6 +75,8 @@
       "properties":{"trees":{"$ref":"#/$defs/count"},"analyses":{"$ref":"#/$defs/count"},
         "hits":{"$ref":"#/$defs/count"},"misses":{"$ref":"#/$defs/count"},
         "analysis_hits":{"$ref":"#/$defs/count"},"analysis_misses":{"$ref":"#/$defs/count"},
+        "directory_verifications":{"$ref":"#/$defs/count"},
+        "file_probes":{"$ref":"#/$defs/count"},"file_reads":{"$ref":"#/$defs/count"},
         "identity_queries":{"$ref":"#/$defs/count"},"shared_tree_reuses":{"$ref":"#/$defs/count"}}
     },
     "entry": {

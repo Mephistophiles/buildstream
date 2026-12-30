@@ -22,6 +22,7 @@ from bst_tools.core.cancellation import Cancelled
 
 from .digest import digest_parts
 from .index import database_errors
+from .presence import presence_scan
 from .reapi import Artifact, Source
 from .ref_scan import checked_refs, read_metadata
 
@@ -39,7 +40,17 @@ def index_cache(
 
 
 @contextmanager
-def scan_cache(index, refs_directory=None, progress=None, *, sources=False, on_tree=None, seen=None, on_metadata=None):
+def scan_cache(
+    index,
+    refs_directory=None,
+    progress=None,
+    *,
+    sources=False,
+    on_tree=None,
+    seen=None,
+    on_metadata=None,
+    on_missing=None,
+):
     """Finalize completeness on context exit, after any consumer-side aggregation."""
     refs = Path(refs_directory) if refs_directory else index.cas_directory.parent / "artifacts" / "refs"
     result = {
@@ -64,7 +75,9 @@ def scan_cache(index, refs_directory=None, progress=None, *, sources=False, on_t
         else:
             omitted += 1
 
-    with checked_refs(index, refs, error) as records:
+    # Callers can share output deduplication across roots, never presence evidence.
+    observed = {}
+    with presence_scan(index) as presence, checked_refs(index, refs, error) as records:
         for ref, parent, name, info in records:
             result["refs"] += 1
             try:
@@ -82,14 +95,17 @@ def scan_cache(index, refs_directory=None, progress=None, *, sources=False, on_t
                     continue
                 digest = f"{artifact.files.hash}/{artifact.files.size_bytes}"
                 digest_parts(digest)
+                if digest not in observed:
+                    entries = index.tree(digest)
+                    if digest not in seen and on_tree:
+                        on_tree(str(refs / ref), digest, entries)
+                    observed[digest] = []
                 if digest in seen:
                     result["reused_refs"] += 1
-                    continue
-                entries = index.tree(digest)
-                if on_tree:
-                    on_tree(str(refs / ref), digest, entries)
-                seen.add(digest)
-                result["indexed_trees"] += 1
+                else:
+                    seen.add(digest)
+                    result["indexed_trees"] += 1
+                observed[digest].append(ref)
             except (BrokenPipeError, Cancelled):
                 raise
             except (OSError, ValueError, DecodeError) as exception:
@@ -97,8 +113,16 @@ def scan_cache(index, refs_directory=None, progress=None, *, sources=False, on_t
             finally:
                 if progress:
                     progress(result)
-        result["stats"] = index.stats()
         yield result
+    if presence.failed:
+        seen.difference_update(presence.failed)
+        if on_missing:
+            on_missing(presence.failed, error)
+        for digest, message in presence.failed.items():
+            for ref in observed.get(digest, ()):
+                index.check()
+                error(ref, message)
+    result["stats"] = index.stats()
     if omitted:
         result["errors"].append({"ref": ".", "message": f"{omitted} additional diagnostics omitted"})
     result["complete"] = not result["errors"]

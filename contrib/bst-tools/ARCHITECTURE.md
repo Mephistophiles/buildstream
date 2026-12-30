@@ -3,9 +3,10 @@
 Reviewed 2026-12-30 at [b0d6958](https://github.com/Mephistophiles/buildstream/tree/b0d6958ceebf9c5f9699afc0d174d57363249434/contrib/bst-tools).
 [Roadmap P54–P63](roadmap.md#next-stages) · [P44 audit](#architecture-review-of-bst-tools-after-p44)
 
-**[P54](roadmap.md#p54) through [P56](roadmap.md#p56) are complete.**
+**[P54](roadmap.md#p54) through [P57](roadmap.md#p57) are complete.**
 CI checks each successful job. The explorer checks for changes to refs
 during a scan and can associate strong keys with tree pairs across scans.
+Shared file probes are scoped to one metadata root or artifact batch.
 
 **Keep the single wheel, standalone commands and offline API.** Use a
 portable inventory to connect local measurements with offline analysis. Let
@@ -126,7 +127,7 @@ artifact root has a separate manifest. [The regression tests](tests/cas/test_exp
 cover replacements, additions, removals and garbage collection on both
 cold and warm indexes. [Live scans](docs/cas.md#compare-before-and-after-a-build)
 still have race windows, including collection of file objects after
-tree validation. [P57](roadmap.md#p57) covers object presence checks.
+the final probe. [P57](roadmap.md#p57) covers object presence checks.
 
 <a id="a32"></a>
 
@@ -149,16 +150,27 @@ shared. [P58](roadmap.md#p58) covers file membership and gross turnover.
 
 <a id="a33"></a>
 
-### A33. Warm inventories still reopen shared files per path
+### A33. Shared files were reopened for each path
 
-**Measured · [P57](roadmap.md#p57).** Each of 64 keys has a distinct tree
+**Resolved · [P57](roadmap.md#p57).** Each of 64 keys has a distinct tree
 containing one unique 64-byte file and 32 names for one shared nine-byte
-blob. Both scans correctly counted 4,105 unique bytes. The cold scan had
-zero tree hits and the warm scan had 64. Both opened the shared blob
-2,048 times through [Index._open](src/bst_tools/cas/index.py).
-These are presence checks. File content verification occurs separately
-on actual reads. A disposable scan can share presence checks if it
-revalidates changes and preserves the partial-result behavior after GC.
+blob. Both [benchmark](benchmarks/cas_explore.py) scans retain 64 variants
+and 4,105 unique bytes. The table counts operations per scan.
+
+| Index | Tree hits | Shared blob opens before → after | All file probes | Directory verifications | File reads |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Cold | 0 | 2,048 → 2 | 130 | 192 | 0 |
+| Warm | 64 | 2,048 → 2 | 130 | 128 | 0 |
+
+[The temporary membership table](src/bst_tools/cas/presence.py) maps each
+object to all consuming trees. File probes use the full hash and size.
+Directory checks remain separate, including the initial cold decode.
+After metadata reconciliation or the second identity query, the reader
+rechecks each distinct object. Late failures reach all affected refs.
+The explorer recomputes sharing among survivors and rejects publication
+of a partial baseline. Content readers still verify checksums. These
+counts measure work on a synthetic cache. The second pass adds work for
+unique files, so the elapsed time depends on sharing and storage speed.
 
 <a id="a34"></a>
 
