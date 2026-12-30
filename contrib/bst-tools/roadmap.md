@@ -1,12 +1,243 @@
 # BuildStream tools roadmap
 
-[The P53 audit](ARCHITECTURE.md) covers all 33 commands at
-[b0d6958](https://github.com/Mephistophiles/buildstream/tree/b0d6958ceebf9c5f9699afc0d174d57363249434/contrib/bst-tools).
-[P46–P53](#after-p44) are complete. [P45](#p45) still needs verification
-on a Linux worker with Yama `ptrace_scope=2`. Keep that check independent
-of the offline work below.
+[The P63 audit](ARCHITECTURE.md) covers all 33 commands at
+[3441bd0](https://github.com/Mephistophiles/buildstream/tree/3441bd0f49f9b4329ec02e2592aa18114a53cd66/contrib/bst-tools).
+[P54–P63](#after-p53) are complete. [P45](#p45) still needs a Linux
+worker with Yama `ptrace_scope=2`. It can be verified independently.
 
 <a id="next-stages"></a>
+
+## Priorities after the P63 audit
+
+**Next is [P64](#p64).** Prevent a stale archive or contradictory size
+report from silently clearing a CI growth budget. Then use one series
+of private CAS observations to rank new content and follow specific
+variants into release outputs. All interfaces below are proposed.
+
+| Phase | Deliverable | Builds on | Status |
+| --- | --- | --- | --- |
+| [P64](#p64) | Check size evidence before enforcing budgets | P63 | Next |
+| [P65](#p65) | Rank newly observed CAS bytes and later rebuilds | P58, P59 | Planned |
+| [P66](#p66) | Follow key and tree changes from one capture into releases | P56, P58, P60 | Planned |
+| [P67](#p67) | Keep live artifact listings and previews consistent | P22 | Planned |
+| [P68](#p68) | Validate saved forecasts independently of scheduler agreement | P50, P54 | Planned |
+| [P69](#p69) | Replay large traces in SBOM link analysis | P61 | Planned |
+| [P70](#p70) | Bound provider work in trace summaries | P49, P51 | Planned |
+| [P71](#p71) | Bound simple-chain enumeration on cyclic graphs | P44 | Planned |
+| [P72](#p72) | Prune repeated multi-target path and why searches | P53 | Planned |
+| [P73](#p73) | Reuse verified file classifications in CAS comparisons | P57 | Planned |
+
+Keep the base wheel usable without BuildStream, protobuf, ELF or TUI
+extras. Preserve existing CLI forms, exit codes and [API contracts](API.md#version-policy).
+Version incompatible formats explicitly. Update documentation, examples,
+schemas, readers and tests together when a report changes. Each phase
+must pass its exit test without a production cache or network connection.
+
+<a id="p64"></a>
+
+## P64 — Check size measurements at the CI boundary
+
+[Finding A40](ARCHITECTURE.md#a40) · [Size report](src/bst_tools/tree/size.py) · [Lint reader](src/bst_tools/tree/lint_metrics.py)
+
+- [ ] Preserve the measurement source for every selected element.
+  Distinguish keys asserted by the caller from keys observed during
+  checkout or CAS resolution. For offline CI, support a trusted export
+  record linking the qualified element, full key and archive digest.
+  A digest computed only at import cannot establish the original key.
+- [ ] Make the evidence level visible in lint. Offer an explicit policy
+  requiring bound measurements. Keep existing archive workflows usable
+  and document the separate meaning of `--strict-context`. Reject
+  contradictory coverage, missing counts and incompatible known totals
+  before applying thresholds, even under `--fail-on never`.
+- [ ] Recompute runtime membership from the selected snapshot. Keep
+  per-path logical bytes, content deduplication and skipped kinds distinct.
+
+**Exit test.** Measure 5 and 20 bytes, then supply the old archive for
+the new key. The policy requiring a binding must reject the swapped or
+unbound input with exit 2. Valid growth exits 1, valid unchanged data 0.
+Repeat with altered own bytes, coverage, duplicate elements, incomplete
+archives, CAS, a verified export and legacy v1 input.
+
+<a id="p65"></a>
+
+## P65 — Rank new file content across cache samples
+
+[Finding A41](ARCHITECTURE.md#a41) · [Turnover](src/bst_tools/cas/turnover.py) · [Pressure](src/bst_tools/tree/cache_pressure.py)
+
+- [ ] For each adjacent pair, split package arrivals into bytes already
+  present elsewhere and bytes absent from the previous global union.
+  Split the latter by sole or shared ownership at the new endpoint.
+  Reconcile the global figure by digest before filtering or ranking.
+  Include replacement churn even when a package has zero net growth.
+- [ ] Add an offline ranking with package presence, distinct strong
+  keys, new bytes, bytes already present elsewhere, lost keys and later
+  verified rebuild seconds for other packages. Show supporting intervals
+  and job IDs in `bst-cache-audit` and `bst-review`. Keep the existing
+  membership-based totals available. Count each job once in the summary.
+- [ ] Keep gaps unknown. Bound temporary SQLite work and output. Do not
+  infer hits, writes, disk usage, eviction or a responsible writer from
+  sampled refs. Point users to independent worker or quota logs.
+
+**Exit test.** Reproduce A41 with no new global bytes, then add one new
+blob referenced by two packages. Show it in both shared columns and
+count it once globally. Repeat with an equal-size replacement, alias
+loss, a pull, a missing sample and two concurrent growers sharing a
+17-second later build. Check ranking stability across `--top` and filters.
+
+<a id="p66"></a>
+
+## P66 — Connect historical CAS observations to release declarations
+
+[Finding A42](ARCHITECTURE.md#a42) · [Observations](src/bst_tools/cas/observation.py) · [Variant selection](src/bst_tools/tree/release_binding.py)
+
+- [ ] Compare selected root pairs by strong key between consecutive
+  observations. Reuse P56 definitions for files, build trees, pairing
+  changes, alias rebinding and identical outputs under different keys.
+  Keep aggregate counters separate from known key associations.
+- [ ] Let `bst-sbom` and `bst-review` select a variant from the same
+  sealed observation used for turnover. Validate the entire input,
+  including the footer and scope, before returning candidates. Retain
+  inventory v1 support and avoid opening the worker's live CAS.
+- [ ] Keep worker paths and private refs out of release bundles. Require
+  explicit repository and element bindings. Separate a tree match from
+  declared import, assembly evidence and actual delivery.
+
+**Exit test.** Detect the retained-key root change in A42 despite zero
+file turnover. Replay one observation through three repositories with
+identical direct, cold-index and warm-index results. Test two files
+roots for a key, buildtree-only samples, ambiguous slots, gaps, missing
+declarations and a damaged footer after an early matching ref.
+
+<a id="p67"></a>
+
+## P67 — Keep live artifact inspection consistent
+
+[Finding A43](ARCHITECTURE.md#a43) · [Inspector](src/bst_tools/tree/inspection.py)
+
+- [ ] Bind long and plain listings to the same paths and artifact.
+  Reuse existing listing parsing where possible. Account for directories,
+  whitespace, symlink annotations and junction-qualified names.
+- [ ] Check the observed identity across listing and checkout. Invalidate
+  previews on identity change or pull and keep cleanup on cancellation.
+  Expose unknown identity without presenting a verified association.
+
+**Exit test.** Reject A43's equal-length mismatch in the CLI and browser.
+Exercise same-path replacements, a changed key during checkout, a stable
+second preview, literal arrows in names and cancellation during refresh.
+
+<a id="p68"></a>
+
+## P68 — Reconcile saved plan estimates
+
+[Finding A44](ARCHITECTURE.md#a44) · [Plan validation](src/bst_tools/tree/plan_validation.py)
+
+- [ ] Check estimate membership against the planned builds. Reconcile
+  selected, covered, missing and single-sample counts with per-element
+  measurements. Check duration ordering, known sums and forecast
+  availability using the producer's timing semantics and numeric precision.
+- [ ] Reject impossible saved data before comparing scheduler events.
+  Preserve name-only plans, absent estimates, partial history, zero
+  durations and context-based suppression of forecasts.
+
+**Exit test.** Round-trip generated plans through `--from-plan --actual`.
+Mutate one invariant at a time, including A44. Invalid inputs exit 2
+even with an otherwise matching log. A valid forecast can still differ
+from observed job time without invalidating the plan.
+
+<a id="p69"></a>
+
+## P69 — Carry trace limits into SBOM link evidence
+
+[Finding A45](ARCHITECTURE.md#a45) · [Inventory CLI](src/bst_tools/tree/sbom_inventory_cli.py) · [Witness selection](src/bst_tools/tree/sbom_report.py)
+
+- [ ] Support the P61 per-journal allowance with `--trace` on the
+  single-link inventory path. Name the input and failing limit in
+  diagnostics. Preserve record limits and independent release budgets.
+- [ ] Retain only relevant archive opens and attempt metadata during
+  replay. Read and verify the entire journal. Preserve multiple attempts,
+  ambiguous ownership and gaps. An open alone cannot prove linkage.
+
+**Exit test.** At 72 MiB the A45 journal produces the small fixture's
+result. Test the default rejection, exact boundary, oversized record,
+late corrupt footer, a matching open among 100,000 unrelated events,
+and an archive path with multiple owners. Keep map and release limits intact.
+
+<a id="p70"></a>
+
+## P70 — Compute provider statuses without expanding every route
+
+[Finding A46](ARCHITECTURE.md#a46) · [Usage](src/bst_tools/tree/usage.py) · [Review](src/bst_tools/tree/usage_review.py)
+
+- [ ] For summaries propagate evidence over runtime components once
+  per attempt. Preserve direct roles, overlapping paths, late staging,
+  integration commands, coverage gaps and context checks. Keep paths
+  and lists of supplying roots available in detailed `bst-usage` output.
+- [ ] Compare decisions from `bst-lint`, `bst-impact` and `bst-optimize`
+  against unfiltered detailed reports before applying display limits.
+
+**Exit test.** Repeat A46 up to 2,000 roots with shared and separate
+chains. Require linear graph state without materialized root lists in
+summary mode. Cover cycles, dual roles, ambiguous inputs and contradictory
+attempts. No incomplete review may add a removal suggestion.
+
+<a id="p71"></a>
+
+## P71 — Bound unsuccessful chain searches
+
+[Finding A47](ARCHITECTURE.md#a47) · [Chain enumeration](src/bst_tools/tree/graph_query.py)
+
+- [ ] Prune routes that can reach the destination only through an
+  active ancestor. Add an explicit work limit for the remaining search,
+  independent of the number of returned chains. Apply it to CLI and API.
+- [ ] Preserve deterministic simple paths and existing result limits.
+  Distinguish exhaustion from no route and from a truncated list. Never
+  return a complete negative when search work ran out.
+
+**Exit test.** Exercise the 8-, 12- and 16-layer fixtures and a deeper
+case. Count expansions. Compare complete results with exhaustive search
+on small cyclic graphs in all scopes. Test exact work and output limits,
+a self-query, and a graph with many genuine paths.
+
+<a id="p72"></a>
+
+## P72 — Share destination reachability across graph queries
+
+[Finding A48](ARCHITECTURE.md#a48) · [Paths](src/bst_tools/tree/model.py) · [Why](src/bst_tools/tree/graph_why.py)
+
+- [ ] Eliminate impossible roots and branches before repeated forward
+  searches. Preserve first-hop build rules, runtime revisits, stable
+  shortest-path ties and every independent introducer in `bst-why`.
+  Avoid retaining a separate predecessor map per target.
+- [ ] Share the phase rules with existing live queries and impact
+  analysis. Keep graph output order, edge origins and query scope intact.
+
+**Exit test.** Compare against independent traversal on mixed roles and
+cycles. Require linear visits on A48 through 2,000 unsuccessful roots
+plus one matching root. Report index construction, forward work and
+output size separately for nearby and deep destinations.
+
+<a id="p73"></a>
+
+## P73 — Reuse verified content classification in artifact comparisons
+
+[Finding A49](ARCHITECTURE.md#a49) · [Comparison](src/bst_tools/diff/artifacts.py) · [CAS reader](src/bst_tools/cas/index.py)
+
+- [ ] Classify the ELF prefix once per distinct selected file digest
+  within one comparison, with final presence and mutation checks.
+  Preserve each path's own type, executable flag, owner and change status.
+  Never substitute an unverified header probe for content verification.
+- [ ] Keep archive behavior and path filters intact. Distinguish verified
+  opens, full checksum passes, metadata checks and external analyzer work.
+
+**Exit test.** At 1,000 aliases per side bound content classifications
+by distinct selected digests on cold and warm runs. Compare full reports
+with the original traversal, including mode-only changes and different
+trees sharing files. Test deletion, same-size mutation, cancellation and
+a new comparison after replacement.
+
+---
+
+<a id="after-p53"></a>
 
 ## Priorities after the P53 audit
 
