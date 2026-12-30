@@ -1,17 +1,262 @@
 # BuildStream tools roadmap
 
-[The P44 architecture audit](ARCHITECTURE.md) covers all 33 commands at
-[498cf88](https://github.com/Mephistophiles/buildstream/tree/498cf8822b4b2f4fa01a4be00b88cb43a30be0f4/contrib/bst-tools).
-P25–P44 are complete. [P45](#p45) adds the Linux tracing preflight.
-[P46](#p46) protects both SQLite indexes. [P47](#p47) adds plugin
-profiles for pip-free recorders.
-[P48](#p48) explains ambiguous staged inputs. [P49](#p49) classifies
-syscall gaps. [P50](#p50) checks timing context. [P51](#p51) bounds
-retained trace evidence for dependency decisions. [P52](#p52) shares
-release journal reads. [P53](#p53) prunes consumer searches. P46–P53
-are complete. The remaining P45 check needs a worker at Yama scope 2.
+[The P53 audit](ARCHITECTURE.md) covers all 33 commands at
+[b0d6958](https://github.com/Mephistophiles/buildstream/tree/b0d6958ceebf9c5f9699afc0d174d57363249434/contrib/bst-tools).
+[P46–P53](#after-p44) are complete. [P45](#p45) still needs verification
+on a Linux worker with Yama `ptrace_scope=2`. Keep that check independent
+of the offline work below.
 
 <a id="next-stages"></a>
+
+## Priorities after the P53 audit
+
+**Start with [P54](#p54).** A CI check can pass despite conflicting
+scheduler records. Then make the local CAS explorer useful for a recurring
+question on a shared worker. When a large toolchain changes often, how many
+new bytes arrive, which other keys disappear and how much local work
+recurs afterwards?
+
+| Phase | Deliverable | Depends on | Status |
+| --- | --- | --- | --- |
+| [P54](#p54) | Detect conflicting scheduler evidence in CI | P50 | Next |
+| [P55](#p55) | Detect changes during a cache scan | P46 | Planned |
+| [P56](#p56) | Retain key-to-tree identity and report content changes | P55 | Planned |
+| [P57](#p57) | Reduce redundant CAS file checks | P55 | Planned |
+| [P58](#p58) | Rank cache turnover over ordered observations | P56 | Planned |
+| [P59](#p59) | Correlate package growth, lost keys and later work | P54, P58 | Planned |
+| [P60](#p60) | Follow an observed files tree into release outputs | P52, P56 | Planned |
+| [P61](#p61) | Carry explicit trace limits through review and lint | P49, P51 | Planned |
+| [P62](#p62) | Bound streaming diagnostics and stalled subprocesses | Shared process runner | Planned |
+| [P63](#p63) | Reduce repeated closure work in bst-du | P44, P53 | Planned |
+
+The dependency column shows which stages can proceed independently.
+Preserve standalone commands, the base wheel, [API v1 compatibility](API.md#version-policy) and the acyclic
+import graph. Keep existing CLI forms working. Proposed report fields
+and modes below are design goals. The [CAS guide](docs/cas.md) describes
+what can be run today.
+
+<a id="p54"></a>
+
+## P54 — Reconcile scheduler evidence before CI decisions
+
+[Finding A30](ARCHITECTURE.md#a30) · [Log reader](src/bst_tools/tree/build_log.py) ·
+[Key evidence](src/bst_tools/tree/context.py)
+
+- [ ] Give plan comparison, timing, cache audit and scoped history a
+  common classification of successful jobs, failed attempts, skipped pulls
+  and key evidence. Preserve the role of each command. A pull contributes
+  no local build timing sample.
+- [ ] Check every successful event before selecting a displayed outcome.
+  A matching final build cannot clear a contradictory pull. Separate
+  multiple successes from missing jobs. Keep missing, prefix, ambiguous,
+  mismatch and full evidence distinct. Preserve name-only replay of old
+  plans with no expected key.
+- [ ] Share duplicate-log detection for repeated input arguments, including
+  hard links and stdin. Preserve legitimate retries and distinct logs.
+  Keep history merges compatible without claiming cross-file deduplication
+  when original log identities are unavailable.
+
+**Exit test.** Replay the A30 matrix against saved plans and snapshots.
+A conflicting successful pull followed by a matching build gives exit 1
+with `--actual --check`. A skipped pull followed by a matching build
+passes. Test missing keys, short prefixes, late collisions, failed retries,
+two successes and reused input files. Check text, JSON, API and review.
+
+<a id="p55"></a>
+
+## P55 — Detect observable drift during a CAS scan
+
+[Finding A31](ARCHITECTURE.md#a31) · [Ref reader](src/bst_tools/cas/cache.py) ·
+[Explorer](src/bst_tools/cas/explore.py)
+
+- [ ] Check the identity of the refs root and each opened metadata file.
+  Reconcile the selected names and file identities before publishing
+  a complete scan. Keep descriptor-relative reads and reject symlinks.
+- [ ] Mark observed additions, removals or replacements as incomplete.
+  Keep valid rows with bounded diagnostics. Suppress comparisons and
+  reject partial baselines. Document remaining races on a live cache.
+- [ ] Bound temporary state, support cancellation and leave BuildStream
+  storage untouched. Keep source and artifact metadata scans independent.
+
+**Exit test.** Run the [replacement case](benchmarks/cas_explore.py).
+The changed scan must give an incomplete result and CLI exit 2. A quiet
+retry must count four bytes. Cover equal-size replacements, deleted
+directories, a new ref and GC on cold and warm indexes.
+
+<a id="p56"></a>
+
+## P56 — Compare the trees associated with each strong key
+
+[Finding A32](ARCHITECTURE.md#a32) · [Current comparison](src/bst_tools/cas/explore.py)
+
+- [ ] Add an opt-in, versioned private inventory. Associate each observed
+  project and normalized element with strong keys and selected files and
+  build-tree roots, including digest sizes. Keep aliases, unkeyed refs,
+  absent trees and multiple bindings for one key explicit.
+- [ ] Distinguish changed content under a retained key, new keys with
+  identical output, changed sharing and changes confined to build trees.
+  Compute sharing over the entire scan before filtering or ranking.
+- [ ] Keep old aggregate reports readable for the metrics they contain.
+  Report unavailable detail explicitly. Bound records and total work.
+  Avoid embedding large inventories into default command output.
+
+**Exit test.** The [turnover case](benchmarks/cas_explore.py) must show
+the LLVM binding change and both ownership changes at zero global byte
+delta. Cover swapped bindings with unchanged key and tree sets, two
+aliases, no strong key, identical bytes and independent tree scopes.
+
+<a id="p57"></a>
+
+## P57 — Share file presence checks inside one scan
+
+[Finding A33](ARCHITECTURE.md#a33) · [CAS index](src/bst_tools/cas/index.py)
+
+- [ ] Measure directory verification, file presence probes and actual
+  file reads separately. Reuse presence evidence by digest and size in
+  a bounded operation-local store. Recheck at the scan boundary and
+  account for every affected ref if an object disappears.
+- [ ] Keep content verification on reads, cancellation, path metadata,
+  duplicate paths with distinct names and per-consumer diagnostics.
+  No persisted positive presence verdict may outlive the operation.
+
+**Exit test.** For the 64-tree fixture, preserve 4,105 unique bytes and
+64 variants. Bound shared blob opens by the number of validation passes
+on cold and warm scans. Vary path and tree counts independently. Test GC
+between passes, a wrong size, a new scan after deletion and cancellation.
+Run live CAS, grep, blame, ELF, diff and artifact regressions.
+
+<a id="p58"></a>
+
+## P58 — Measure package turnover across cache observations
+
+[Finding A34](ARCHITECTURE.md#a34) · [Existing two-scan workflow](docs/cas.md#compare-before-and-after-a-build)
+
+- [ ] Support offline comparison of ordered, complete observations from
+  one worker, cache, refs root and scope. Store explicit capture intervals
+  and stable observation IDs. Reject duplicates and reversed order.
+  Surface gaps instead of inferring removals from missing scans.
+- [ ] Store private per-variant file membership with sizes and bounded
+  streaming reads. Compute gross added, lost and retained distinct bytes
+  and key arrivals, losses and returns for adjacent observations.
+  Separate package deltas from global deltas. Count shared content once
+  globally and never sum overlapping package totals.
+- [ ] Rank by observations present, distinct retained keys, cumulative
+  incoming bytes and peak exclusive bytes. Show denominators and unknown
+  periods. Keep scans offline after export, with no background collector
+  or automatic eviction.
+
+**Exit test.** Replay A → B → A using three complete scans, then remove
+the middle observation. Show both transitions only when observed. Include
+a disappearing alias, a lost key whose bytes remain shared, manual cleanup,
+a filtered report, worker changes and an inventory above 64 MiB with
+bounded memory. Repeat without access to the original CAS.
+
+<a id="p59"></a>
+
+## P59 — Relate cache turnover to build cost
+
+[Finding A35](ARCHITECTURE.md#a35) · [Cache audit](src/bst_tools/tree/cache_analysis.py)
+
+- [ ] Bind each interval explicitly to its worker, pre-build snapshot
+  and scheduler log. Resolve project and qualified element through
+  an explicit artifact mapping and full key. Mark collisions, missing
+  mappings, prefix-only keys and conflicting contexts as uncertain.
+- [ ] Report successful local builds, pulls, work across different keys
+  and same-key repeats separately. For each growing package show other
+  keys lost in that interval and later confirmed rebuild seconds for those
+  keys. Link each claim to the observation pair and job event.
+- [ ] Keep overlapping candidate intervals visible. Deduplicate job time
+  in totals. Reserve causal eviction claims for independently correlated
+  removal evidence. Label sampled presence separately from cache hits.
+
+**Exit test.** Build a synthetic LLVM series with new keys, a stable
+shared dependency and a lost package that is later rebuilt. Repeat with
+a pull, unchanged outputs, manual cleanup, simultaneous writers, colliding
+normalized names, a junction and a plugin change. No ambiguous job may
+enter confirmed costs. Check the same results in CLI and offline review.
+
+<a id="p60"></a>
+
+## P60 — Find release outputs associated with a cached variant
+
+[Finding A36](ARCHITECTURE.md#a36) · [Release scope](docs/release-scope.md) ·
+[Assembly](docs/assembly.md)
+
+- [ ] Accept an explicit private mapping to a qualified release element
+  and compare its full key and files-root digest and size with declared
+  outputs in a pinned scope. Return all candidate output IDs with their
+  evidence. Expose missing declarations, conflicts and ambiguous variants.
+- [ ] Reuse existing release routes for candidate outputs. Show declared
+  matches, verified imports, containment and assembled delivery separately.
+  A local CAS match alone cannot satisfy a required destination.
+- [ ] Keep local cache paths, private inventory and journals outside
+  published bundles and the shared SBOM index. Preserve offline search
+  and the current transport digest selector.
+
+**Exit test.** Extend the [three-repository exercise](tests/core/release_workflow.py)
+with identical transport under two keys, a repack, a missing tree, a
+build-tree-only match and two output slots. Compare direct, cold and warm
+results after deleting the temporary CAS. Check both release frontends.
+
+<a id="p61"></a>
+
+## P61 — Use explicit trace budgets across dependency reviews
+
+[Finding A37](ARCHITECTURE.md#a37) · [Shared review](src/bst_tools/tree/usage_review.py)
+
+- [ ] Carry a common, explicit per-journal allowance through usage, lint,
+  impact and optimization. Keep the 64 MiB default and 64 KiB record
+  limit. Bound aggregate bytes across repeated journals and keep baseline
+  and current sides independent.
+- [ ] Make hints reproduce the selected allowance when supported.
+  Report which input and limit failed. Never produce a removal suggestion
+  from a partial replay. Keep the release document limits independent.
+
+**Exit test.** Replay the A37 journal at default and raised limits in all
+four commands. With 72 MiB each review must agree with the small fixture.
+Test exact boundaries, stdin, oversized records, invalid footers, duplicate
+run IDs and aggregate exhaustion. Retain the P51 memory regression.
+
+<a id="p62"></a>
+
+## P62 — Bound diagnostic output and time for streamed tools
+
+[Finding A38](ARCHITECTURE.md#a38) · [Process adapter](src/bst_tools/core/process.py)
+
+- [ ] Keep streaming stdout for archive comparison and ripgrep. Drain
+  stderr into a bounded buffer with a visible truncation marker. Include
+  the tool, operation and failure reason without exposing environment data.
+- [ ] Apply configurable deadlines while consuming streams, waiting for
+  EOF and draining tar padding. Cancel and reap the owned process group.
+  Keep partial output and final coverage consistent with existing contracts.
+
+**Exit test.** Use disposable helpers emitting 4 MiB of diagnostics,
+a delayed stream, a failed checkout and a child retaining a pipe.
+Check bounded memory and temporary storage, prompt cancellation, no
+surviving helpers, successful large streams and unchanged JSONL framing.
+
+<a id="p63"></a>
+
+## P63 — Bound multi-target size accounting
+
+[Finding A39](ARCHITECTURE.md#a39) · [Size reports](src/bst_tools/tree/size.py)
+
+- [ ] Remove retained closure sets per root. Compute root membership
+  sufficient for exclusive element totals. Reuse shared suffix metrics
+  on chains with multiple roots and keep a bounded general graph fallback.
+- [ ] Preserve build-root revisits, runtime dependencies, cycles, hardlink
+  paths, content sharing, skipped elements and unknown totals. Distinguish
+  root-exclusive logical bytes from CAS ownership and disk usage.
+
+**Exit test.** Compare full reports with an independent traversal on
+generated graphs. Measure 250, 500, 1,000 and 2,000 roots with shared and
+disjoint tails. Require linear auxiliary state and linear graph visits on
+the A39 fixture. Account separately for manifests, file work and output
+including repeated missing names. Test archive and CAS providers.
+
+---
+
+<a id="after-p44"></a>
 
 ## Priorities after the P44 audit
 

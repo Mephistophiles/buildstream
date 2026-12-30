@@ -1,7 +1,252 @@
+# Architecture review of bst-tools after P53
+
+Reviewed 2026-12-30 at [b0d6958](https://github.com/Mephistophiles/buildstream/tree/b0d6958ceebf9c5f9699afc0d174d57363249434/contrib/bst-tools).
+[Roadmap P54–P63](roadmap.md#next-stages) · [P44 audit](#architecture-review-of-bst-tools-after-p44)
+
+**Fix the scheduler check first.** A successful build can hide a conflicting
+successful pull in a passing CI check. This matters when explaining why an
+expensive package was rebuilt. A cache investigation needs both reliable
+scheduler records and a record of what was actually retained.
+
+**Keep the single wheel, standalone commands and offline API.** Use a
+portable inventory to connect local measurements with offline analysis. Let
+`bst-cas` measure storage, `bst-cache-audit` match work to observations
+and `bst-sbom` follow declared outputs into releases. They can exchange
+versioned data without sharing a live database or requiring BuildStream
+on the analysis host.
+
+## What we can tell about cache pressure today
+
+Use the [current explorer](docs/cas.md#explore-retained-packages) during
+quiet intervals on one worker. Capture the strict graph with cache state
+before each build and keep its corresponding scheduler log.
+
+```sh
+bst-cas explore --all --json > before.json
+# Capture pre.json, run the build and keep its main log in build.log.
+bst-cas explore --compare before.json --all --json > after.json
+bst-cache-audit --run pre.json build.log --all
+```
+
+Check the exit code and `complete` before using a scan as the next
+baseline. Inspect `comparison.changes` in `after.json`. Every invocation
+of `explore --compare` scans the live cache again. Pass repeated
+`--run SNAPSHOT LOG` pairs oldest first to investigate repeated work.
+
+| Question | Current evidence | Remaining gap |
+| --- | --- | --- |
+| Which package retains many versions? | Explorer ranks distinct strong keys, tree combinations and file bytes. | Refs can alias a key. The current report loses the association between keys and trees. |
+| Which build consumed time again? | Cache audit ranks repeated successful jobs by element and key, with separate prefix evidence. | A package building a succession of different keys can be expensive with zero repeated keys. |
+| Which other packages lost data? | Two scans show lost keys, disappeared packages and net size changes. | Net bytes can hide simultaneous additions and losses. A ref loss can leave all its blobs shared. |
+| Did rebuilding LLVM evict another package? | A build log and nearby scans can establish timing and co-occurrence. | Establishing the cause requires independent removal or quota evidence. Manual cleanup and another writer can produce the same observations. |
+
+## Coverage and checks
+
+The [package](pyproject.toml) exposes 33 scripts in 24 entry modules.
+The [base wheel check](tests/core/headless_smoke.py) passed, including
+help and version for every script. The [import collector](tests/tree/test_imports.py)
+found 160 modules and 551 internal edges under `bst_tools`, or 162 and
+552 including `bst_tree`. Topological sorting succeeds. Counting scripts
+whose imports can reach a module gives 32 for `core.scope`, 25 for
+`core.project`, 12 for `artifacts`, nine for `tree.trace` and four for
+`tree.usage`. These counts include conditional imports.
+
+| Commands reviewed | Decision |
+| --- | --- |
+| `bst-snapshot`, `bst-print`, `bst-browse`, `bst-origin`, `bst-inputs` | Keep snapshots portable. Preserve source, workspace and junction context when associating a key with work. |
+| `bst-path`, `bst-paths`, `bst-chains`, `bst-rdeps`, `bst-why`, `bst-impact`, `bst-rebuild-select` | Retain P44 and P53 phase rules. Keep independent chain enumeration and cycle semantics. P61 covers trace-driven suggestions. |
+| `bst-graph-diff`, `bst-closure-diff`, `bst-key-explain`, `bst-review` | Use existing graph comparisons for changed inputs. Keep the release review and CLI on one evidence model. |
+| `bst-plan`, `bst-cache-audit`, `bst-build-history`, `bst-optimize` | Resolve inconsistent job evidence before joining it to cache intervals. Keep timing forecasts separate from observed job durations. |
+| `bst-doctor`, `bst-trace`, `bst-usage`, `bst-lint` | Preserve private recorder selection and failure diagnostics. Make large-trace decisions reproducible. P45 still needs a scope 2 worker. |
+| `bst-cas`, `bst-du`, `bst-artifact-files`, `bst-source-files` | Distinguish retained CAS content from logical closure sizes. Limit repeated presence checks and closure storage. |
+| `bst-blame`, `bst-grep`, `bst-elf`, `bst-diff`, `bst-sbom` | Keep artifact access centralized. Bound streaming diagnostics and connect exact release declarations to private cache observations. |
+
+The full suite ran in an isolated Linux CPython 3.12.16 environment.
+It passed 1,438 tests and skipped 21 requiring optional tools, live
+BuildStream integrations or the fork-specific provenance backend.
+The [three-repository exercise](tests/core/release_workflow.py) passed
+with direct queries, a cold index and a warm index. All new measurements
+below use synthetic inputs. No production cache, LLVM build or eviction
+event was observed. This environment lacks the Yama scope control, so
+[P45](roadmap.md#p45) stays open.
+
+## Findings after P53
+
+<a id="a30"></a>
+
+### A30. A successful build masks other scheduler evidence
+
+**Reproduced · [P54](roadmap.md#p54).** Used the log syntax from
+[test_cache_audit.py](tests/tree/test_cache_audit.py) with a single
+buildable `app.bst`, full snapshot key `a` repeated 64 times, matching
+strict context and a successful session. Each column gives the process
+exit status. The plan columns use `--actual --check` and `--run --check`,
+respectively. History collection used `--snapshot`.
+
+| Scheduler events | Plan actual check | Plan run check | Cache audit check | History |
+| --- | ---: | ---: | ---: | ---: |
+| Matching build | 0 | 0 | 0 | 0 |
+| Pull of key B, then build of A | 0 | 1 | 1 | 0 |
+| Build with `????????` key | 0 | 1 | 1 | 2 |
+| Build with blank key | 0 | 0 | 1 | 2 |
+| Skipped pull followed by matching build | 0 | 0 | 0 | 0 |
+
+[compare_log](src/bst_tools/tree/build_log.py) chooses the last successful
+build and checks only that event's key. Its consistency test counts builds.
+[Timing](src/bst_tools/tree/build_timing.py) detects multiple successes
+but can then report the same job as missing. [Cache audit](src/bst_tools/tree/cache_analysis.py)
+classifies each success, including later prefix collisions. [History](src/bst_tools/tree/build_history_cli.py)
+intentionally samples only successful builds. Passing a log and a hard
+link to that log produced two history samples. Paired runs rejected the
+duplicate. Share event classification and input identity while keeping each
+command's documented selection policy.
+
+### Reproducing the CAS measurements
+
+With the CAS extra installed, run this from the repository root.
+The [driver](benchmarks/cas_explore.py) writes only temporary synthetic
+objects, metadata and a derived index. It prints one JSON record per case.
+
+```sh
+python3 contrib/bst-tools/benchmarks/cas_explore.py
+```
+
+<a id="a31"></a>
+
+### A31. A replaced ref can leave a scan apparently complete
+
+**Reproduced · [P55](roadmap.md#p55).** The driver atomically replaces
+one ref immediately after its old files tree has been read. The scan
+returned three bytes, no errors and `complete=true`. The quiet repeat
+returned four bytes. [index_cache](src/bst_tools/cas/cache.py) reads
+descriptors safely but does not check the final ref set against those
+observations. The [documented scan](docs/cas.md#compare-before-and-after-a-build)
+cannot freeze the cache. Detect observable drift before emitting deltas.
+Even a successful second pass cannot prove an atomic snapshot.
+
+<a id="a32"></a>
+
+### A32. An equal-size change of tree and ownership can disappear
+
+**Reproduced · [P56](roadmap.md#p56).** Give `p/lib` tree A, `p/tool`
+tree B and `p/llvm` tree A. Each tree contains one distinct three-byte
+file. Switch LLVM to B under the same strong key. Both scans report six
+unique bytes. Exclusive bytes for lib rise from zero to three and for
+tool fall from three to zero. The comparison reports zero changes.
+
+[Explore](src/bst_tools/cas/explore.py) collects keys and variants in
+separate sets and publishes only the variant count. Its comparison uses
+package presence, total bytes and strong key sets. Even a reader comparing
+every field cannot reconstruct which tree changed under LLVM's key.
+A changed binding merits inspection. The cause could be a replaced ref,
+a different saved build tree or another change in metadata.
+
+<a id="a33"></a>
+
+### A33. Warm inventories still reopen shared files per path
+
+**Measured · [P57](roadmap.md#p57).** Each of 64 keys has a distinct tree
+containing one unique 64-byte file and 32 names for one shared nine-byte
+blob. Both scans correctly counted 4,105 unique bytes. The cold scan had
+zero tree hits and the warm scan had 64. Both opened the shared blob
+2,048 times through [Index._open](src/bst_tools/cas/index.py).
+These are presence checks. File content verification occurs separately
+on actual reads. A disposable scan can share presence checks if it
+revalidates changes and preserves the partial-result behavior after GC.
+
+<a id="a34"></a>
+
+### A34. Two snapshots cannot describe repeated pressure
+
+**Design gap · [P58](roadmap.md#p58).** An observed sequence A → B → A
+for one package can end with the same keys and bytes it started with.
+The current comparison takes one saved document and one live scan.
+There is no ordered offline series or persisted blob membership for
+measuring gross arrivals and departures. A sequence of observations can
+show recurrence, but any activity between observations remains unknown.
+A complete baseline must also fit the [document reader](src/bst_tools/core/json_input.py)
+at 64 MiB. Increasing the number of embedded keys indefinitely would
+make large exports unusable as baselines.
+
+<a id="a35"></a>
+
+### A35. Package pressure and repeated job time use different identities
+
+**Design gap · [P59](roadmap.md#p59).** BuildStream
+[normalizes artifact names](../../src/buildstream/element.py) by flattening
+directories and dropping the extension. Both `a/b.bst` and `a-b.bst` can
+produce `a-b`. The scheduler can also use junction-qualified names.
+The [audit](src/bst_tools/tree/cache_analysis.py) groups by exact name
+and full snapshot key. Matching a basename or a prefix to an explorer
+row can charge another package for a build. Match explicit project,
+qualified element, artifact identity and full key, preserving conflicts.
+
+<a id="a36"></a>
+
+### A36. A changed CAS files tree has no direct release lookup
+
+**Design gap · [P60](roadmap.md#p60).** A [published output](docs/releases.md)
+can record its element, full key and serialized files-root Directory
+identity. The [release search](src/bst_tools/tree/release_search.py)
+digest selector addresses the shipping archive. A tree digest cannot
+substitute for that transport digest. A private join can identify candidate
+release outputs, then existing verified import, containment and assembly
+queries can determine which product paths have evidence.
+
+<a id="a37"></a>
+
+### A37. A journal accepted by usage cannot enter downstream review
+
+**Reproduced · [P61](roadmap.md#p61).** Insert 1,120 request records with
+a 60,000-character executable before the first action in
+[usage-tool.jsonl](tests/tree/contracts/usage-tool.jsonl) using ordinary
+Python JSON spacing. With the matching graph, the 67,259,532-byte file
+passed `bst-usage --max-bytes 75497472 --only-unobserved`. Lint, impact
+and optimization each exited 2 at line 1,122. Their shared
+[collector](src/bst_tools/tree/usage_review.py) uses the 64 MiB default
+for every stream. [Hints](src/bst_tools/tree/hints.py) already suppress
+the impact suggestion for raised limits. An explicit shared review budget
+would make the workflow usable for large traces.
+
+<a id="a38"></a>
+
+### A38. Streaming subprocess errors are materialized in full
+
+**Reproduced · [P62](roadmap.md#p62).** A local stand-in for a failed
+checkout wrote 4 MiB to stderr. [checkout_stream](src/bst_tools/artifacts.py)
+raised a 4,194,304-character diagnostic. The [streaming runner](src/bst_tools/core/process.py)
+spools diagnostics to disk and reads the whole file on error.
+[Blame](src/bst_tools/blame/content.py) can retain one such string per
+failed owner. [Grep](src/bst_tools/grep/search.py) also uses this runner.
+Unlike the bounded command runner, this path has no elapsed-time limit.
+Streaming tar bytes and search matches should remain incremental.
+
+<a id="a39"></a>
+
+### A39. Logical size reports retain a closure per target
+
+**Measured · [P63](roadmap.md#p63).** Used the [A29](#a29) graph in build
+scope with empty manifests for all elements. Counted forward adjacency
+lookups inside [size_report](src/bst_tools/tree/size.py), excluding graph
+construction. This isolates graph work from artifact I/O.
+
+| Targets and libraries each | Forward visits | Names retained in root closures | Element rows |
+| ---: | ---: | ---: | ---: |
+| 250 | 94,125 | 62,750 | 500 |
+| 500 | 375,750 | 250,500 | 1,000 |
+| 1,000 | 1,501,500 | 1,001,000 | 2,000 |
+
+Each root reaches itself and all N libraries. The library closures add
+N(N+1)/2 visits. The existing linear fast path applies to one non-build
+root. P53 prunes paths to a known destination, while size accounting must
+include every reachable file and deduplicate content across elements.
+
+---
+
 # Architecture review of bst-tools after P44
 
 Reviewed 2026-12-29 at [498cf88](https://github.com/Mephistophiles/buildstream/tree/498cf8822b4b2f4fa01a4be00b88cb43a30be0f4/contrib/bst-tools).
-[Roadmap P45–P53](roadmap.md#next-stages) · [P37 audit](#architecture-review-of-bst-tools-after-p37)
+[Roadmap P45–P53](roadmap.md#after-p44) · [P37 audit](#architecture-review-of-bst-tools-after-p37)
 
 **Keep the standalone commands and the single wheel.** Two problems deserve
 attention first. A worker can accept a traced build before checking whether
