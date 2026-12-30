@@ -23,6 +23,7 @@ from textual.binding import Binding
 from textual.screen import Screen
 from textual.widgets import DataTable, Footer, Input, RichLog, Static
 
+from .context import describe_context
 from .result_table import ResultTable, compact_name
 from .review_analysis import cache_rows, comparison, unverified
 
@@ -83,6 +84,7 @@ class CacheScreen(Screen):
         availability = "?" if rate is None else f"{rate:.1%}"
         self.query_one("#cache-summary", Static).update(
             f"Cache · {s['runs']} runs · {s['incomplete_sessions']} incomplete · {availability} locally available\n"
+            f"{describe_context(self.series.report['compatibility'])}\n"
             f"Repeats · {s['full_repeats']} full ({s['full_repeat_seconds']:g}s) · "
             f"{s['prefix_repeats']} prefix ({s['prefix_repeat_seconds']:g}s) · {s['pulls']} pulls\n"
             f"{self.mode.title()} · {len(self.rows)} listed · 0 all / r repeats / p pulls / u unverified / s runs"
@@ -173,6 +175,7 @@ class CacheScreen(Screen):
                 f"repeats {counts.get('repeat_seconds', 0):g}s"
             )
             log.write(f"{counts['failed']} failed · {counts['skipped']} skipped · {counts['unobserved']} unobserved")
+        log.write(describe_context(run["compatibility"]))
         log.write("Snapshot   " + run["snapshot"])
         log.write("Log   " + run["log"])
         log.scroll_home(animate=False)

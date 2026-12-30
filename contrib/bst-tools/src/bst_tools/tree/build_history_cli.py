@@ -66,7 +66,7 @@ def run(args):
         if previous["format_version"] != data["format_version"]:
             raise ValueError("Cannot merge scoped and unscoped history")
         if graph:
-            require_context(previous["context"], data["context"])
+            require_context(previous["context"], data["context"], exact_plugins=True)
         rows.extend(previous["measurements"])
     for path in args.logs:
         if path == "-":

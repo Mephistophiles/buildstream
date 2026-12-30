@@ -18,7 +18,6 @@ import sys
 from contextlib import nullcontext
 from pathlib import Path
 
-from .context import series_context
 from .model import read_snapshot
 
 # The default format uses elapsed (whole seconds). Also accept elapsed-us.
@@ -98,9 +97,8 @@ def read_log(path):
     }
 
 
-def paired_runs(pairs, *, level="graph"):
+def paired_runs(pairs, series, *, level="graph"):
     """Load strict snapshot/log pairs once, rejecting reused logs and incompatible project options."""
-    previous = None
     seen_logs = set()
     for snapshot, path in pairs:
         if path != "-":
@@ -113,12 +111,11 @@ def paired_runs(pairs, *, level="graph"):
         seen_logs.add(identity)
         try:
             graph = read_snapshot(snapshot, level=level)
-            current = series_context(graph.metadata, previous)
+            series.snapshot(graph.metadata)
             log = read_log(path)
         except (ValueError, OSError) as exc:
             raise ValueError(f"{snapshot} / {path}: {exc}") from exc
         yield snapshot, path, graph, log
-        previous = current
 
 
 LABELS = {

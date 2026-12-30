@@ -18,7 +18,7 @@ from bisect import bisect_left
 from collections import Counter, defaultdict
 
 from .build_log import compare_log, paired_runs
-from .context import key_evidence
+from .context import ContextSeries, build_context, key_evidence
 from .explain import build_inputs
 from .json_values import same_value
 from .model import DETAIL_FIELDS, snapshot_window
@@ -141,12 +141,13 @@ def _collect(pairs, deps, explain):
     runs = []
     keys = defaultdict(set)
     previous = None
-    for snapshot, path, graph, log in paired_runs(pairs, level="details" if explain else "graph"):
+    series = ContextSeries()
+    for snapshot, path, graph, log in paired_runs(pairs, series, level="details" if explain else "graph"):
         try:
             run = _observe(graph, previous, log, deps, explain)
         except (ValueError, OSError) as exc:
             raise ValueError(f"{snapshot} / {path}: {exc}") from exc
-        run.update(snapshot=snapshot, log=path)
+        run.update(snapshot=snapshot, log=path, context=build_context(graph.metadata), compatibility=series.decision())
         runs.append(run)
         for name, node in graph.nodes.items():
             if _full(node["key"]):
@@ -292,6 +293,7 @@ def audit(pairs, *, days=None, deps="run", explain=None, limit=10):
     ]
     return {
         "query": "cache-audit",
+        "compatibility": runs[-1]["compatibility"],
         "format_version": 1,
         "deps": deps,
         "requested_days": days,

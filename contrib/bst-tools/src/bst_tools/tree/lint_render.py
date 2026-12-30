@@ -16,6 +16,7 @@
 from collections import Counter
 
 from . import lint_usage
+from .context import describe_context
 from .input_diff import location
 from .lint_metrics import METRICS
 
@@ -38,6 +39,8 @@ def render(report, limit=None):
         lines.append(
             f"Baseline: {delta['new']} new, {len(delta['existing'])} existing, {len(delta['resolved'])} resolved"
         )
+    if "history_compatibility" in report:
+        lines.append(describe_context(report["history_compatibility"]))
     if "usage" in report:
         lines.append("Trace review is advisory. Missing observations cannot prove a build dependency unused.")
         for row in report["usage"]:

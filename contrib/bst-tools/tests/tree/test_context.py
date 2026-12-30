@@ -80,6 +80,8 @@ def test_missing_required_plan_fields(tmp_path, capsys, field):
         lambda d: d.update(cache_source="cold"),
         lambda d: d.update(estimate=None),
         lambda d: d["estimate"].update(covered=True),
+        lambda d: d["estimate"]["compatibility"].update(status="matching"),
+        lambda d: d["estimate"]["compatibility"]["fields"].update(options="invalid"),
         lambda d: d["estimate"].update(known_seconds=-1),
         lambda d: d["estimate"]["elements"]["lib.bst"].update(samples=0),
         lambda d: d["elements"]["app.bst"].update(state=[]),
@@ -115,6 +117,7 @@ def test_installed_plan_replay(tmp_path):
     row = report["elements"]["app.bst"]
     row["key"] = "f" * 64
     assert replay(report, 1)["actual"]["key_mismatch"] == ["app.bst"]
+    del report["estimate"]["compatibility"]  # Saved before timing context was recorded.
     del row["key"]
     result = replay(report, 0)
     assert result["elements"]["app.bst"]["key"] is None and result["future"] == [42]
@@ -201,3 +204,116 @@ def test_size_measurements_need_full_keys_in_strict_mode(tmp_path):
         assert not compare(False)["failed"]
         with pytest.raises(ValueError, match="full key"):
             compare(True)
+
+
+def plugin_snapshot(tmp_path, index, digest):
+    graph = api.read_snapshot(FIXTURES / "usage-graph.json")
+    if digest is None:
+        del graph.metadata["plugins_sha256"]
+    else:
+        graph.metadata["plugins_sha256"] = digest
+    path = tmp_path / f"snapshot-{index}.json"
+    api.write_snapshot(graph, path)
+    return graph, str(path)
+
+
+def test_plugin_history_forecast_and_merge(tmp_path, capsys):
+    from bst_tools.tree.review_analysis import compare_plans
+
+    graph, first = plugin_snapshot(tmp_path, 1, "a" * 64)
+    external, unknown = plugin_snapshot(tmp_path, 2, None)
+    other, last = plugin_snapshot(tmp_path, 3, "b" * 64)
+    path = tmp_path / "history.json"
+    assert collect(["--snapshot", first, LOG, "-o", str(path)]) == 0
+    data = json.loads(path.read_text())
+    Draft202012Validator(api.report_schema("bst-build-history", 2)).validate(data)
+    assert data["context"] == graph.metadata
+    rows = api.read_history(path)
+    timing = api.plan(graph, history=rows)["estimate"]
+    assert timing["compatibility"]["status"] == "matching" and timing["serial_seconds"] == 5
+    timing = api.plan(external, history=rows)["estimate"]
+    assert timing["compatibility"]["status"] == "unknown" and timing["serial_seconds"] == 5
+    args = ["--snapshot", last, "--build-history", str(path), "-j", "2"]
+    report = api.plan(other, history=rows, jobs=2)
+    assert plan_cli([*args, "--json"]) == 0
+    assert json.loads(capsys.readouterr().out) == report
+    Draft202012Validator(api.report_schema("bst-plan")).validate(report)
+    timing = report["estimate"]
+    assert report["complete"] and timing["covered"] == 3 and timing["known_seconds"] == 5
+    assert timing["compatibility"]["fields"]["plugins_sha256"] == "conflicting"
+    assert timing["serial_seconds"] is timing["critical_path_seconds"] is timing["scheduled_seconds"] is None
+    assert plan_cli(args) == 0
+    assert "plugins_sha256 conflicting" in capsys.readouterr().out
+    costs = api.optimize(other, history=rows, remove=["tool.bst"], jobs=2)
+    assert costs["compatibility"]["status"] == "conflicting"
+    assert costs["summary"]["covered"] == 0
+    assert costs["scenario"]["scheduled_saved_seconds"] is None
+    assert costs["scenario"]["avoided"]["serial_seconds"] is None
+    with pytest.raises(ValueError, match="plugins_sha256"):
+        api.lint(other, api.policy(), baseline=graph, history=rows)
+    with pytest.raises(ValueError, match="plugins_sha256"):
+        api.lint(external, api.policy(), baseline=graph, strict_context=True)
+    reports, _ = compare_plans((graph, other), None, {"history": rows}, None)
+    assert all(r["estimate"]["serial_seconds"] is None for r in reports)
+    merge = [LOG, "--merge", str(path), "-o", str(path), "--snapshot"]
+    assert collect([*merge, first]) == 0
+    original = path.read_bytes()
+    for snapshot_path in (unknown, last):
+        assert collect([*merge, snapshot_path]) == 2
+        assert path.read_bytes() == original
+    old = [dict(row, context=external.metadata) for row in rows]
+    changed = [dict(row, context=other.metadata) for row in rows]
+    for mixed in (rows + changed, old + rows, rows + old + changed):
+        with pytest.raises(ValueError, match="plugins_sha256"):
+            api.estimate(["app.bst"], mixed)
+    data["context"]["plugins_sha256"] = "invalid"
+    path.write_text(json.dumps(data))
+    with pytest.raises(ValueError, match="plugins_sha256"):
+        api.read_history(path)
+
+
+def test_series_preserves_measurements_across_inventory_gap(tmp_path):
+    pairs = []
+    for i, digest in enumerate(("a" * 64, None, "b" * 64, "b" * 64)):
+        _, path = plugin_snapshot(tmp_path, i, digest)
+        log = tmp_path / f"run-{i}.log"
+        text = Path(LOG).read_text()
+        log.write_text(text.replace("00:00:03", "00:00:09") if i == 2 else text)
+        pairs.append((path, str(log)))
+    timing = api.analyze_runs(pairs)
+    cache = api.audit(pairs)
+    for command, report in (("bst-plan", timing), ("bst-cache-audit", cache)):
+        Draft202012Validator(api.report_schema(command)).validate(report)
+        assert report["compatibility"]["status"] == "conflicting"
+        assert report["runs"][1]["compatibility"]["status"] == "unknown"
+        assert "plugins_sha256" not in report["runs"][1]["context"]
+        assert report["runs"][2]["context"]["plugins_sha256"] == "b" * 64
+    assert cache["summary"]["builds_unchanged"] == 9
+    assert cache["summary"]["builds_changed"] == 0
+    _, gap, changed, repeat = timing["runs"]
+    assert gap["predicted"]["seconds"] == 5
+    assert changed["observed"]["seconds"] == 11
+    assert changed["predicted"] is changed["rerun"] is changed["prediction_error_seconds"] is None
+    assert repeat["predicted"]["seconds"] == 11
+    assert repeat["compatibility"]["status"] == "matching"
+    for command, expected in (("bst-plan", timing), ("bst-cache-audit", cache)):
+        argv = [command, "--json"]
+        for path, log in pairs:
+            argv.extend(["--run", path, log])
+        assert json.loads(subprocess.check_output(argv, timeout=30)) == expected
+    paths = [path for path, _ in pairs]
+    output = tmp_path / "seed.json"
+    assert collect(["--snapshot", paths[0], LOG, "-o", str(output)]) == 0
+    rows = api.read_history(output)
+    seeded = api.analyze_runs(pairs[2:], history=rows)
+    assert seeded["compatibility"]["status"] == "conflicting"
+    assert seeded["runs"][0]["predicted"] is None
+    assert seeded["runs"][1]["predicted"]["seconds"] == 11
+    graph = api.read_snapshot(paths[1])
+    graph.nodes["app.bst"]["key"] = "f" * 64
+    api.write_snapshot(graph, paths[1])
+    trends = api.trends(paths, history=rows, explain="app.bst")
+    Draft202012Validator(api.report_schema("bst-optimize")).validate(trends)
+    assert trends["compatibility"]["status"] == "conflicting"
+    assert trends["summary"]["count"] == 2 and trends["summary"]["serial_seconds"] is None
+    assert trends["intervals"][0]["explanation"]["serial_seconds"] is None

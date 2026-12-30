@@ -23,7 +23,7 @@ from ruamel.yaml.error import YAMLError
 
 from . import lint_usage
 from .build_history import check_history
-from .context import compare_context, require_context
+from .context import compare_context, describe_context, require_context
 from .lint_metrics import METRICS, compare_metrics, validate_budget
 from .traversal import ROLES, SCOPES, alternatives, components, path_to, walk
 
@@ -292,9 +292,11 @@ def check(
         findings = _scan(graph, rules, roots, applied, unused=unused)
     else:
         if strict_context:
-            require_context(baseline.metadata, graph.metadata)
+            require_context(baseline.metadata, graph.metadata, exact_plugins=True)
         if history is not None:
-            check_history(history, (baseline, graph), strict=strict_context)
+            decision = check_history(history, (baseline, graph), strict=strict_context).decision()
+            if decision["status"] == "conflicting":
+                raise ValueError("Incompatible history: " + describe_context(decision))
         absent = set(roots) - baseline.nodes.keys()
         if absent:
             raise ValueError("Targets missing from baseline: " + ", ".join(sorted(absent)))
@@ -307,6 +309,8 @@ def check(
         metrics = compare_metrics(
             baseline, graph, budgets, applied, history, sizes, strict_context=strict_context
         )
+        if history is not None:
+            comparison["history_compatibility"] = decision
         findings.extend(row for row in metrics if row["exceeded"])
         comparison = {
             **comparison,

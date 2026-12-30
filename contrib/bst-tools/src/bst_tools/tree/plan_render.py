@@ -14,6 +14,7 @@
 """Text output shared by planning, impact and rebuild commands."""
 
 from .build_log import LABELS
+from .context import describe_context
 
 
 def render_estimate(result):
@@ -27,6 +28,8 @@ def render_estimate(result):
         ),
         "Serial work     " + duration(result["serial_seconds"]),
     ]
+    if "compatibility" in result:
+        lines.insert(1, describe_context(result["compatibility"]))
     if result["covered"]:
         lines.append(
             f"Covered work    {duration(result['known_seconds'])} "
@@ -81,14 +84,17 @@ def render_actual(actual):
 
 
 def render_timing(report):
-    lines = []
+    lines = [describe_context(report["compatibility"])]
     for run in report["runs"]:
         lines.append(
             f"Run #{run['run']} · {run['log']} · {run['session']} · {run['builds']} builds, {run['pulls']} pulls"
         )
         if run["elapsed_seconds"] is not None:
             lines.append(f"  Session {run['elapsed_seconds']}s · successful pull work {run['pull_job_seconds']}s")
-        if run["predicted"]:
+        lines.append("  " + describe_context(run["compatibility"]))
+        if run["compatibility"]["status"] == "conflicting":
+            lines.append("  Prediction withheld. Starting new timing history for this inventory.")
+        elif run["predicted"]:
             lines.append(
                 f"  Predicted critical path {run['predicted']['seconds']}s · " + " -> ".join(run["predicted"]["path"])
             )

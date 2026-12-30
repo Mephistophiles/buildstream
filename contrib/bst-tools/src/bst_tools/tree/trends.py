@@ -16,7 +16,7 @@
 from collections import Counter, defaultdict
 
 from .build_history import estimate
-from .context import require_context, series_context
+from .context import ContextSeries, build_context, require_context
 from .costs import Work, dominated_work, ordered_graph, rank
 from .impact import simulate
 from .json_values import same_value
@@ -107,11 +107,11 @@ def _replay(new, roots, selected, incoming, edits, unmatched):
 def _load(path, roots, context):
     try:
         graph = read_snapshot(path, level="details")
-        current = series_context(graph.metadata, context)
+        context.snapshot(graph.metadata)
         missing = set(roots) - graph.nodes.keys()
         if missing:
             raise ValueError("Missing selected targets: " + ", ".join(sorted(missing)))
-        return graph, current, ordered_graph(graph, roots or graph.targets)
+        return graph, ordered_graph(graph, roots or graph.targets)
     except (OSError, ValueError) as error:
         raise ValueError(f"{path}: {error}") from error
 
@@ -123,9 +123,13 @@ def trends(
     if len(paths) < 2:
         raise ValueError("--series requires at least two snapshots in the selected window")
     roots = sorted(set(targets))
-    old, context, (order, previous, parents) = _load(paths[0], roots, None)
-    samples = history or []
+    context = ContextSeries()
+    old, (order, previous, parents) = _load(paths[0], roots, context)
+    baseline = build_context(old.metadata)
+    samples = list(history or ())
     medians = estimate((r["element"] for r in samples), samples, graphs=(old,))["elements"]
+    if samples:
+        context.add(samples[0].get("context", {}))
     costs = {name: Work(1, 1, row["median_seconds"]) for name, row in medians.items()}
     if not roots:
         roots = sorted(set(old.targets))
@@ -138,9 +142,9 @@ def trends(
     seen = explain in parents
     details = old.details is not None
     for path in paths[1:]:
-        new, context, (order, adjacency, current) = _load(path, roots, context)
+        new, (order, adjacency, current) = _load(path, roots, context)
         if samples and samples[0].get("context"):
-            require_context(samples[0]["context"], new.metadata)
+            require_context(samples[0]["context"], new.metadata, allow_drift=True)
         if not targets and set(new.targets) != set(roots):
             raise ValueError(f"{path}: snapshot targets differ, select common roots with --target")
         details = details and new.details is not None
@@ -154,11 +158,12 @@ def trends(
         total += observed
         row = {
             "snapshot": path,
+            "context": build_context(new.metadata),
             "added": len(current) - len(shared),
             "removed": len(parents) - len(shared),
             "unresolved": len(shared) - len(comparable),
             "comparable": len(comparable),
-            **observed.fields(),
+            "work": observed,
         }
         for name in changed:
             job = ("job", name)
@@ -181,14 +186,13 @@ def trends(
                 names = sorted(n for kind, n in affected if kind == "job")
                 row["explanation"] = {
                     "elements": names,
-                    "missing": [n for n in names if n not in costs],
-                    **totals["job", explain].fields(),
+                    "work": totals["job", explain],
                 }
         if edits:
             names = _replay(new, roots, current, incoming, edits, unmatched)
             saved = sum((weights["job", name] for name in names), Work())
             avoided += saved
-            row["avoided"] = {"elements": names, **saved.fields()}
+            row["avoided"] = {"elements": names, "work": saved}
         intervals.append(row)
         old, previous, parents = new, adjacency, current
     if explain is not None and not seen:
@@ -197,12 +201,31 @@ def trends(
         raise ValueError(
             "Removal absent from all selected transitions: " + ", ".join(" -> ".join(e) for e in sorted(unmatched))
         )
+    # Project timings only after checking the whole window. A late
+    # inventory change leaves key counts usable without a second traversal.
+    decision = context.decision()
+    timing_available = decision["status"] != "conflicting"
+
+    def fields(work):
+        return (work if timing_available else Work(work.count)).fields()
+
+    for row in intervals:
+        row.update(fields(row.pop("work")))
+        if "explanation" in row:
+            detail = row["explanation"]
+            detail.update(fields(detail.pop("work")))
+            detail["missing"] = [n for n in detail["elements"] if not timing_available or n not in costs]
+        if "avoided" in row:
+            saved = row["avoided"]
+            saved.update(fields(saved.pop("work")))
     report = {
         "format_version": 1,
         "query": "optimize-series",
         "model": "strict-key-changes",
         "targets": roots,
         "baseline": paths[0],
+        "baseline_context": baseline,
+        "compatibility": decision,
         "span_days": span,
         "requested_days": days,
         "details_complete": details,
@@ -211,7 +234,7 @@ def trends(
             "transitions": len(intervals),
             "changed_dependencies": len(rebuilds),
             "build_roles": len(roles),
-            **total.fields(),
+            **fields(total),
         },
         "rebuilds": [
             {
@@ -219,7 +242,7 @@ def trends(
                 "changes": changes[n],
                 "comparable": comparisons[n],
                 "current": bool(parents.get(n)),
-                **w.fields(),
+                **fields(w),
             }
             for n, w in rebuilds.items()
         ],
@@ -229,7 +252,7 @@ def trends(
                 "to": c,
                 "intervals": triggers[p, c],
                 "current": p in parents and "build" in old.edges.get((p, c), ()),
-                **w.fields(),
+                **fields(w),
             }
             for (p, c), w in roles.items()
         ],
@@ -237,7 +260,7 @@ def trends(
     if explain is not None:
         report["explain"] = explain
     if edits:
-        report["scenario"] = {"removals": [list(e) for e in sorted(edits)], "avoided": avoided.fields()}
+        report["scenario"] = {"removals": [list(e) for e in sorted(edits)], "avoided": fields(avoided)}
     for field in ("rebuilds", "build_roles"):
         report[field] = rank(report[field], limit)
     report["limit"] = limit

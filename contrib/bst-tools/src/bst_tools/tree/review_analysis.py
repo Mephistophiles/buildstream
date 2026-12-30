@@ -20,7 +20,7 @@ from .build_log import compare_log, read_log
 from .cache_analysis import audit
 from .explain import analyze_pair
 from .model import read_snapshot, snapshot_window
-from .plan import plan
+from .plan import plan_with_adjacency
 from .semantic import SemanticDiff
 from .traversal import walk
 
@@ -71,7 +71,7 @@ def compare_plans(graphs, targets, options, log):
         if not roots or (graph.cache_state is None and not options.get("cold")):
             reports.append(None)
         else:
-            reports.append(plan(graph, roots, **options))
+            reports.append(plan_with_adjacency(graph, roots, comparison_graphs=graphs, **options))
     actual = compare_log(reports[1], log) if log and reports[1] else None
     return reports, actual
 

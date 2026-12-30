@@ -18,6 +18,7 @@ import json
 from bst_tools.core import cli
 from bst_tools.core.cli import positive_int
 
+from .context import describe_context
 from .cache_analysis import audit
 from .cli_common import command
 
@@ -27,6 +28,7 @@ def render(report):
     rate = s["local_availability"]
     lines = [
         f"Cache audit · {s['runs']} runs · {s['incomplete_sessions']} incomplete",
+        describe_context(report["compatibility"]),
         f"Local availability before build   {s['planned_cached']}/{s['planned_cached'] + s['planned_build']}   "
         + (f"{rate:.1%}" if rate is not None else "unknown")
         + f"   ({s['cache_snapshots']} snapshots with states)",

@@ -834,8 +834,11 @@ bst-lint --snapshot after.json --baseline before.json --strict-context --format 
 
 The optional guard requires strict keys and matching project name,
 BuildStream version and explicit project options, including the architecture
-when passed with `--option`. Missing or conflicting evidence exits 2 even
-with `--fail-on never`. With this guard, size budgets
+when passed with `--option`. Missing or conflicting evidence for these
+fields exits 2 even with `--fail-on never`. If either side records a plugin
+inventory, the guard requires it on both sides and checks equality. Two
+legacy snapshots without inventories remain usable with unknown plugin
+compatibility. With this guard, size budgets
 require full matching keys for measured artifacts and timing budgets require
 [context-bound history](#estimating-rebuild-time). Without the guard,
 cross-configuration review is allowed. JSON `baseline.context` gives
@@ -2435,6 +2438,9 @@ selection against a saved prediction.
   times. Seed `--build-history` with earlier jobs only. Each complete run
   contributes successful local builds **after** its own prediction. The
   prediction is null until every required build has a measurement.
+  A known plugin inventory change resets the sample pool, even across a
+  gap in metadata. That run keeps its observed times but has no prediction
+  or rerun savings. Later runs use samples from the new inventory.
 - `observed` reconstructs the longest dependency path from logged job
   durations. A successful pull satisfies the artifact and prunes its
   build-only inputs. Consumers still wait for runtime staging. The model
@@ -2497,7 +2503,10 @@ alone does not fail a complete job comparison. Invalid inputs exit 2.
 Use `bst-cache-audit` to investigate repeated work across CI runs. Capture
 each strict graph **before** building and use a separate main log for each
 invocation. Keep the same project, BuildStream version, options and dependency
-selection. The targets can vary. For example, collect one pair per revision.
+selection. The targets can vary. The report flags plugin inventory changes
+under `compatibility`. It counts observed builds, repeated keys and elapsed
+work independently. A change to an unrelated plugin can change the inventory
+without affecting any artifact. For example, collect one pair per revision.
 
 ```sh
 mkdir -p runs
@@ -2597,12 +2606,24 @@ bst-plan --snapshot before.json --build-history arm.json
 This writes history v2. Each successful job must match an element in the
 snapshot by full name and have a matching full key or logged prefix. A
 prefix alone cannot establish artifact identity. The history records the
-project, explicit options, BuildStream version and strictness once. Estimates
-and merges reject different or unknown contexts for these samples, while
-allowing keys to change across builds. Without `--snapshot`, collection
-selects v1 and pools timings by element name only. The two formats cannot
-be merged together. Recollect older logs against their original snapshots
-to bind them to a context.
+project, explicit options, BuildStream version and strictness once. Scoped
+measurements require all four fields to match. Keys can change across builds.
+When present, the snapshot's `plugins_sha256` also travels with the history.
+
+Check `estimate.compatibility.status` before using a forecast.
+
+| Status | How to read the estimate |
+| --- | --- |
+| `matching` | All recorded context fields agree. Coverage and worker speed still matter. |
+| `unknown` | Legacy history or an external engine lacks evidence. The forecast remains available with a warning. |
+| `conflicting` | A known inventory changed. Historical medians and the measured subtotal remain visible. Serial, critical path and worker forecasts are withheld. |
+
+Without `--snapshot`, collection selects v1 and pools timings by element
+name only. Merges reject mixed versions, different plugin inventories and
+a fingerprint on only one side. Recollect logs against the original snapshots
+to scope them. If a snapshot lacks plugin metadata, keep its history separate
+from fingerprinted samples. No plugin information is inferred from the
+current environment.
 
 `bst-build-history` accepts multiple logs or `-` for stdin. It reads successful
 scheduler build jobs in the BuildStream 2.8 default message format, including

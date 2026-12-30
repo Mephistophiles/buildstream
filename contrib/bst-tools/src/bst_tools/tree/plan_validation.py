@@ -15,6 +15,8 @@
 
 import json
 
+from .context import validate_decision
+
 
 def _names(value):
     return isinstance(value, list) and all(isinstance(name, str) and name.strip() for name in value)
@@ -45,6 +47,11 @@ def _validate_estimate(data):
         or not _count(data.get("jobs", 1), 1)
     ):
         raise ValueError("Invalid plan estimate")
+    if "compatibility" in data:
+        validate_decision(data["compatibility"])
+        forecasts = ("serial_seconds", "critical_path_seconds", "scheduled_seconds")
+        if data["compatibility"]["status"] == "conflicting" and any(data.get(k) is not None for k in forecasts):
+            raise ValueError("Unexpected forecast with conflicting build context")
     for name, row in data["elements"].items():
         if (
             not isinstance(row, dict)

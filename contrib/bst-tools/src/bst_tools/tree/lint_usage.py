@@ -72,10 +72,6 @@ def evaluate(graph, baseline, roots, traces, baseline_traces):
     """Withhold both sides of uncertain comparisons, including apparent fixes."""
     if baseline is not None:
         require_context(baseline.metadata, graph.metadata)
-        old_plugins = baseline.metadata.get("plugins_sha256")
-        new_plugins = graph.metadata.get("plugins_sha256")
-        if old_plugins and new_plugins and old_plugins != new_plugins:
-            raise ValueError("Incompatible build context: plugins-mismatch")
     consumers = set()
     for side in (graph, baseline):
         if side is not None:

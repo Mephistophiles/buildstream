@@ -126,7 +126,9 @@ def optimize(
         raise ValueError(f"Consumer outside the selected graph: {suggest_build}")
     if explain is not None and explain not in parents:
         raise ValueError(f"Element outside the selected graph: {explain}")
-    measurements = estimate(order, history or [], graphs=(graph,))["elements"]
+    timing = estimate(order, history or [], graphs=(graph,))
+    decision = timing["compatibility"]
+    measurements = {} if decision["status"] == "conflicting" else timing["elements"]
     costs = {n: Work(1, 1, measurements[n]["median_seconds"]) if n in measurements else Work(1) for n in order}
     ranking, affected = rebuild_costs(order, adjacency, parents, costs, explain)
     exclusive = exclusive_costs(order, parents, roots, costs)
@@ -187,6 +189,8 @@ def optimize(
         "cuts": rank(cuts, limit),
         "redundant": redundant,
     }
+    if history is not None:
+        report["compatibility"] = decision
     if explain is not None:
         report["explanation"] = {"element": explain, **_work(affected, costs)}
     if not (manual or automatic):

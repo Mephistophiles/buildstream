@@ -17,7 +17,9 @@ import heapq
 from collections import defaultdict
 from graphlib import TopologicalSorter
 
+from .build_history import check_history
 from .build_log import paired_runs
+from .context import ContextSeries, build_context, require_context
 from .model import snapshot_window
 from .plan import plan, requirements
 
@@ -265,28 +267,49 @@ def analyze_runs(pairs, *, targets=(), deps="run", cold=False, retry_failed=Fals
     snapshot_window([p for p, _ in pairs], None)
     if jobs is not None and jobs < 1:
         raise ValueError("--jobs must be positive")
-    samples = list(history or ())
+    seed = list(history or ())
+    series = check_history(seed)
+    pool = series
+    scope = seed[0].get("context") if seed else None
+    # Track evidence for the entire pool separately. A log from a later
+    # snapshot must never inherit the seed's context, even for v1 seeds.
+    samples = [{k: v for k, v in row.items() if k != "context"} for row in seed] if scope else seed
     runs = []
     prior = None
-    for snapshot, path, graph, log in paired_runs(pairs):
+    for snapshot, path, graph, log in paired_runs(pairs, series):
         roots = sorted(set(targets or graph.targets))
         try:
+            if scope:
+                require_context(scope, graph.metadata, allow_drift=True)
+            # The series records all evidence. After a conflict the forecast
+            # uses only runs since the boundary.
+            if pool is not series:
+                pool.add(graph.metadata)
+            decision = pool.decision()
+            drift = decision["status"] == "conflicting"
+            if drift:
+                samples.clear()
+                pool = ContextSeries()
+                pool.add(graph.metadata)
             row, data = _analyze(graph, log, roots, deps, cold, retry_failed, samples, jobs)
         except ValueError as exc:
             raise ValueError(f"{snapshot} / {path}: {exc}") from exc
         row.update(run=len(runs) + 1, snapshot=snapshot, log=path)
-        if runs:
+        row.update(context=build_context(graph.metadata), compatibility=decision)
+        if drift:
+            row["predicted"] = row["prediction_error_seconds"] = None
+        elif runs:
             row["rerun"] = _rerun(runs[-1], row, prior, data)
         if data:
-            context = samples[0].get("context") if samples else None
             for event in data[1].values():
                 if event["action"] == "build":
-                    samples.append(dict(event, context=context) if context else event)
+                    samples.append(event)
         runs.append(row)
         prior = data
     return {
         "format_version": 1,
         "query": "build-timing",
+        "compatibility": series.decision(),
         "deps": deps,
         "cold": cold,
         "retry_failed": retry_failed,

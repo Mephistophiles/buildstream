@@ -188,7 +188,7 @@ a baseline comparison. See the [coverage rules](BUILD_TRACE.md#syscall-coverage)
 
 ### A26. Timing history drops a known plugin difference
 
-**Reproduced · [P50](roadmap.md#p50).** Collected v2 history with
+**Resolved · [P50](roadmap.md#p50).** Collected v2 history with
 `bst-build-history --snapshot usage-graph.json build.log -o history.json`
 using [the contract fixtures](tests/tree/contracts). Changed only
 `metadata.plugins_sha256` in a copy of the snapshot to 64 hexadecimal
@@ -198,13 +198,14 @@ serial estimate. The history context contained project, BuildStream
 version, explicit options and strictness. The original plugin fingerprint
 was absent.
 
-[Timing and series context](src/bst_tools/tree/context.py) projects four
-fields. Trace compatibility checks the plugin inventory too. Trace-aware
-lint adds a separate cross-revision check. A changed inventory can include
-an unrelated plugin, so it is a comparability signal rather than proof
-that a build changed. Preserve the signal, distinguish missing evidence
-from a known conflict, and make each consumer's policy explicit. History
-v1 and existing v2 files need a documented legacy path.
+[Timing and series context](src/bst_tools/tree/context.py) now checks the
+inventory alongside the four core fields. The [regression tests](tests/tree/test_context.py)
+preserve all three measurements and their five-second subtotal while
+withholding incompatible forecasts. A series remembers a known inventory
+across gaps and starts a fresh forecast pool on a known change. Cache
+reports still classify key changes from key evidence. A changed inventory
+can include an unrelated plugin. See the [history policy](README.md#estimating-rebuild-time)
+for legacy samples.
 
 <a id="a27"></a>
 

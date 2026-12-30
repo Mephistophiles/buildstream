@@ -207,10 +207,28 @@
             "project": {"type": "string", "minLength": 1},
             "bst_version": {"type": "string", "minLength": 1},
             "options": {"type": "object", "additionalProperties": {"type": "string"}},
-            "strict": {"const": true}
+            "strict": {"const": true},
+            "plugins_sha256": {"$ref": "#/$defs/pluginFingerprint"}
           }
         },
         "measurements": {"type": "array", "items": {"$ref": "#/$defs/measurement"}}
+      }
+    },
+    "pluginFingerprint": {"type": ["string", "null"], "pattern": "^[0-9a-f]{64}$"},
+    "sampleContext": {
+      "type": "object",
+      "properties": {"plugins_sha256": {"$ref": "#/$defs/pluginFingerprint"}}
+    },
+    "timingCompatibility": {
+      "type": "object",
+      "required": ["status", "fields"],
+      "properties": {
+        "status": {"$ref": "#/$defs/contextStatus"},
+        "fields": {
+          "type": "object",
+          "required": ["project", "bst_version", "options", "strict", "plugins_sha256"],
+          "additionalProperties": {"$ref": "#/$defs/contextStatus"}
+        }
       }
     },
     "contextStatus": {"enum": ["matching", "conflicting", "unknown"]},
@@ -228,6 +246,7 @@
         "serial_seconds"
       ],
       "properties": {
+        "compatibility": {"$ref": "#/$defs/timingCompatibility"},
         "selected": {"type": "integer", "minimum": 0},
         "covered": {"type": "integer", "minimum": 0},
         "missing": {"$ref": "#/$defs/names"},
@@ -955,6 +974,7 @@
       "type": "object",
       "required": ["format_version", "query", "targets", "applied", "fail_on", "failed", "summary", "findings"],
       "properties": {
+        "history_compatibility": {"$ref": "#/$defs/timingCompatibility"},
         "format_version": {"const": 1},
         "query": {"const": "lint"},
         "targets": {"$ref": "#/$defs/names"},
@@ -992,7 +1012,8 @@
                 "project": {"$ref": "#/$defs/contextStatus"},
                 "bst_version": {"$ref": "#/$defs/contextStatus"},
                 "options": {"$ref": "#/$defs/contextStatus"},
-                "strict": {"$ref": "#/$defs/contextStatus"}
+                "strict": {"$ref": "#/$defs/contextStatus"},
+                "plugins_sha256": {"$ref": "#/$defs/contextStatus"}
               }
             },
             "new": {"type": "integer", "minimum": 0},
@@ -2253,6 +2274,8 @@
         "rerun"
       ],
       "properties": {
+        "compatibility": {"$ref": "#/$defs/timingCompatibility"},
+        "context": {"$ref": "#/$defs/sampleContext"},
         "run": {"type": "integer", "minimum": 1},
         "snapshot": {"type": "string"},
         "log": {"type": "string"},
@@ -2276,6 +2299,7 @@
       "type": "object",
       "required": ["format_version", "query", "deps", "cold", "retry_failed", "jobs", "complete", "runs"],
       "properties": {
+        "compatibility": {"$ref": "#/$defs/timingCompatibility"},
         "format_version": {"const": 1},
         "query": {"const": "build-timing"},
         "deps": {"$ref": "#/$defs/selection"},
@@ -2325,6 +2349,8 @@
       "type": "object",
       "required": ["snapshot", "log", "session", "elapsed_seconds", "targets", "jobs", "counts", "has_cache_state"],
       "properties": {
+        "compatibility": {"$ref": "#/$defs/timingCompatibility"},
+        "context": {"$ref": "#/$defs/sampleContext"},
         "snapshot": {"type": "string"},
         "log": {"type": "string"},
         "session": {"enum": ["success", "partial", "failed"]},
@@ -2351,6 +2377,7 @@
         "ranking"
       ],
       "properties": {
+        "compatibility": {"$ref": "#/$defs/timingCompatibility"},
         "format_version": {"const": 1},
         "query": {"const": "cache-audit"},
         "deps": {"$ref": "#/$defs/selection"},
@@ -2491,6 +2518,7 @@
       "type": "object",
       "required": ["format_version", "query", "model", "targets", "limit", "summary", "rebuilds", "cuts", "redundant"],
       "properties": {
+        "compatibility": {"$ref": "#/$defs/timingCompatibility"},
         "format_version": {"const": 1},
         "query": {"const": "optimize"},
         "usage": {"$ref": "#/$defs/usageReview"},
@@ -2574,6 +2602,7 @@
         "comparable"
       ],
       "properties": {
+        "context": {"$ref": "#/$defs/sampleContext"},
         "count": {"type": "integer", "minimum": 0},
         "covered": {"type": "integer", "minimum": 0},
         "known_seconds": {"$ref": "#/$defs/seconds"},
@@ -2614,6 +2643,8 @@
         "build_roles"
       ],
       "properties": {
+        "compatibility": {"$ref": "#/$defs/timingCompatibility"},
+        "baseline_context": {"$ref": "#/$defs/sampleContext"},
         "format_version": {"const": 1},
         "query": {"const": "optimize-series"},
         "model": {"const": "strict-key-changes"},

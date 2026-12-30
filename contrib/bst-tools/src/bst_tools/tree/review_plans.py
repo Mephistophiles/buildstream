@@ -22,6 +22,7 @@ from textual.binding import Binding
 from textual.screen import Screen
 from textual.widgets import DataTable, Footer, Input, RichLog, Static
 
+from .context import describe_context
 from .build_log import LABELS
 from .result_table import ResultTable, compact_name
 from .review_analysis import compare_plans, covering_root, plan_rows
@@ -35,6 +36,7 @@ def summary(label, report):
         result += f", {len(report['blocked'])} blocked, {len(report['unknown'])} unknown"
     timing = report.get("estimate")
     if timing:
+        result += " · " + describe_context(timing["compatibility"])
         for key, title in (
             ("serial_seconds", "serial"),
             ("critical_path_seconds", "path"),
@@ -149,7 +151,7 @@ class PlanScreen(Screen):
                 continue
             reason = row["via"] + (" of " + row["required_by"] if row["required_by"] else "")
             timing = report.get("estimate", {}).get("elements", {}).get(name)
-            duration = f" · {timing['median_seconds']:g}s median" if timing else ""
+            duration = f" · {timing['median_seconds']:g}s historical median" if timing else ""
             log.write(Text(f"{label}   {row['action']} [{row['state'] or 'unobserved'}] · {reason}{duration}"))
         row = self.observed.get(name)
         if row:

@@ -19,7 +19,7 @@ from statistics import median
 
 from bst_tools.core.json_input import read_json
 
-from .context import require_context
+from .context import ContextSeries, require_context
 
 
 def validate(data):
@@ -61,29 +61,39 @@ def read_history(path):
 
 def check_history(history, graphs=(), *, strict=False):
     """Reject mixed or incompatible samples before calculating any medians."""
+    series = ContextSeries()
     context = history[0].get("context") if history else None
     if context is None:
         if strict or any("context" in row for row in history):
             raise ValueError("Unscoped or mixed build history. Collect with bst-build-history --snapshot")
-        return
-    if not isinstance(context, dict) or not context:
-        raise ValueError("Invalid history context")
-    require_context(context, context)
-    for row in history:
-        other = row.get("context")
-        if other is not context:
-            if not isinstance(other, dict):
-                raise ValueError("Mixed build history contexts")
-            require_context(context, other)
+        if history:
+            series.add({})
+    else:
+        if not isinstance(context, dict) or not context:
+            raise ValueError("Invalid history context")
+        require_context(context, context)
+        series.add(context)
+        for row in history:
+            other = row.get("context")
+            if other is not context:
+                if not isinstance(other, dict):
+                    raise ValueError("Mixed build history contexts")
+                require_context(context, other, exact_plugins=True)
     for graph in graphs:
-        require_context(context, graph.metadata)
+        if context:
+            require_context(context, graph.metadata, exact_plugins=strict, allow_drift=not strict)
+        series.add(graph.metadata)
+    return series
 
 
 def estimate(elements, history, *, edges=None, graphs=()):
     """Sum medians once per selected element. Only project a full selection with complete coverage."""
     if not isinstance(history, (tuple, list)):
         history = list(history)
-    check_history(history, graphs)
+    comparison = check_history(history, graphs)
+    if not history:
+        comparison.add({})
+    decision = comparison.decision()
     names = list(dict.fromkeys(elements))
     samples = defaultdict(list)
     for row in history:
@@ -107,7 +117,9 @@ def estimate(elements, history, *, edges=None, graphs=()):
     def total(field):
         return sum(item[field] for item in known.values()) if known or not names else None
 
+    comparable = not missing and decision["status"] != "conflicting"
     result = {
+        "compatibility": decision,
         "selected": len(names),
         "covered": len(known),
         "missing": missing,
@@ -116,12 +128,12 @@ def estimate(elements, history, *, edges=None, graphs=()):
         "known_seconds": total("median_seconds"),
         "known_min_seconds": total("min_seconds"),
         "known_max_seconds": total("max_seconds"),
-        "serial_seconds": None if missing else total("median_seconds"),
+        "serial_seconds": total("median_seconds") if comparable else None,
     }
     if edges is not None:
         # rebuild_report already orders dependencies before consumers.
         result["critical_path_seconds"] = None
-        if not missing:
+        if comparable:
             dependencies = defaultdict(list)
             for edge in edges:
                 dependencies[edge["from"]].append(edge["to"])

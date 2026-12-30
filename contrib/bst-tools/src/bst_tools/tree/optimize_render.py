@@ -15,6 +15,7 @@
 
 import shlex
 
+from .context import describe_context
 from . import usage_options
 from .input_diff import location
 
@@ -76,6 +77,8 @@ def render(report):
         f"Cold graph · {summary['covered']}/{summary['elements']} timed · ranked by known work, then job count",
         f"\nStrict rebuild candidates ({summary['dependencies']} dependencies)",
     ]
+    if "compatibility" in report:
+        lines.insert(1, describe_context(report["compatibility"]))
     for row in report["rebuilds"]:
         lines.append(f"  {row['element']}   {_cost(row)}")
     lines.append(f"\nExclusive work if a whole edge is removed ({summary['cuts']} edges)")
@@ -137,6 +140,8 @@ def render_series(report):
         ),
         f"\nIf a dependency key stays stable ({summary['changed_dependencies']} changed dependencies)",
     ]
+    if "compatibility" in report:
+        lines.insert(1, describe_context(report["compatibility"]))
     for row in report["rebuilds"]:
         suffix = "" if row["current"] else " (historical)"
         lines.append(f"  {row['element']}{suffix}   {row['changes']}/{row['comparable']} changes   {_cost(row)}")

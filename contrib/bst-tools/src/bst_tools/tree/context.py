@@ -18,52 +18,107 @@ import re
 from .json_values import same_value
 
 
+_CORE = ("project", "bst_version", "options", "strict")
+_PLUGIN = "plugins_sha256"
+
+
 def build_context(metadata):
-    return {field: metadata.get(field) for field in ("project", "bst_version", "options", "strict")}
+    result = {field: metadata.get(field) for field in _CORE}
+    digest = metadata.get(_PLUGIN)
+    if digest is not None:
+        if not isinstance(digest, str) or not re.fullmatch("[0-9a-f]{64}", digest):
+            raise ValueError("Invalid plugins_sha256 fingerprint")
+        result[_PLUGIN] = digest
+    return result
 
 
 def _known(field, value):
     if field == "strict":
         return type(value) is bool
     if field == "options":
-        return isinstance(value, dict) and all(isinstance(v, str) for v in value.values())
+        return isinstance(value, dict) and all(isinstance(k, str) and isinstance(v, str) for k, v in value.items())
     return isinstance(value, str) and bool(value.strip())
 
 
+class ContextSeries:
+    """Keep the first known value through gaps, without upgrading unknown evidence."""
+
+    def __init__(self):
+        self.known = {}
+        self.fields = {}
+        self.settings = None
+
+    def add(self, metadata):
+        current = build_context(metadata)
+        for field in (*_CORE, _PLUGIN):
+            value = current.get(field)
+            if self.fields.get(field) == "conflicting":
+                continue
+            if not _known(field, value):
+                self.fields[field] = "unknown"
+                continue
+            first = self.known.setdefault(field, value)
+            if not same_value(first, value) or (field == "strict" and not value):
+                self.fields[field] = "conflicting"
+            else:
+                self.fields.setdefault(field, "matching")
+
+    def snapshot(self, metadata):
+        """Series require strict mode and consistent engine/options, including gaps."""
+        if metadata.get("strict") is not True:
+            raise ValueError("Strict snapshot required")
+        settings = metadata.get("bst_version"), metadata.get("options")
+        if self.settings is not None and not same_value(settings, self.settings):
+            raise ValueError("BuildStream version or project options differ")
+        self.settings = settings
+        self.add(metadata)
+        if self.fields["project"] == "conflicting":
+            raise ValueError("BuildStream projects differ")
+
+    def decision(self):
+        fields = self.fields.copy() or dict.fromkeys((*_CORE, _PLUGIN), "unknown")
+        return {"status": _status(fields), "fields": fields}
+
+
+def _status(fields):
+    for status in ("conflicting", "unknown"):
+        if status in fields.values():
+            return status
+    return "matching"
+
+
+def validate_decision(decision):
+    fields = decision.get("fields") if isinstance(decision, dict) else None
+    if (
+        not isinstance(fields, dict)
+        or not set((*_CORE, _PLUGIN)).issubset(fields)
+        or any(state not in ("matching", "unknown", "conflicting") for state in fields.values())
+        or decision.get("status") != _status(fields)
+    ):
+        raise ValueError("Invalid build context decision")
+
+
 def compare_context(left, right):
-    """Compare only recorded inputs. Missing evidence on both sides is still unknown."""
-    result = {}
-    for field, a in build_context(left).items():
-        b = right.get(field)
-        if not (_known(field, a) and _known(field, b)):
-            result[field] = "unknown"
-        elif not same_value(a, b) or (field == "strict" and not a):
-            result[field] = "conflicting"
-        else:
-            result[field] = "matching"
-    return result
+    series = ContextSeries()
+    series.add(left)
+    series.add(right)
+    return series.fields
 
 
-def require_context(left, right):
-    issues = [f"{k} {v}" for k, v in compare_context(left, right).items() if v != "matching"]
+def describe_context(decision):
+    issues = [f"{k} {v}" for k, v in decision["fields"].items() if v != "matching"]
+    return "Build context " + decision["status"] + (" (" + ", ".join(issues) + ")" if issues else "")
+
+
+def require_context(left, right, *, exact_plugins=False, allow_drift=False):
+    fields = compare_context(left, right)
+    issues = [f"{k} {fields[k]}" for k in _CORE if fields[k] != "matching"]
+    if fields[_PLUGIN] == "conflicting" and not allow_drift:
+        issues.append("plugins_sha256 conflicting (plugins-mismatch)")
+    if exact_plugins and fields[_PLUGIN] == "unknown" and left.get(_PLUGIN) != right.get(_PLUGIN):
+        issues.append("plugins_sha256 unknown on one side")
     if issues:
         raise ValueError("Incompatible build context: " + ", ".join(issues))
-
-
-def series_context(metadata, previous):
-    """Existing series may lack metadata, but all samples must agree on what was recorded."""
-    current = build_context(metadata)
-    if current["strict"] is not True:
-        raise ValueError("Strict snapshot required")
-    if previous is not None:
-        if any(not same_value(current[k], previous[k]) for k in ("bst_version", "options")):
-            raise ValueError("BuildStream version or project options differ")
-        # Early snapshots did not record project names. Keep the last known
-        # identity across gaps so A, unknown, B cannot hide a project switch.
-        if current["project"] and previous["project"] and current["project"] != previous["project"]:
-            raise ValueError("BuildStream projects differ")
-        current["project"] = current["project"] or previous["project"]
-    return current
 
 
 def key_evidence(expected, observed):

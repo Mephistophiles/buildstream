@@ -6,7 +6,7 @@ P25–P44 are complete. [P45](#p45) adds the Linux tracing preflight.
 Worker acceptance at scope 2 is open. [P46](#p46) protects both SQLite
 indexes. [P47](#p47) adds plugin profiles for pip-free recorders.
 [P48](#p48) explains ambiguous staged inputs. [P49](#p49) classifies
-syscall gaps. [P50](#p50) is next.
+syscall gaps. [P50](#p50) checks timing context. [P51](#p51) is next.
 
 <a id="next-stages"></a>
 
@@ -14,7 +14,7 @@ syscall gaps. [P50](#p50) is next.
 
 P45–P47 cover tracing permissions, index ownership and pipx plugin
 installation. P48 follows observations from sandbox paths to providers.
-P49 guards dependency suggestions. Next, preserve build context in timing comparisons.
+P49 guards dependency suggestions. P50 preserves build context in timing comparisons.
 The final three stages address measured costs in trace, release and graph queries.
 
 | Phase | Outcome | Depends on | Status |
@@ -24,8 +24,8 @@ The final three stages address measured costs in trace, release and graph querie
 | [P47](#p47) | Install project plugins when the pipx environment lacks pip | P40, P41 | Complete |
 | [P48](#p48) | Explain ambiguous file ownership after a trace | P39 | Complete |
 | [P49](#p49) | Distinguish gaps that can hide dependency use | P39, P48 | Complete |
-| [P50](#p50) | Preserve plugin context across timing and cache comparisons | P39, P40 | Next |
-| [P51](#p51) | Bound retained event detail for dependency decisions | P49 | Planned |
+| [P50](#p50) | Preserve plugin context across timing and cache comparisons | P39, P40 | Complete |
+| [P51](#p51) | Bound retained event detail for dependency decisions | P49 | Next |
 | [P52](#p52) | Reuse one journal across release input bindings | P34, P37 | Planned |
 | [P53](#p53) | Reduce repeated traversal in impact reports | P44 | Planned |
 
@@ -200,21 +200,24 @@ Verify that a positive read survives every display filter that selects it.
 [Finding A26](ARCHITECTURE.md#a26) · [Context comparison](src/bst_tools/tree/context.py) ·
 [History](src/bst_tools/tree/build_history.py)
 
-- [ ] Carry the available plugin inventory fingerprint into new scoped
+- [x] Carry the available plugin inventory fingerprint into new scoped
   histories and series. Compare project, strictness, options, engine and
   plugins through shared field-level decisions. Use explicit matching,
   unknown and conflicting states.
-- [ ] Apply the decision at collection, merge and consumption. Surface
+- [x] Apply the decision at collection, merge and consumption. Surface
   the reason in plans, cache reports, cost estimates and review. Preserve
   raw measurements when a comparable forecast cannot be established.
-- [ ] Keep legacy v1, existing v2 and external engines without plugin
+- [x] Keep legacy v1, existing v2 and external engines without plugin
   metadata readable. Document confidence and version any changed contract.
   Keep inventory drift separate from proof of a changed artifact.
 
-**Exit test.** Repeat A26 using two snapshots differing only in a known
-plugin fingerprint. Never silently pool incompatible samples. Test
-matching inventories, missing metadata, a known change across an unknown
-middle sample, mixed histories and CLI/API agreement.
+**Exit test.** [Regression coverage](tests/tree/test_context.py) repeats A26
+using two snapshots differing only in a known plugin fingerprint.
+The five-second subtotal remains visible with no
+forecast. Tests cover matching inventories, missing metadata, a change
+across an unknown middle sample, mixed histories, atomic merge rejection
+and CLI/API agreement. See the [compatibility policy](API.md#version-policy)
+and [timing guide](README.md#estimating-rebuild-time).
 
 <a id="p51"></a>
 

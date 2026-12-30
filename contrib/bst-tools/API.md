@@ -71,7 +71,7 @@ report changes to the requested target set where applicable.
 | `explain_keys(old, new, *, history=False, grouped=False, ...)`, `explain_why(graph, element, *, targets=None, scope="all")` | Candidate key-change evidence or dependency paths and introducing declarations. |
 | `consumers(graph, element)`, `compare_impact(old, new)`, `removal_impact(graph, ...)`, `has_impact(report)` | Impact reports and their CI predicate. Pass `targets` and `scope` to select a view. |
 | `simulate(graph, *, targets=None, remove=(), remove_edges=(), remove_roles=())` | Graph with in-memory edits. Edges are pairs. Role edits are triples of consumer, dependency and `build` or `run`. The result clears cache observations. |
-| `policy(path=None)`, `lint(graph, rules, targets=None, fail_on="error", *, baseline=None, history=None, sizes=None, strict_context=False, traces=None, baseline_traces=None)` | Load policy rules and evaluate them. `sizes` takes a pair of `read_sizes(path)` results, baseline first. For `unused-build-dependency`, pass iterables of binary journal streams as `traces` and (when comparing) `baseline_traces`. Use `failed` for CI. With `strict_context=True`, missing or conflicting context raises `ValueError` before policy evaluation. |
+| `policy(path=None)`, `lint(graph, rules, targets=None, fail_on="error", *, baseline=None, history=None, sizes=None, strict_context=False, traces=None, baseline_traces=None)` | Load policy rules and evaluate them. `sizes` takes a pair of `read_sizes(path)` results, baseline first. For `unused-build-dependency`, pass iterables of binary journal streams as `traces` and (when comparing) `baseline_traces`. Use `failed` for CI. With `strict_context=True`, missing core fields, plugin evidence on only one side or conflicting context raise `ValueError`. |
 | `read_history(path)`, `estimate(elements, history)` | History v1 rows are unscoped. For v2, each returned row carries the shared `context`. Pass rows intact as `history` to planners and optimizers. Mixed contexts raise `ValueError`. |
 | `plan(graph, targets=None, *, deps="run", cold=False, retry_failed=False, history=None, jobs=None)` | Predicted jobs and optional timing. Capture cache state or request a cold plan. A worker count requires history. |
 | `analyze_runs(pairs, ...)`, `audit(pairs, ...)` | Timing and cache reports. Supply chronological pairs of snapshot paths and distinct main log paths. |
@@ -352,9 +352,28 @@ For commands with `--check`, omit the flag for an informational report.
   or byte count with zero to pass a gate.
 - Time is in seconds. `resolution_seconds` describes measurement precision.
   `covered` counts timed jobs. `known_seconds` is the measured subtotal.
-  `serial_seconds` needs full coverage. An empty selection costs zero.
+  `serial_seconds` needs full coverage and no known context conflict. An empty comparable selection costs zero.
   `critical_path_seconds` and `scheduled_seconds` can be unknown even
   when a plan is complete. Signed savings compare before minus after.
+- Scoped history v2 optionally records `context.plugins_sha256` as 64
+  lowercase hex digits. Missing or null means unknown. A single history
+  cannot mix scoped and unscoped rows, known and missing inventories or
+  different known inventories. The merge command enforces the same rule.
+- Estimates expose `compatibility.status` and `compatibility.fields` for
+  `project`, `bst_version`, `options`, `strict` and `plugins_sha256`.
+  Conflicts take precedence over unknowns. V1 and older v2 samples can
+  support forecasts with `unknown` confidence. A scoped history still
+  requires matching core fields. A plugin conflict retains historical
+  measurements but withholds forecasts. Lint rejects conflicting timing
+  comparisons and reports accepted decisions under `history_compatibility`.
+- Optimization, timing and cache reports expose `compatibility` for the
+  window. Optimization excludes incompatible timings from rankings and
+  keeps key counts. The series records `baseline_context` and interval
+  `context`. Each log pair records its own `context`. Cache run decisions
+  cover the series so far. Timing run decisions cover the active forecast
+  pool including any seed. A conflict starts a fresh pool at that run.
+  Cache observations and actual job durations remain independent of
+  forecast confidence.
 - `bst-plan --run` can have an observed path but no prediction or timeline.
   Read `missing_history`, `issues` and `timeline_unavailable`. Cache
   availability is a fraction from 0 to 1, or null without eligible entries.

@@ -125,7 +125,10 @@ def plan(graph, targets=None, *, deps="run", cold=False, retry_failed=False, his
     return plan_with_adjacency(graph, targets, deps=deps, cold=cold, retry_failed=retry_failed, history=history, jobs=jobs)
 
 
-def plan_with_adjacency(graph, targets, *, adjacency=None, deps="run", cold=False, retry_failed=False, history=None, jobs=None):
+def plan_with_adjacency(
+    graph, targets, *, adjacency=None, deps="run", cold=False, retry_failed=False,
+    history=None, jobs=None, comparison_graphs=None,
+):
     """Use a comparison-local view of the declarations when simulating edits."""
     if deps not in ("run", "build", "all", "none"):
         raise ValueError(f"Unknown build selection: {deps}")
@@ -156,7 +159,7 @@ def plan_with_adjacency(graph, targets, *, adjacency=None, deps="run", cold=Fals
         **groups,
     }
     if history is not None:
-        timing = estimate(groups["build"], history, graphs=(graph,))
+        timing = estimate(groups["build"], history, graphs=comparison_graphs or (graph,))
         timing["critical_path_seconds"] = None
         if not complete:
             timing["serial_seconds"] = None
