@@ -288,6 +288,7 @@ references are checked by the reader for each format.
 | Artifact report attachments in one review | 256 MiB combined |
 | `validate_stream` | 8 MiB per record and 256 MiB in total, including newlines |
 | [Trace v1](BUILD_TRACE.md#trace-v1) | 64 KiB per record and 64 MiB per journal by default |
+| [Release input traces](docs/releases.md#shared-input-journals) | Each distinct journal counts once toward the 256 MiB document budget. Up to 100,000 bindings and 1,000,000 work units per operation or comparison side. |
 
 Tar inventories, streamed archive hashes and compressed snapshots retain
 their own limits. For larger JSONL results, pass positive byte counts as

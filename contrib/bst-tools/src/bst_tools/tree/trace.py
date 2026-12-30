@@ -179,7 +179,7 @@ class _Active:
             }
 
 
-def _update(state, row, graph, on_stage, keep_input):
+def _update(state, row, graph, on_stage, keep_input, on_action):
     item = state.item
     kind = row["kind"]
     if kind == "stage":
@@ -220,6 +220,8 @@ def _update(state, row, graph, on_stage, keep_input):
             record["tracer"] = _choice(row["tracer"], ("host", "sandbox", "bundled"))
         state.action, state.mode = action, mode
         if item is not None:
+            if on_action is not None:
+                on_action(item, record)
             item["action_count"] = action
             if "actions" in item:
                 item["actions"].append(record)
@@ -293,9 +295,18 @@ def _update(state, row, graph, on_stage, keep_input):
 
 
 def replay(
-    stream, *, limit=DEFAULT_LIMIT, element=None, graph=None, on_stage=None, elements=None, keep_input=None, summary=False
+    stream,
+    *,
+    limit=DEFAULT_LIMIT,
+    element=None,
+    graph=None,
+    on_stage=None,
+    elements=None,
+    keep_input=None,
+    summary=False,
+    on_action=None,
 ):
-    """Validate through the footer. Summary callbacks see the same stages and attributed inputs."""
+    """Validate through the footer. Summary callbacks see the same stages, actions and attributed inputs."""
     rows = records(stream, limit)
     header = next(rows, {})
     if header.get("kind") != "run" or _number(header.get("format_version")) != 1:
@@ -354,7 +365,7 @@ def replay(
             elif index not in active:
                 raise ValueError("Event after closed trace attempt")
             else:
-                _update(active[index], row, graph, on_stage, keep_input)
+                _update(active[index], row, graph, on_stage, keep_input, on_action)
                 if kind == "finish":
                     active.pop(index).publish_candidates()
     if exit_code is None or (exit_code == 0 and dropped is None):

@@ -18,10 +18,10 @@ from collections import defaultdict
 from bst_tools.core.json_input import bounded, decode
 from bst_tools.core.paths import normalize_path
 
-from .assembly_evidence import Analysis, Observation, compare_control
+from .assembly_evidence import Analysis, compare_control
 from .containment import identity
 from .nested_tar import Stop
-from .release import _identity, _open, _paths
+from .release import _identity, _open, _paths, read_journals
 from .release_records import digest_size, fields, require, sha, token
 
 
@@ -94,10 +94,7 @@ class Assembly:
             for key, file in _paths(attachments, outputs, "assembly report").items()
         }
         self.report["profiles"] = {key: analysis.profile for key, analysis in self.reports.items()}
-        self.traces = {
-            key: Observation(file, scope.budget)
-            for key, file in _paths(traces, scope.inputs.values(), "assembly trace").items()
-        }
+        self.traces = read_journals(traces, scope.inputs.values(), scope.budget, assembly=True)
         for key, file in _paths(controls, outputs, "control artifact").items():
             comparison = compare_control(scope.outputs[key], file)
             self.report["controls"][key] = comparison

@@ -142,6 +142,10 @@ an executable invocation or opening a file cannot establish a copy.
   `output-tree-missing` means the journal lacks its digest and
   `output-tree-mismatch` means the hash or length disagrees. Both leave
   the delivery unconfirmed. Only a local read or pread64 counts.
+  Multiple input IDs may share one [journal](releases.md#shared-input-journals).
+  Each source is checked independently. A missing action yields
+  `unknown-action`, an ambiguous file observation yields `ambiguous-owner`
+  and a matching owner without a read yields `no-read`.
   Trace v1 has no output-write event. The plan explicitly ties the action
   to the output. Cache hits, failed attempts, remote execution and event
   loss leave gaps. No worker changes are required.

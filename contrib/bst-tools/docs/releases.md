@@ -143,6 +143,42 @@ and length, operation and action number. Repeat `--input-trace` with
 `--validate-release` to recheck it. The staging association remains a manual
 claim. The trace cannot establish the origin of staged bytes by itself.
 
+## Shared input journals
+
+When several inputs use one journal, repeat the binding with each input ID.
+For example, recheck two published observations with one replay.
+
+```sh
+bst-sbom --validate-release published \
+  --input-trace headers build.jsonl --input-trace generator build.jsonl
+```
+
+Export, validation and assembly each read a regular file once per operation.
+Hard links share that read. Separate files are checked independently even
+when they have the same run ID. The reader checks the file identity around
+the read and replay, computes the digest from the bytes read and rejects
+a detected change. A later invocation opens the file again. A release
+comparison does this independently on each side.
+
+Each input still needs its own matching attempt, consumer key, staged path,
+provider and artifact. Publication keeps the first matching execution if
+present, otherwise the first read or pread64. Assembly checks a specified
+action and requires a read or pread64 there. Ownership is determined at
+the time of observation. A later overlapping stage leaves an earlier
+unique read intact. An ambiguous observation cannot establish a read.
+
+The limits apply separately to each operation or comparison side.
+
+| Resource | Limit and accounting |
+| --- | --- |
+| Journal bytes | 64 MiB per file, charged once per distinct file against the shared 256 MiB document budget |
+| Trace bindings | 100,000 input IDs, including references to the same file |
+| Journal work | 1,000,000 units across all journals. Each attempt, action and input event costs one unit. Checking a binding costs up to two more units for publication or validation, or three per assembly source. |
+
+Exhausting a journal limit fails the operation. The lookup is private,
+in memory and discarded after use. Neither the published bundle nor the
+[SQLite index](sbom-index.md) stores raw journals or the lookup.
+
 ## Byte identities in version 1
 
 | Field | Bytes covered |

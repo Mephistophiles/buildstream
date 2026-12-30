@@ -53,6 +53,9 @@ For unpacked files add both `--before-assembly OLD_PLAN` and
 Supply bound native analyses with `--before-report ALIAS:OUTPUT FILE` and
 `--after-report ALIAS:OUTPUT FILE`, or staged observations with
 `--before-trace ALIAS:INPUT JOURNAL` and `--after-trace ALIAS:INPUT JOURNAL`.
+Each side replays a [shared journal](releases.md#shared-input-journals)
+once with its own byte, binding and work allowances. A warm inventory
+index still requires verification of the private journal on each side.
 Use `--source-path PATH` or `--member NAME` to narrow both searches.
 Only surviving deliveries count. Results depend on the supplied plans.
 

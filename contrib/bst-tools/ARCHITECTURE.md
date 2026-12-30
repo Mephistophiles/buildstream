@@ -239,7 +239,7 @@ including interleaved attempts, hidden events and malformed footers.
 
 ### A28. Multiple release inputs replay the same journal repeatedly
 
-**Reproduced · [P52](roadmap.md#p52).** Used the [release fixture](tests/tree/test_release_scope.py)
+**Resolved · [P52](roadmap.md#p52).** Used the [release fixture](tests/tree/test_release_scope.py)
 to publish one output with 1, 8 and 32 distinct input IDs and declaration
 lines bound to the same verified file, staged path and 916-byte journal.
 Counting calls to `trace.replay` during publication gave 1, 8 and 32.
@@ -247,18 +247,30 @@ All publications succeeded. The exercise measures repeated work for the
 same evidence, without claiming that the declarations represent distinct
 producers.
 
-[Publication and revalidation](src/bst_tools/tree/release.py) read and
-charge the journal per input, then search events. [Assembly](src/bst_tools/tree/assembly.py)
-also creates an [Observation](src/bst_tools/tree/assembly_evidence.py) per
-input binding. Eight references to one 40 MiB journal would charge 320 MiB
-against the default 256 MiB aggregate budget, before other evidence.
-That is a projection from the charging rule. The large case was not run.
+[Publication and revalidation](src/bst_tools/tree/release.py) now group
+bindings by file identity. They share the [private journal reader](src/bst_tools/tree/release_journal.py)
+with [assembly](src/bst_tools/tree/assembly.py). Each operation reads
+and hashes its own bytes. It retains compact observations for requested
+paths and checks each binding independently. See the [limits and selection rules](docs/releases.md#shared-input-journals).
 
-Share a verified read within an operation. Keep separate checks for each
-binding's run, attempt, consumer, tree, action, provider, artifact and path.
-Publication permits selected positive operations while assembly requires
-a matching read. Keep those policies independent. The public SBOM index
-must continue to exclude raw journals.
+The [regression tests](tests/tree/test_release_journal.py) count replays and
+compare per-input evidence against independent files. With the original
+916-byte fixture, each operation charged 916 bytes. The legacy fixture
+omits the declared output tree, so assembly reported `output-tree-missing`
+for each source.
+
+| Bindings | Replays per export before | Replays per export, validation or assembly after | Work units per export or validation |
+| ---: | ---: | ---: | ---: |
+| 1 | 1 | 1 | 5 |
+| 8 | 8 | 1 | 19 |
+| 32 | 32 | 1 | 67 |
+
+A second exercise repeated the same staged read in one action and
+included a matching tree. Eight bindings to the 41,943,812-byte journal
+succeeded in all three operations. Each operation charged the journal
+once. Charging it eight times would exceed the 256 MiB batch allowance.
+The [three-repository exercise](docs/release-review.md#three-repository-check)
+also passed with direct, cold and warm searches.
 
 <a id="a29"></a>
 

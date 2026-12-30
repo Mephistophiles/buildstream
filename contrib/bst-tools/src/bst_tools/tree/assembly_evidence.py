@@ -13,14 +13,10 @@
 #
 """Check private evidence against a single release occurrence. Never pool loader contexts."""
 
-import io
 from collections import defaultdict
 
-from bst_tools.core.json_input import bounded
-
-from .release import _capture, _identity, _open, attempt_gap, read_attachment
+from .release import _capture, read_attachment
 from .release_records import require
-from .trace import replay
 
 
 def compare_control(output, path):
@@ -31,54 +27,6 @@ def compare_control(output, path):
         "same_transport": output["transport"] == control["transport"],
         "same_inventory": output["inventory_sha256"] == control["inventory_sha256"],
     }
-
-
-class Observation:
-    """An action is useful only within the exact, successfully published attempt."""
-
-    def __init__(self, path, budget):
-        with _open(path) as stream:
-            raw = bounded(stream, budget)
-        self.journal = _identity(raw)
-        report = replay(io.BytesIO(raw))
-        self.run = report["run_id"]
-        self.dropped = report["dropped"]
-        self.attempts = {row["attempt"]: row for row in report["attempts"]}
-
-    def check(self, output, binding, source, record):
-        staged = binding.get("staged")
-        if not staged or staged["output"] != output["id"].split(":")[1]:
-            return "wrong-staged-output"
-        if staged["path"] != source.get("archive", source["path"]):
-            return "wrong-staged-path"
-        if "use" in binding and binding["use"]["journal"] != self.journal:
-            return "stale-journal"
-        attempt = self.attempts.get(output["attempt"])
-        gap = attempt_gap(self.run, self.dropped, attempt, output)
-        if gap:
-            return gap
-        action = source["action"]
-        if action > len(attempt["actions"]):
-            return "unknown-action"
-        task = attempt["actions"][action - 1]
-        if task["mode"] != "syscalls":
-            return "action-" + task["mode"]
-        for event in attempt.get("file_events", ()):
-            if event["action"] != action or event["path"] != staged["path"]:
-                continue
-            if not event["provider"]:
-                return "ambiguous-owner"
-            if any(event[k] != staged[k] for k in ("provider", "artifact")):
-                return "wrong-owner"
-            if event["operation"] in ("read", "pread64"):
-                record["trace"] = {
-                    "journal": self.journal,
-                    "action": action,
-                    "operation": event["operation"],
-                    "tree": attempt["digest"] if "cas_tree" in output else None,
-                }
-                return None
-        return "no-read"
 
 
 class Analysis:

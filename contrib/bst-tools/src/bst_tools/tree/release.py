@@ -20,7 +20,6 @@ import os
 import shutil
 import stat
 import tempfile
-from itertools import chain
 from pathlib import Path
 from threading import Event
 
@@ -60,7 +59,10 @@ def _bytes(path):
 
 
 def _stamp(path):
-    info = os.stat(path, follow_symlinks=False)
+    return _file_stamp(os.stat(path, follow_symlinks=False))
+
+
+def _file_stamp(info):
     return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
 
 
@@ -219,66 +221,64 @@ def read_release(directory, budget, expected, *, on_report=None, allow_missing=F
         os.close(fd)
 
 
-def attempt_gap(run, dropped, attempt, output):
-    """Check a journal attempt against the published output, before selecting events."""
-    if run != output["run"]:
-        return "wrong-run"
-    if dropped != 0:
-        return "event-loss"
-    if (
-        not attempt
-        or attempt["attempt"] != output["attempt"]
-        or attempt["element"] != output["element"]
-        or attempt["key"] != output["key"]
-    ):
-        return "wrong-attempt"
-    if attempt["status"] != "success":
-        return "attempt-" + attempt["status"]
-    if "cas_tree" in output:
-        tree = output["cas_tree"]
-        if attempt["digest"] is None:
-            return "output-tree-missing"
-        if attempt["digest"] != f"{tree['sha256']}/{tree['size']}":
-            return "output-tree-mismatch"
-    return None
+def read_journals(traces, rows, budget, *, assembly=False):
+    """Group regular files by verified identity for this operation only."""
+    if not traces:
+        return {}
+    from .release_journal import JournalBudget, JournalIndex
+
+    limits = JournalBudget()
+
+    def bindings():
+        for pair in traces:
+            limits.bind()
+            yield pair
+
+    by_id = {row["id"]: row for row in rows}
+    paths = _paths(bindings(), by_id.values(), "assembly trace" if assembly else "input trace")
+    stamps = {}
+    groups = {}
+    for name, path in paths.items():
+        row = by_id[name]
+        if not assembly:
+            require("staged" in row and row["status"] == "matched", "input trace requires staged and verified input")
+        if path not in stamps:
+            stamps[path] = _stamp(path)
+        groups.setdefault(stamps[path], []).append(name)
+
+    result = {}
+    for stamp, names in groups.items():
+        with _open(paths[names[0]]) as stream:
+            require(_file_stamp(os.fstat(stream.fileno())) == stamp, "journal changed before replay")
+            raw = bounded(stream, budget)
+            require(_file_stamp(os.fstat(stream.fileno())) == stamp, "journal changed during read")
+        wanted = {by_id[name]["staged"]["path"] for name in names if "staged" in by_id[name]}
+        journal = JournalIndex(raw, _identity(raw), wanted, limits, assembly=assembly)
+        del raw
+        for name in names:
+            result[name] = journal
+    for path, stamp in stamps.items():
+        require(_stamp(path) == stamp, "journal changed during replay")
+    return result
 
 
 def _input_use(manifest, traces, budget, *, publish):
     """Bind only positive events. The mapping to the staged artifact remains explicit."""
-    from .trace import replay
-
-    paths = _paths(traces, manifest["inputs"], "input trace")
-    if not paths:
+    journals = read_journals(traces, manifest["inputs"], budget)
+    if not journals:
         return
     builds = {b["id"]: b for b in manifest["builds"]}
     outputs = {o["id"]: o for o in manifest["outputs"]}
     for row in manifest["inputs"]:
-        if row["id"] not in paths:
+        if row["id"] not in journals:
             continue
-        require("staged" in row and row["status"] == "matched", "input trace requires staged and verified input")
-        staged = row["staged"]
         build = builds[row["build"]]
-        output = {**outputs[staged["output"]], "run": build["run"], "attempt": build["attempt"]}
-        with _open(paths[row["id"]]) as stream:
-            raw = bounded(stream, budget)
-        trace = replay(io.BytesIO(raw), element=output["element"])
-        attempt = next((a for a in trace["attempts"] if a["attempt"] == build["attempt"]), None)
-        gap = attempt_gap(trace["run_id"], trace["dropped"], attempt, output)
-        # A legacy journal can establish a positive event without proving a CAS tree.
-        # A contradictory identity invalidates even that association.
-        require(gap in (None, "output-tree-missing"), f"input trace {row['id']}: {gap}")
-        for event in chain(attempt["inputs"], attempt.get("file_events", ())):
-            if event["operation"] in ("read", "pread64", "execve") and all(
-                event[k] == staged[k] for k in ("path", "artifact", "provider")
-            ):
-                use = {"journal": _identity(raw), "operation": event["operation"], "action": event["action"]}
-                if publish:
-                    row["use"] = use
-                else:
-                    require(row.get("use") == use, "stale input trace")
-                break
+        output = {**outputs[row["staged"]["output"]], "run": build["run"], "attempt": build["attempt"]}
+        use = journals[row["id"]].publication(output, row)
+        if publish:
+            row["use"] = use
         else:
-            raise ValueError("No positive trace witness for this staged input")
+            require(row.get("use") == use, "stale input trace")
 
 
 def validate_release(directory, *, artifacts=(), attachments=(), inputs=(), traces=(), expected=None):

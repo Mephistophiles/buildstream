@@ -7,7 +7,8 @@ Worker acceptance at scope 2 is open. [P46](#p46) protects both SQLite
 indexes. [P47](#p47) adds plugin profiles for pip-free recorders.
 [P48](#p48) explains ambiguous staged inputs. [P49](#p49) classifies
 syscall gaps. [P50](#p50) checks timing context. [P51](#p51) bounds
-retained trace evidence for dependency decisions. [P52](#p52) is next.
+retained trace evidence for dependency decisions. [P52](#p52) shares
+release journal reads. [P53](#p53) is next.
 
 <a id="next-stages"></a>
 
@@ -27,8 +28,8 @@ The final three stages address measured costs in trace, release and graph querie
 | [P49](#p49) | Distinguish gaps that can hide dependency use | P39, P48 | Complete |
 | [P50](#p50) | Preserve plugin context across timing and cache comparisons | P39, P40 | Complete |
 | [P51](#p51) | Bound retained event detail for dependency decisions | P49 | Complete |
-| [P52](#p52) | Reuse one journal across release input bindings | P34, P37 | Next |
-| [P53](#p53) | Reduce repeated traversal in impact reports | P44 | Planned |
+| [P52](#p52) | Reuse one journal across release input bindings | P34, P37 | Complete |
+| [P53](#p53) | Reduce repeated traversal in impact reports | P44 | Next |
 
 P47 is independent of the remaining P45 worker check. The order describes
 delivery priority. Only the dependency column
@@ -248,24 +249,25 @@ and check that witnesses are released before the attempt finishes.
 ## P52 — Read shared release journals once per operation
 
 [Finding A28](ARCHITECTURE.md#a28) · [Publication](src/bst_tools/tree/release.py) ·
-[Assembly](src/bst_tools/tree/assembly_evidence.py)
+[Journal lookup](src/bst_tools/tree/release_journal.py)
 
-- [ ] Within one operation, group references to a verified journal and
+- [x] Within one operation, group references to a verified journal and
   build a bounded lookup by attempt, action and staged identity. Recheck
   identity on new operations and keep before and after budgets independent.
-- [ ] Share parsing between export, revalidation and assembly. Preserve
+- [x] Share parsing between export, revalidation and assembly. Preserve
   each input's exact checks and the different accepted operations for
   publication and assembly. Keep ambiguous owners and missing reads explicit.
-- [ ] Account separately for unique bytes, binding count and lookup work.
+- [x] Account separately for unique bytes, binding count and lookup work.
   Bound all three. Keep raw journals private and out of the SQLite index
   and published bundles. Preserve the release manifest and report contracts.
 
-**Exit test.** For 1, 8 and 32 bindings to the same file, require one replay
-per operation and the same per-input evidence as separate reads. Test
-different files with the same run ID, an altered journal, an incorrect
-tree, a missing action, a late overlap and budget exhaustion. Repeat the
-[three-repository exercise](docs/release-review.md#three-repository-check)
-with cold and warm indexes.
+**Exit test.** [Regression tests](tests/tree/test_release_journal.py)
+verify one replay for 1, 8 and 32 bindings per operation and identical
+evidence with independent reads. They cover separate files with the same
+run ID, journal replacement, tree mismatches, missing actions, late
+overlaps and independent budgets. The [large journal check](ARCHITECTURE.md#a28)
+and the [three-repository exercise](docs/release-review.md#three-repository-check)
+passed, including cold and warm indexes.
 
 <a id="p53"></a>
 
