@@ -75,7 +75,8 @@ within an attempt. Concurrent attempts may interleave.
 | `request` | Allowlisted executable name or `other`. Multiple requests can share one action. |
 | `action` | Attempt-local sequence, command digest, observation mode and optional `tracer` source (`sandbox`, `bundled` or `host`) |
 | `input` | First positive witness for a staged path and operation in this action |
-| `gap` | Missing capability, unresolved observations or a classified build failure |
+| `syscall-summary` | [Classified syscall counts](#syscall-coverage) for one local action |
+| `gap` | Missing capability, legacy aggregate count or a classified build failure |
 | `finish` | Outcome of a started attempt and optional CAS files digest. Cached and pulled attempts have no finish record. |
 | `stats`, `end` | Dropped record count, optional preflight evidence on `stats` and process exit status on `end` |
 
@@ -131,12 +132,44 @@ actions never trigger host injection. A tracer present in the sandbox
 but broken at runtime does not trigger a retry.
 
 Coverage is `partial` for positive matches and `unknown` otherwise.
-An attempt can have observations and gaps at the same time. `unresolved`
-counts syscall lines the reader could not map, including relative paths.
-Other paths outside the stage inventory are omitted. These counters do
-not measure operations invisible to the tracer. A successful open does
-not prove a read, and a loader opening a library during compilation does
-not prove that the linked output contains it.
+An attempt can have observations and gaps at the same time. Absolute
+paths outside the stage inventory are omitted. These counters cannot
+measure operations invisible to the tracer. A successful open does not
+prove a read. A loader opening a library during compilation does not
+prove that the linked output contains it.
+
+### Syscall coverage
+
+Recorders with `--syscalls` or `--file-access` set `syscall_coverage_version`
+to 1 on the run header. Use an updated reader for these journals. A local
+syscall action ends its observation stream with one `syscall-summary`
+record containing the attempt, action and `counts`. An empty counts object
+is valid. Only fixed categories and positive integer counts are stored.
+No raw syscall line, argument, environment value or unmatched path is saved.
+
+| Counts in one action | Interpretation |
+| --- | --- |
+| `relative-path`, `invalid-path`, `undecodable-path` | A successful operation could not be matched to a safe absolute path. |
+| `missing-descriptor` | A positive read lacked a usable descriptor annotation. |
+| `truncated-record`, `split-call`, `unparsed-call` | A record exceeded 32 KiB, ended early, was split by strace or could not be interpreted reliably. |
+| `zero-byte-read`, `failed-call`, `non-event`, `non-file-descriptor` | Informational counts for empty reads, failures, other lines and known non-file descriptors such as pipes. |
+
+Replay exposes `attempts[].syscall_coverage` with `format_version: 1` and
+an `actions` list. Each entry contains an action number and counts. The
+first three rows above contribute to `unresolved`. Even one such line adds
+`unresolved-syscalls` to the attempt's gaps. A missing summary adds
+`missing-syscall-summary`, independently of dropped records and build
+status. Both gaps preserve positive witnesses and block negative
+inferences. A zero-byte read alone supplies no witness and adds no gap.
+An action with no matched syscall still lacks coverage.
+
+Older journals have no classified summary. Replay preserves their
+aggregate `unresolved` count. A nonzero total could include a successful
+access and blocks build role suggestions. A clean older journal remains
+usable with a matching snapshot. Lint compares only equivalent recorder
+coverage versions, including when both journals are old.
+
+### Failures and journal limits
 
 On failure, the worker can write a fixed [failure
 category](README.md#diagnosing-a-failed-build) as a `gap` before `finish`.
@@ -286,8 +319,8 @@ without these fields require replaying the original journal to recover
 candidates. See the [worked example](README.md#after-bst-trace).
 
 Only successful runs with a consumer key, local syscall evidence attributed
-to at least one provider, and no loss or unsupported actions can produce
-`unobserved` rows. Unresolved syscall lines still leave coverage partial.
+to at least one provider, and no blocking [coverage gaps](#syscall-coverage)
+can produce `unobserved` rows. Coverage remains partial even then.
 A snapshot supplies paths, never evidence of a file access. For each
 attempt, usage analysis visits the runtime graph shared by the direct
 build inputs. It groups cycles and propagates the set of supplying inputs

@@ -24,7 +24,7 @@ from bst_tools.core.json_input import Budget
 from bst_tools.core.json_input import records as json_records
 from bst_tools.core.ownership import Owner, PathOwners
 
-from . import plugin_profile
+from . import plugin_profile, syscall_coverage
 from .trace_context import validate_context
 
 LIVE_BST_VERSION = plugin_profile.LIVE_BST_VERSION
@@ -161,6 +161,7 @@ class _Active:
 
     item: dict | None
     owners: PathOwners = field(default_factory=PathOwners)
+    detailed: bool = False
     action: int = 0
     mode: str | None = None
     ambiguous_paths: dict[str, int] = field(default_factory=dict)
@@ -246,9 +247,28 @@ def _update(state, row, graph, on_stage, keep_input):
                     state.ambiguous_paths[path] = count
                 events = item.setdefault("file_events", []) if operation in FILE_OPERATIONS else item["inputs"]
                 events.append(event)
+    elif kind == "syscall-summary":
+        action = _number(row.get("action"))
+        if not state.detailed or state.mode != "syscalls" or action != state.action:
+            raise ValueError("Unexpected syscall summary")
+        if row.keys() != {"kind", "attempt", "action", "counts"}:
+            raise ValueError("Unexpected syscall summary fields")
+        unresolved = syscall_coverage.validate_counts(row["counts"])
+        state.mode = None  # Disallow a second summary or a witness after the summary.
+        if item is not None:
+            item["syscall_coverage"]["actions"].append({"action": action, "counts": row["counts"]})
+            item["unresolved"] += unresolved
+            if unresolved:
+                item["gaps"].append("unresolved-syscalls")
     elif kind == "gap":
         reason = _text(row.get("reason"))
-        count = _number(row.get("count")) if reason == "unresolved-syscalls" else 0
+        count = 0
+        if reason == "unresolved-syscalls":
+            if state.detailed:
+                raise ValueError("Aggregate syscall count in a classified journal")
+            count = _number(row.get("count"))
+            if not count:
+                return
         if item is not None:
             item["gaps"].append(reason)
             item["unresolved"] += count
@@ -278,6 +298,9 @@ def replay(stream, *, limit=DEFAULT_LIMIT, element=None, graph=None, on_stage=No
     if not isinstance(targets, list) or not targets:
         raise ValueError("Missing trace targets")
     targets = [_text(target) for target in targets]
+    detailed = "syscall_coverage_version" in header
+    if detailed and _number(header["syscall_coverage_version"]) != syscall_coverage.VERSION:
+        raise ValueError("Unsupported syscall coverage version")
     seen = set()
     active = {}
     selected = []
@@ -310,9 +333,11 @@ def replay(stream, *, limit=DEFAULT_LIMIT, element=None, graph=None, on_stage=No
                 matches = (not element or name == element) and (elements is None or name in elements)
                 if matches:
                     _check_snapshot(graph, item)
+                    if detailed:
+                        item["syscall_coverage"] = {"format_version": syscall_coverage.VERSION, "actions": []}
                     selected.append(item)
                 if item["status"] == "started":
-                    active[index] = _Active(item if matches else None)
+                    active[index] = _Active(item if matches else None, detailed=detailed)
             elif index not in seen:
                 raise ValueError("Trace event without attempt")
             elif index not in active:
@@ -334,6 +359,10 @@ def replay(stream, *, limit=DEFAULT_LIMIT, element=None, graph=None, on_stage=No
             item["gaps"].append(item["status"])
         if dropped is None or dropped:
             item["gaps"].append("event-loss")
+        if detailed:
+            expected = sum(action["mode"] == "syscalls" for action in item["actions"])
+            if len(item["syscall_coverage"]["actions"]) != expected:
+                item["gaps"].append("missing-syscall-summary")
         if not item["actions"] and item["status"] == "success":
             item["gaps"].append("no-actions")
         item["gaps"] = sorted(set(item["gaps"]))
@@ -372,8 +401,7 @@ def render(report):
         for source in ("bundled", "host"):
             if any(action.get("tracer") == source for action in row["actions"]):
                 lines.append(f"  using {source} strace via temporary mount")
-        if row["unresolved"]:
-            lines.append(f"  unresolved syscall lines   {row['unresolved']}")
+        lines.extend("  " + line for line in syscall_coverage.details(row))
         for provider, count in sorted(row["staged"].items()):
             lines.append(f"  staged  {provider}   {count} paths")
         for provider in sorted(set(row.get("integrations", ()))):

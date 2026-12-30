@@ -47,15 +47,14 @@ def snapshot():
 
 
 def test_review_does_not_infer_reads_or_linkage():
-    gap = {"kind": "gap", "attempt": 1, "reason": "unresolved-syscalls", "count": 3}
-    events = (START, LIB, TOOL, UNUSED, ACTION, EXEC, OPEN, gap, FINISH)
+    events = (START, LIB, TOOL, UNUSED, ACTION, EXEC, OPEN, FINISH)
     result = report(*events)
     rows = providers(result)
     assert rows["extra.bst"]["status"] == "unobserved"
     assert rows["lib.bst"]["inputs"][0]["operation"] == "openat"
     assert rows["tool.bst"]["inputs"][0]["operation"] == "execve"
     assert rows["tool.bst"]["roles"] == [] and rows["tool.bst"]["path"] is None
-    assert "unresolved-syscalls" in render(result) and "review only" in render(result)
+    assert "review only" in render(result)
     assert list(providers(report(*events, only_unobserved=True))) == ["extra.bst"]
     assert list(providers(report(*events, filename="//include/./extra.h"))) == ["extra.bst"]
     assert not providers(report(*events, filename="/unseen"))

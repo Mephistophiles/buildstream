@@ -123,14 +123,19 @@ def check(root):
     rows = usage("cold", target, *graph)
     assert rows["tools.bst"]["status"] == rows["used.bst"]["status"] == "observed"
     assert rows["unused.bst"]["roles"] == ["build"]
-    assert list(usage("cold", target, *graph, "--only-unobserved")) == ["unused.bst"]
+    # Ninja opens build.ninja relative to its working directory. We cannot
+    # tell that path apart from a relative access to a staged dependency.
+    assert cold["syscall_coverage"]["actions"][0]["counts"]["relative-path"] > 0
+    assert rows["unused.bst"]["status"] == "unknown"
+    assert "unresolved-syscalls" in rows["unused.bst"]["reasons"]
+    assert not usage("cold", target, *graph, "--only-unobserved")
     for label in ("warm", "hooks"):
         rows = usage(label, target, *graph)
         assert len(rows) == 3 and all(row["status"] == "unknown" for row in rows.values())
 
-    def review(command, *labels):
+    def review(command, *labels, consumer=target, options=graph):
         flags = [flag for label in labels for flag in ("--trace", str(root / (label + ".jsonl")))]
-        result = run(command, *graph, "--suggest-build", target, *flags, "--format", "json")
+        result = run(command, *options, "--suggest-build", consumer, *flags, "--format", "json")
         report = json.loads(result.stdout)
         print(command, labels, report["usage"]["edits"], flush=True)
         return report
@@ -138,10 +143,8 @@ def check(root):
     impact = review("bst-impact", "cold")
     optimized = review("bst-optimize", "cold")
     assert impact["usage"] == optimized["usage"]
-    assert impact["usage"]["eligible"] == ["unused.bst"]
-    assert impact["usage"]["build_inputs"]["removed"] == ["unused.bst"]
-    assert impact["removals"]["edges"] == [{"from": target, "to": "unused.bst", "roles": ["build"]}]
-    assert optimized["scenario"]["avoided"]["elements"] == ["unused.bst"]
+    assert not impact["usage"]["eligible"] and not impact["removals"]["edges"]
+    assert "scenario" not in optimized
     assert "scenario" not in review("bst-optimize", "cold", "warm")
     assert not review("bst-impact", "hooks")["removals"]["edges"]
 
@@ -183,9 +186,26 @@ def check(root):
     )
     report = json.loads(lint.stdout)
     print("trace lint", report, flush=True)
-    assert [row["to"] for row in report["findings"]] == ["unused.bst"]
-    assert [row["to"] for row in report["baseline"]["resolved"]] == ["used.bst"]
-    assert report["findings"][0]["advisory"] and not report["failed"]
+    assert not report["findings"] and not report["baseline"]["resolved"] and not report["failed"]
+    evidence = next(row for row in report["usage"] if row["consumer"] == target)
+    assert "current-unresolved-syscalls" in evidence["skipped"]
+
+    # An absolute-only control still permits an advisory simulation.
+    clean = "absolute.bst"
+    command = "  - cat /usr/include/used.h > /buildstream-install/input"
+    write(project / "elements" / clean, original.replace("  - ninja", command))
+    clean_graph = ("--snapshot", str(root / "absolute.json"))
+    run("bst-snapshot", clean, "-o", clean_graph[1])
+    absolute = trace("absolute", clean, "--syscalls")
+    assert not absolute["gaps"] and not absolute["unresolved"]
+    assert list(usage("absolute", clean, *clean_graph, "--only-unobserved")) == ["unused.bst"]
+    impact = review("bst-impact", "absolute", consumer=clean, options=clean_graph)
+    optimized = review("bst-optimize", "absolute", consumer=clean, options=clean_graph)
+    assert impact["usage"] == optimized["usage"]
+    assert impact["usage"]["eligible"] == ["unused.bst"]
+    assert impact["usage"]["build_inputs"]["removed"] == ["unused.bst"]
+    assert impact["removals"]["edges"] == [{"from": clean, "to": "unused.bst", "roles": ["build"]}]
+    assert optimized["scenario"]["avoided"]["elements"] == ["unused.bst"]
 
     # Exercise read, metadata and integration evidence in an isolated element.
     write(

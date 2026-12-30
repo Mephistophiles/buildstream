@@ -532,6 +532,30 @@
         "plugins_sha256": {"anyOf": [{"$ref": "#/$defs/sha256"}, {"type": "null"}]}
       }
     },
+    "syscallCoverage": {
+      "type": "object", "required": ["format_version", "actions"],
+      "properties": {
+        "format_version": {"const": 1},
+        "actions": {
+          "type": "array",
+          "items": {
+            "type": "object", "required": ["action", "counts"],
+            "properties": {
+              "action": {"type": "integer", "minimum": 1},
+              "counts": {
+                "type": "object",
+                "propertyNames": {"enum": [
+                  "relative-path", "undecodable-path", "invalid-path", "missing-descriptor",
+                  "unparsed-call", "truncated-record", "split-call", "zero-byte-read",
+                  "failed-call", "non-event", "non-file-descriptor"
+                ]},
+                "additionalProperties": {"type": "integer", "minimum": 1}
+              }
+            }
+          }
+        }
+      }
+    },
     "usageReview": {
       "type": "object",
       "required": ["advisory", "consumer", "key", "attempts", "eligible", "edits", "build_inputs"],
@@ -558,6 +582,7 @@
               "status": {"$ref": "#/$defs/traceAttempt/properties/status"},
               "coverage": {"$ref": "#/$defs/traceAttempt/properties/coverage"},
               "gaps": {"$ref": "#/$defs/traceAttempt/properties/gaps"},
+              "syscall_coverage": {"$ref": "#/$defs/syscallCoverage"},
               "unresolved": {"$ref": "#/$defs/traceAttempt/properties/unresolved"},
               "providers": {"type": "object", "additionalProperties": {"$ref": "#/$defs/usageDependency/properties/status"}}
             }
@@ -1926,6 +1951,7 @@
         "digest": {"$ref": "#/$defs/traceAttempt/properties/digest"},
         "coverage": {"$ref": "#/$defs/traceAttempt/properties/coverage"},
         "gaps": {"$ref": "#/$defs/traceAttempt/properties/gaps"},
+        "syscall_coverage": {"$ref": "#/$defs/syscallCoverage"},
         "unresolved": {"$ref": "#/$defs/traceAttempt/properties/unresolved"},
         "owner_candidates": {"$ref": "#/$defs/ownerCandidates"},
         "ambiguous": {"$ref": "#/$defs/traceAttempt/properties/inputs"},
@@ -1978,6 +2004,7 @@
         "requests": {"type": "array", "items": {"type": "string"}},
         "integrations": {"$ref": "#/$defs/names"},
         "file_events": {"$ref": "#/$defs/fileEvents"},
+        "syscall_coverage": {"$ref": "#/$defs/syscallCoverage"},
         "owner_candidates": {"$ref": "#/$defs/ownerCandidates"},
         "staged": {"type": "object", "additionalProperties": {"type": "integer", "minimum": 0}},
         "coverage": {"enum": ["partial", "unknown"]},

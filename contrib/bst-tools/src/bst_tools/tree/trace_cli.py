@@ -25,7 +25,7 @@ from pathlib import Path
 from bst_tools.core import cli
 from bst_tools.core.cli import positive_int
 
-from . import hints
+from . import hints, syscall_coverage
 from .cli_common import command
 from .live_context import plugin_digest, project_name
 from .model import read_snapshot
@@ -111,6 +111,7 @@ def record(args):
             "context": context(project_name(args.directory), dict(args.option), plugin_digest()),
             "targets": args.targets,
             "syscalls": args.syscalls or args.file_access,
+            **({"syscall_coverage_version": syscall_coverage.VERSION} if args.syscalls or args.file_access else {}),
             "observer": "file-access" if args.file_access else "basic",
         }
     )

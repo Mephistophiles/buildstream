@@ -20,11 +20,13 @@ import select
 import sys
 import tempfile
 import threading
+from collections import Counter
 from contextlib import contextmanager
 from pathlib import Path
 from typing import NamedTuple
 
 from bst_tools.tree import doctor_probe
+from bst_tools.tree.syscall_coverage import VERSION
 from bst_tools.tree.trace import FILE_OPERATIONS, LIVE_BST_VERSION, Journal, encode, sandbox_path
 from bst_tools.tree.trace_host import bundled_strace, stage_tracer, system_strace
 
@@ -35,24 +37,53 @@ _CALL = re.compile(
 )
 _READ = re.compile(_PREFIX + rb"(read|pread64)\(\d+<([^>]+)>, ")
 _SUCCESS = re.compile(rb" = (\d+)(?:<[^>]*>)?\s*$")
+_SYSCALL = re.compile(_PREFIX + rb"([a-z0-9_]+)\(")
+_FAILED = re.compile(rb" = -\d+(?:\s|$)")
 
 
-def observation(line):
+def classify(line):
+    """Return a path witness or a fixed reason. Never retain raw strace text."""
+    call = _SYSCALL.match(line)
+    if not call:
+        return "split-call" if b" resumed>" in line else "non-event"
+    if b"<unfinished ...>" in line:
+        return "split-call"
     success = _SUCCESS.search(line)
     if not success:
-        return None
-    match = _CALL.match(line)
-    if not match:
+        return "failed-call" if _FAILED.search(line) else "unparsed-call"
+    is_read = call[1] in (b"read", b"pread64")
+    if is_read:
+        if success[1] == b"0":
+            return "zero-byte-read"
         match = _READ.match(line)
-        if not match or success[1] == b"0":
-            return None
+        if not match:
+            return "missing-descriptor"
+    else:
+        match = _CALL.match(line)
+        if not match:
+            return "undecodable-path"
+        if line.startswith(b"...", match.end()):
+            return "truncated-record"
     raw = match[2]
     try:
         if raw.startswith(b"\\x"):
             raw = bytes.fromhex(raw.replace(b"\\x", b"").decode())
-        return match[1].decode(), sandbox_path(raw.decode())
+        path = raw.decode()
     except ValueError:
-        return None
+        return "undecodable-path"
+    if is_read and path.startswith(("pipe:[", "socket:[", "anon_inode:")):
+        return "non-file-descriptor"
+    if not path.startswith("/"):
+        return "relative-path"
+    try:
+        return match[1].decode(), sandbox_path(path)
+    except ValueError:
+        return "invalid-path"
+
+
+def observation(line):
+    event = classify(line)
+    return event if isinstance(event, tuple) else None
 
 
 class TraceMount(NamedTuple):
@@ -92,12 +123,12 @@ class Attempt:
             self.paths.update(chunk)
 
 
-def drain(fd, stop, attempt):
+def drain(fd, stop, attempt, action):
     """Bound memory, discard argument strings and keep only staged absolute paths."""
     seen = set()
     buf = b""
     skip = False
-    missed = 0
+    counts = Counter()
     poll = select.poll()
     poll.register(fd, select.POLLIN)
     while True:
@@ -113,25 +144,30 @@ def drain(fd, stop, attempt):
                 skip = False
                 continue
             if len(line) > 32768:
-                missed += 1
+                counts["truncated-record"] += 1
                 continue
-            event = observation(line)
-            if event is None:
-                missed += 1
+            event = classify(line)
+            if isinstance(event, str):
+                counts[event] += 1
             elif (
                 event[1] in attempt.paths
                 and event not in seen
-                and attempt.emit("input", action=attempt.action, operation=event[0], path=event[1])
+                and attempt.emit("input", action=action, operation=event[0], path=event[1])
             ):
                 seen.add(event)
-        if len(buf) > 32768:
+        if skip or len(buf) > 32768:
+            if not skip:
+                counts["truncated-record"] += 1
             buf = b""
             skip = True
-            missed += 1
+    if attempt.action != action:
+        # The runner can fail before creating an action.
+        return
+    if buf:
+        counts["truncated-record"] += 1
     if not seen:
         attempt.emit("gap", reason="no-matched-syscalls")
-    if missed or buf:
-        attempt.emit("gap", reason="unresolved-syscalls", count=missed + int(bool(buf)))
+    attempt.emit("syscall-summary", action=action, counts=dict(counts))
 
 
 @contextmanager
@@ -162,7 +198,7 @@ def channel(attempt, host=False):
             attempt.emit("gap", reason="trace-fifo-failed")
             raise
         stop = threading.Event()
-        reader = threading.Thread(target=drain, args=(fd, stop, attempt), daemon=True)
+        reader = threading.Thread(target=drain, args=(fd, stop, attempt, attempt.action + 1), daemon=True)
         try:
             reader.start()
             if host:
@@ -205,6 +241,7 @@ def run_probe():
                     bst_version=LIVE_BST_VERSION,
                     targets=["probe.bst"],
                     observer="file-access",
+                    syscall_coverage_version=VERSION,
                     syscalls=True,
                 )
             )

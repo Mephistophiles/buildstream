@@ -13,6 +13,7 @@
 #
 """Advisory lint evidence from matched build attempts on each revision."""
 
+from . import syscall_coverage
 from .context import require_context
 from .traversal import walk
 from .usage_review import collect_attempts
@@ -37,7 +38,9 @@ def _coverage(rows, runs):
     for row in rows:
         if row["exit_code"] or row["status"] != "success":
             return "unsuccessful-build" if row["status"] == "success" else row["status"]
-        if row["coverage"] != "partial" or set(row["gaps"]) - {"unresolved-syscalls"}:
+        if reason := syscall_coverage.blocker(row):
+            return reason
+        if row["coverage"] != "partial" or row["gaps"]:
             return "insufficient-coverage"
     return None
 
@@ -46,7 +49,8 @@ def _signature(rows):
     # Revisions may change keys, commands and run IDs. Compare observation
     # opportunities, preserving multiplicity without depending on job order.
     return sorted(
-        (row["targets"], row["observer"], row["action_count"], row["gaps"], row["unresolved"]) for row in rows
+        (row["targets"], row["observer"], row["action_count"], row.get("syscall_coverage", {}).get("format_version", 0))
+        for row in rows
     )
 
 

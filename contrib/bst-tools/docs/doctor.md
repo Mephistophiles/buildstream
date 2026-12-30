@@ -119,7 +119,8 @@ test its plugins. Use `--offline` with a journal or log to skip host checks.
 | `trace.socket` or `trace.fifo` | Check local IPC permissions, temporary filesystem and path length |
 | `trace.remote` or `trace.remote-cache` | The local observer deliberately skipped this action. Consult worker diagnostics or reproduce in a local test build |
 | `trace.cache`, `trace.hooks` or `trace.no-actions` | No fresh observed file action for this case. Use `--file-access` on a build that will execute |
-| `trace.event-loss` or `trace.unresolved-syscalls` | Inspect the journal limit and coverage. Relative paths and missing descriptor annotations can leave gaps |
+| `trace.event-loss` or `trace.missing-syscall-summary` | Check the journal limit and possible interruption. A missing action summary blocks dependency suggestions. |
+| `trace.unresolved-syscalls` | Replay the journal for [per-action reasons](../BUILD_TRACE.md#syscall-coverage). Older journals have only a total. |
 | `probe.bundled` or `probe.host` | Identifies the tracer that actually observed the test read |
 | `probe.run` OK and project tracing blocked | The synthetic fixture worked. Inspect the project's staged tools, command environment and remote execution settings separately |
 
@@ -194,5 +195,6 @@ When only a profile or project load is requested, the exit code covers
 plugin and target checks only. Adding a trace, log or synthetic probe
 also checks the trace environment.
 Missing optional analyzers and unresolved syscall lines alone do not fail
-that check. Invalid options, unreadable evidence and write errors exit 2.
+that check. Dependency review still withholds suggestions when an access
+could have been missed. Invalid options, unreadable evidence and write errors exit 2.
 The doctor still produces a report for invalid evidence when possible.

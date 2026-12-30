@@ -96,10 +96,15 @@ GAPS = {
         "No successful syscall matched a staged absolute path.",
         "Check the sandbox tracer, task log and --file-access probe before drawing usage conclusions.",
     ),
+    "missing-syscall-summary": (
+        "warning",
+        "A syscall action lacks its final coverage summary.",
+        "Check for interruption or event loss and record a fresh run.",
+    ),
     "unresolved-syscalls": (
         "warning",
         "Some syscall lines could not be attributed.",
-        "Relative paths and unannotated descriptors can leave gaps even if some reads matched.",
+        "Inspect syscall counts with bst-trace --replay. Build role suggestions are withheld for affected attempts.",
     ),
     "no-actions": (
         "warning",

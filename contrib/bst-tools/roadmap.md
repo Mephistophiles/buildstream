@@ -5,7 +5,8 @@
 P25–P44 are complete. [P45](#p45) adds the Linux tracing preflight.
 Worker acceptance at scope 2 is open. [P46](#p46) protects both SQLite
 indexes. [P47](#p47) adds plugin profiles for pip-free recorders.
-[P48](#p48) explains ambiguous staged inputs. [P49](#p49) is next.
+[P48](#p48) explains ambiguous staged inputs. [P49](#p49) classifies
+syscall gaps. [P50](#p50) is next.
 
 <a id="next-stages"></a>
 
@@ -13,7 +14,7 @@ indexes. [P47](#p47) adds plugin profiles for pip-free recorders.
 
 P45–P47 cover tracing permissions, index ownership and pipx plugin
 installation. P48 follows observations from sandbox paths to providers.
-Next, evaluate coverage gaps and preserve build context in comparisons.
+P49 guards dependency suggestions. Next, preserve build context in timing comparisons.
 The final three stages address measured costs in trace, release and graph queries.
 
 | Phase | Outcome | Depends on | Status |
@@ -22,8 +23,8 @@ The final three stages address measured costs in trace, release and graph querie
 | [P46](#p46) | Reject foreign SQLite files before a CAS write | Existing CAS and SBOM indexes | Complete |
 | [P47](#p47) | Install project plugins when the pipx environment lacks pip | P40, P41 | Complete |
 | [P48](#p48) | Explain ambiguous file ownership after a trace | P39 | Complete |
-| [P49](#p49) | Distinguish gaps that can hide dependency use | P39, P48 | Next |
-| [P50](#p50) | Preserve plugin context across timing and cache comparisons | P39, P40 | Planned |
+| [P49](#p49) | Distinguish gaps that can hide dependency use | P39, P48 | Complete |
+| [P50](#p50) | Preserve plugin context across timing and cache comparisons | P39, P40 | Next |
 | [P51](#p51) | Bound retained event detail for dependency decisions | P49 | Planned |
 | [P52](#p52) | Reuse one journal across release input bindings | P34, P37 | Planned |
 | [P53](#p53) | Reduce repeated traversal in impact reports | P44 | Planned |
@@ -174,19 +175,19 @@ The existing dependency statuses and CI decision must remain unchanged.
 [Finding A25](ARCHITECTURE.md#a25) · [Recorder](src/bst_tools/tree/trace_backend.py) ·
 [Decision rules](src/bst_tools/tree/usage.py)
 
-- [ ] Count actionable gaps by reason and action, including unresolved
+- [x] Count actionable gaps by reason and action, including unresolved
   relative names, undecodable paths and truncated records. Separate
   zero-byte reads and non-event lines. Keep raw arguments, file contents
   and environment variables out of the trace.
-- [ ] Add versioned evidence with explicit handling for older journals
+- [x] Add [versioned evidence](BUILD_TRACE.md#syscall-coverage) with explicit handling for older journals
   that only carry an aggregate count. Preserve positive observations.
   Keep dropped records, failed actions and partial coverage distinct.
-- [ ] Share the decision across usage, impact, optimization and lint.
+- [x] Share the decision across usage, impact, optimization and lint.
   Withhold automated removal suggestions when an unresolved successful
   access can hide use. Explain the reason and compare equivalent coverage
   on both revisions. Document the legacy policy and any CI changes.
 
-**Exit test.** Replay equal-sized gap sets with different causes. A
+**[Exit test](tests/tree/test_syscall_coverage.py).** Replay equal-sized gap sets with different causes. A
 zero-byte read alone must not imply a missed dependency. A potentially
 relevant unresolved open must not become proof of non-use or a baseline
 fix. Exercise old journals, malformed input, interruption and event loss.

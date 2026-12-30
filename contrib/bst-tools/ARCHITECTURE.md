@@ -177,14 +177,12 @@ snapshot, `bst-impact --suggest-build app.bst` retained `lib.bst` in
 run role. The positive generator event remained visible. This was a
 synthetic gap count. It does not establish 50,000 missed dependencies.
 
-[The reader](src/bst_tools/tree/trace_backend.py) groups lines with
-different implications. A relative successful open and a zero-byte read
-both returned no observation in the parser probe. [Usage](src/bst_tools/tree/usage.py)
-and [lint](src/bst_tools/tree/lint_usage.py) allow this gap in their
-advisory decisions. That matches the current documented partial-coverage
-policy. The journal cannot distinguish a potentially relevant missed
-access from an irrelevant line. Separate the reasons before deciding
-when to withhold a candidate. Avoid arbitrary thresholds based on line counts.
+**P49 follow-up.** The [reader](src/bst_tools/tree/trace_backend.py)
+now classifies missed observations per action. [Replay](src/bst_tools/tree/trace.py)
+flags potentially missed uses and nonzero legacy totals. Usage, simulation
+and lint share the result. [Cross-command tests](tests/tree/test_syscall_coverage.py)
+compare equal counts with different causes and check both directions of
+a baseline comparison. See the [coverage rules](BUILD_TRACE.md#syscall-coverage).
 
 <a id="a26"></a>
 

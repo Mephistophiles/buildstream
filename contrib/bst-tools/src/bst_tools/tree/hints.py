@@ -16,6 +16,7 @@
 import shlex
 import sys
 
+from . import syscall_coverage
 from .trace import DEFAULT_LIMIT
 
 
@@ -102,6 +103,8 @@ def coverage(report):
         print("  The journal lacks final statistics. Event loss is unknown.", file=sys.stderr)
     elif report.get("dropped"):
         print("  Events were lost. Increase --max-bytes on the next recording.", file=sys.stderr)
+    if gaps.intersection({"unresolved-syscalls", "missing-syscall-summary"}):
+        print("  Syscall gaps can hide input use. Affected attempts cannot justify build role removals.", file=sys.stderr)
     if "remote-cache" in gaps or "remote" in gaps:
         print("  Remote execution or cache access prevented local tracing. Check the worker logs.", file=sys.stderr)
     specific = {
@@ -237,11 +240,13 @@ def usage(args, report):
     if report["exit_code"] or report["dropped"] != 0:
         print("  Incomplete build evidence. Do not infer unused dependencies.", file=sys.stderr)
         return
+    blocked = {item["element"] for item in report["attempts"] if syscall_coverage.blocker(item)}
     candidate = next(
         (
             item["element"]
             for item in report["attempts"]
-            if any(row["status"] == "unobserved" and "build" in row["roles"] for row in item["dependencies"])
+            if item["element"] not in blocked
+            and any(row["status"] == "unobserved" and "build" in row["roles"] for row in item["dependencies"])
         ),
         None,
     )

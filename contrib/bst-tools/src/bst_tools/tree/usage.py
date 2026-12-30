@@ -15,6 +15,7 @@
 
 from collections import defaultdict, deque
 
+from . import syscall_coverage
 from .keygraph import members
 from .trace import DEFAULT_LIMIT, replay, sandbox_path
 from .trace_context import compatibility
@@ -171,7 +172,7 @@ def _dependencies(item, adjacency, evidence, exit_code, context_gaps):
             if name in uncertain:
                 uncertain[root].add("uncertain-runtime-input")
 
-    blockers = set(item["gaps"]) - {"unresolved-syscalls"}
+    blockers = set(item["gaps"])
     blockers.update(context_gaps)
     if exit_code:
         blockers.add("unsuccessful-run")
@@ -308,11 +309,12 @@ def render(report):
     for item in report["attempts"]:
         ambiguous = item["ambiguous"] + item["ambiguous_files"]
         has_evidence = item["dependencies"] or ambiguous or item.get("staged_owners")
-        if not has_evidence and len(report["attempts"]) > 1:
+        if not has_evidence and not syscall_coverage.blocker(item) and len(report["attempts"]) > 1:
             skipped += 1
             continue
         gaps = ", ".join(item["gaps"]) or "selected syscalls only"
         lines.append(f"#{item['attempt']} {item['element']}   {item['status']}   coverage {item['coverage']} ({gaps})")
+        lines.extend("  " + line for line in syscall_coverage.details(item))
         numbers = {}
         for stage in item.get("staged_owners", ()):
             owner = (stage["provider"], stage["artifact"])

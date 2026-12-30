@@ -807,8 +807,11 @@ strict mode.
 `usage` lists evidence and skipped comparisons per consumer. Missing attempts,
 failed builds, lost events and cached or unsupported actions suppress findings
 and apparent fixes. Both sides must have matching targets, observer, attempt
-and action counts, gaps and unresolved counts. Ambiguous owners, integration
-commands and metadata-only probes protect the affected providers. Equal
+and action counts, and [syscall coverage version](BUILD_TRACE.md#syscall-coverage).
+An unresolved access on either side skips the comparison, even with equal
+counts. Zero-byte reads and other informational counts may differ.
+Ambiguous owners, integration commands and metadata-only probes protect
+the affected providers. Equal
 coverage can still be partial. Investigate with `bst-usage` and verify changes
 in a disposable build.
 
@@ -1930,10 +1933,21 @@ bst-usage - --format json <run.jsonl
 | `unknown` | The report gives a reason, such as a cache hit, event loss, missing staged files, overlapping paths or an unsupported action. |
 
 `--only-unobserved` narrows the review list. **Trace v1 cannot establish
-that removing an edge is safe.** Relative paths and other unresolved
-syscalls can hide uses. Check `gaps` and `unresolved`, then run a clean
-rebuild and tests in a disposable copy. The command never edits YAML,
+that removing an edge is safe.** Check `gaps` and `unresolved`, then run
+a clean rebuild and tests in a disposable copy. The command never edits YAML,
 runs a build or fails CI because a dependency lacks a witness.
+
+If the list is empty, rerun without `--only-unobserved` and inspect
+`bst-trace --replay run.jsonl --element app.bst`. For example,
+`action 1   relative-path=1, zero-byte-read=3` means one successful
+operation had a relative name. It could hide a dependency. The three
+empty reads add no evidence either way. The unresolved path leaves
+unwitnessed providers `unknown` and suppresses edits for this attempt.
+Positive reads remain visible.
+
+A nonzero unresolved count from an old journal also withholds edits.
+Record a new trace for [per-action reasons](BUILD_TRACE.md#syscall-coverage).
+For baseline CI, update both recordings together.
 
 Without a snapshot the rows describe staged providers only. With one,
 `roles` describes the direct build edge, including any runtime role that

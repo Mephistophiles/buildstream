@@ -48,16 +48,19 @@ def test_reader_filters_raw_arguments_and_scopes_actions():
     attempt = Attempt(journal, 1)
     attempt.stage("cc.bst", "demo/cc/key", "/usr", ["bin/cc", "include/header.h"])
     for index in (1, 2):
-        attempt.action = index
         with channel(attempt), attempt.pipe[0].open("wb") as writer:
+            attempt.action = index
             writer.write(call("/usr/bin/cc", op="execve", result=0) * 2)
             writer.write(call("/usr/include/header.h"))
             writer.write(call("/usr/bin/cc", result=-1))
             writer.write(call("/host/home/user"))
-            writer.write(call("../relative"))
-            writer.write(b"X" * 100000 + b"\n")
+            writer.write(call("../PRIVATE"))
+            writer.write(b'read(7</usr/include/header.h>, "", 5) = 0\n')
+            writer.write(b"--- SIGCHLD {PRIVATE} ---\n")
+            writer.write(b"X" * 200000 + b"\n")
+            writer.write(b"partial SECRET")
     data = stream.getvalue()
-    assert b"SECRET" not in data and b"host/home" not in data and b"relative" not in data
+    assert b"SECRET" not in data and b"host/home" not in data and b"PRIVATE" not in data
     rows = [json.loads(line) for line in data.splitlines()]
     assert [(r["action"], r["operation"]) for r in rows if r["kind"] == "input"] == [
         (1, "execve"),
@@ -65,7 +68,12 @@ def test_reader_filters_raw_arguments_and_scopes_actions():
         (2, "execve"),
         (2, "openat"),
     ]
-    assert len([r for r in rows if r["kind"] == "gap"]) == 2
+    summaries = [r for r in rows if r["kind"] == "syscall-summary"]
+    assert [r["action"] for r in summaries] == [1, 2]
+    for summary in summaries:
+        assert summary["counts"] == {
+            "relative-path": 1, "failed-call": 1, "zero-byte-read": 1, "non-event": 1, "truncated-record": 2
+        }
 
 
 def test_observation():

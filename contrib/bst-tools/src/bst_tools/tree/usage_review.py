@@ -42,6 +42,7 @@ def collect_attempts(graph, traces, *, consumer=None, consumers=None):
                     "targets": sorted(usage["targets"]),
                     "exit_code": usage["exit_code"],
                     **{k: item[k] for k in ("attempt", "status", "coverage", "gaps", "unresolved", "action_count")},
+                    **({"syscall_coverage": item["syscall_coverage"]} if "syscall_coverage" in item else {}),
                     "providers": statuses,
                 }
             )

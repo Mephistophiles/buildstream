@@ -15,6 +15,8 @@
 
 import sys
 
+from . import syscall_coverage
+
 
 def trace_argument(parser):
     parser.add_argument(
@@ -53,6 +55,7 @@ def render(review):
         lines.append(
             f"  {item['run_id']} #{item['attempt']}   {item['status']}   coverage {item['coverage']} ({gaps})"
         )
+        lines.extend("    " + line for line in syscall_coverage.details(item))
         if item["compatibility"]["reasons"]:
             lines.append("    Build suggestions withheld   " + ", ".join(item["compatibility"]["reasons"]))
         for name, status in item["providers"].items():
