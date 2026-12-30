@@ -10,9 +10,9 @@ indexes. [P47](#p47) is next.
 
 ## Priorities after the P44 audit
 
-P45 and P46 cover tracing permission and index ownership. Next make
-it easier to follow an observation from a sandbox path to a provider and
-understand when the evidence permits a CI decision. The final three
+P45 and P46 cover tracing permission and index ownership. Next resolve
+plugin installation in pipx and make it easier to follow an observation
+from a sandbox path to a provider and evaluate the evidence in CI. The final three
 stages address measured costs in trace, release and graph queries.
 
 | Phase | Outcome | Depends on | Status |
@@ -105,6 +105,11 @@ The [shared open routine](src/bst_tools/core/sqlite_index.py) checks the
 complete layout under a write lock. CAS v2 carries the BSTC application ID.
 Only an exact untagged CAS v1 layout upgrades in place. SBOM retains BSTI
 and rejects mixed files, including those created by an older CAS writer.
+
+[CAS Explorer](docs/cas.md#explore-retained-packages) uses the same
+boundary. It ranks local packages by retained keys and deduplicated
+bytes and compares two scans. Confirm repeat builds with the existing
+[cache audit](README.md#auditing-cache-efficiency).
 
 **Exit test.** Run `bst-cas stats`, lookup and prune on disposable SBOM,
 unrelated and mixed databases. Require exit 2 and unchanged application ID,

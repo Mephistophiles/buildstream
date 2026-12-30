@@ -3,6 +3,76 @@
 See [artifact access](artifacts.md) for shared provider selection, local-only
 reads and checkout behavior.
 
+## Explore retained packages
+
+Run this on the worker that holds the cache. No project, target or prior
+`index-cache` run is needed. The default report ranks 20 packages by the
+extra distinct file data retained across their variants.
+
+```sh
+bst-cas explore
+bst-cas explore --sort keys --top 30
+bst-cas explore '*llvm*' --scope buildtree --sort bytes
+bst-cas explore --scope files --sort exclusive --all
+```
+
+A package is the project and normalized element name in
+`artifacts/refs/project/element/key`. The optional case-sensitive glob
+filters these names after accounting for sharing across the whole cache.
+Use `--refs-directory` to select another local refs root.
+
+| Column | Meaning |
+| --- | --- |
+| REFS | Readable references with a selected tree. Strong and weak names may point to the same artifact |
+| KEYS | Distinct strong keys in artifact metadata. The JSON includes `strong_keys` and counts missing ones in `unkeyed_refs` |
+| VARIANTS | Distinct combinations of the selected root tree digests. Several keys can share one variant |
+| TOTAL | Bytes of distinct regular-file blobs across all variants of this package |
+| EXCLUSIVE | Bytes referenced only by this package among the selected trees in this scan |
+| EXTRA | TOTAL minus the distinct bytes in the largest single variant |
+
+`--sort` accepts `refs`, `keys`, `variants`, `bytes`, `exclusive` or
+`extra`. If two 10 GiB variants share 8 GiB, TOTAL is 12 GiB and EXTRA
+is 2 GiB. If another package uses the same blobs, removing a variant may
+free less space or none at all. The global total counts each digest once.
+Package totals overlap and must not be summed.
+
+The default `--scope all` includes installed files and saved build trees.
+Use `--scope files` or `--scope buildtree` to isolate either category.
+The scan counts readable trees even for failed builds. It excludes logs,
+sources, sandbox roots, orphaned blobs, directory metadata, symlinks and
+disk allocation overhead. Use filesystem metrics separately for quota
+investigations. Scanning many trees can take time and temporary SQLite
+space. Each distinct tree is checked once per scan.
+
+### Compare before and after a build
+
+```sh
+bst-cas explore --all --json > before.json
+# Run the build on this worker, then inspect the largest changes.
+bst-cas explore --compare before.json --top 20
+bst-cas explore --compare before.json --all --json > after.json
+```
+
+Use a complete, unfiltered baseline from the same CAS path, refs path
+and scope. Keep these records private. They include local paths and
+strong keys. The reader accepts documents up to 64 MiB. The comparison
+ranks changes by absolute byte difference, including disappeared packages
+and changes of keys with zero net byte change. The glob and limit apply
+independently to current packages and changes. The global change in
+distinct bytes always covers the entire scan.
+
+A missing object or unreadable ref makes the scan incomplete (exit 2).
+The tool keeps valid rows, suppresses the comparison and reports the errors.
+A ref with no tree in the requested scope is counted in `without_tree`.
+The scan cannot freeze the cache. Prefer quiet intervals between builds.
+
+Look for a package gaining many keys and bytes while others lose keys.
+Confirm repeated local builds and pulls with
+[bst-cache-audit](../README.md#auditing-cache-efficiency), using paired
+pre-build graph snapshots and logs. A key can also disappear after manual
+cleanup. Counts of retained keys cannot establish hit frequency, eviction
+cause or how often a single key was rebuilt.
+
 ## Index the local artifact cache
 
 ```sh
@@ -69,7 +139,7 @@ Place tool options after the subcommand. Use `--json` on either side to
 select one document for index operations and ELF, or JSON Lines for grep,
 blame and project-scoped find.
 
-Automatic discovery also applies to `bst-cas index/find/stats/prune` and
+Automatic discovery also applies to `bst-cas explore/index/find/stats/prune` and
 `bst-grep --in artifacts`. `bst-cas find NAME` searches **previously indexed metadata only**.
 Pass targets to search project artifacts without pre-indexing:
 

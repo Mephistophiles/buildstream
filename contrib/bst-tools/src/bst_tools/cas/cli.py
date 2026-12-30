@@ -40,7 +40,60 @@ def safe(value):
     return "".join(c if c.isprintable() else repr(c)[1:-1] for c in str(value))
 
 
+def _size(size):
+    for unit in ("B", "KiB", "MiB", "GiB", "TiB"):
+        if size < 1024:
+            return f"{size:g} B" if unit == "B" else f"{size:.1f} {unit}"
+        size /= 1024
+    return f"{size:.1f} PiB"
+
+
+def _delta(size):
+    return ("+" if size > 0 else "-" if size < 0 else "") + _size(abs(size))
+
+
 def render(query, result):
+    if query == "explore":
+        lines = [
+            f"Local artifact refs   {result['refs']}   Packages   {result['packages']}   Scope   {result['scope']}",
+            f"Distinct file data   {_size(result['unique_bytes'])}   Shared across packages   {_size(result['shared_bytes'])}",
+            f"Showing {len(result['rows'])} of {result['matched']} matches by {result['sort']}",
+            f"{'REFS':>6} {'KEYS':>6} {'VARIANTS':>9} {'TOTAL':>12} {'EXCLUSIVE':>12} {'EXTRA':>12}   PACKAGE",
+        ]
+        for row in result["rows"]:
+            lines.append(
+                f"{row['refs']:>6} {row['keys']:>6} {row['variants']:>9} {_size(row['bytes']):>12} "
+                f"{_size(row['exclusive_bytes']):>12} {_size(row['extra_bytes']):>12}   {safe(row['element'])}"
+            )
+        lines.append("EXTRA counts distinct bytes beyond the largest variant. EXCLUSIVE covers scanned packages only.")
+        lines.append(
+            "Retained keys do not measure builds, hits or evictions. Use bst-cache-audit with snapshots and logs."
+        )
+        if any(row["unkeyed_refs"] for row in result["rows"]):
+            lines.append("Some refs have no strong key. KEYS counts known strong keys only.")
+        if "comparison" in result:
+            comparison = result["comparison"]
+            if comparison is None:
+                lines.append("Comparison unavailable because this scan is incomplete.")
+            else:
+                lines.append(
+                    f"Distinct file data change across all packages   {_delta(comparison['unique_bytes_delta'])}"
+                )
+                lines.append(f"Changes since previous scan   {comparison['count']}   Ranked by absolute byte change")
+                for change in comparison["changes"]:
+                    delta = change["bytes_delta"]
+                    lines.append(
+                        f"  {_delta(delta):>13}   keys +{change['added_keys']} -{change['lost_keys']}   "
+                        f"{change['state']}   {safe(change['element'])}"
+                    )
+        if result["without_tree"]:
+            lines.append(f"Refs without a selected tree   {result['without_tree']}")
+        if not result["complete"]:
+            lines.append("INCOMPLETE   Missing refs or objects can affect all rankings and sharing estimates.")
+            for error in result["errors"]:
+                lines.append(f"  {safe(error['ref'])}: {safe(error['message'])}")
+        return "\n".join(lines)
+
     if query == "index-cache":
         lines = [
             f"CAS directory: {safe(result['cas_directory'])}",
@@ -118,7 +171,7 @@ def common_options(parser, *, subcommand=False, find=False):
 def parser():
     p = cli.argument_parser(
         prog="bst-cas",
-        description="Inspect the derived index or use a compatible local artifact search command.",
+        description="Explore local artifact storage, inspect the derived index or search for files.",
     )
     common_options(p)
     commands = p.add_subparsers(dest="command", required=True)
@@ -126,6 +179,20 @@ def parser():
     build.add_argument("digest", help="Files tree digest HASH/SIZE from bst show artifact-cas-digest")
     cache = commands.add_parser("index-cache", help="Index all local artifact files trees without loading a project")
     cache.add_argument("--refs-directory", help="Artifact refs override (default: sibling artifacts/refs of CAS)")
+    explore = commands.add_parser("explore", help="Rank local packages by retained keys, variants and distinct bytes")
+    explore.add_argument("pattern", nargs="?", default="*", help="Case-sensitive project/element glob")
+    explore.add_argument("--refs-directory", help="Override the local artifacts/refs directory")
+    explore.add_argument(
+        "--scope",
+        choices=("all", "files", "buildtree"),
+        default="all",
+        help="Installed files, saved build trees or both (default)",
+    )
+    explore.add_argument("--sort", choices=("extra", "bytes", "exclusive", "keys", "variants", "refs"), default="extra")
+    explore.add_argument("--compare", metavar="BEFORE.json", help="Compare with a complete --all --json scan")
+    count = explore.add_mutually_exclusive_group()
+    count.add_argument("--top", type=cli.positive_int, default=20, help="Maximum packages to display (default 20)")
+    count.add_argument("--all", action="store_true", help="Display all matching packages")
     find = commands.add_parser("find", help="Search indexed metadata or find live owners with TARGET arguments")
     find.add_argument("pattern", help="Filename or case-sensitive path glob")
     find.add_argument("targets", nargs="*", help="Search live project artifacts instead of existing index metadata")
@@ -135,7 +202,7 @@ def parser():
     stats = commands.add_parser("stats", help="Show cache paths and derived-index counts")
     prune = commands.add_parser("prune", help="Remove old derived records; never remove CAS objects")
     prune.add_argument("--older-than", type=days, default=30, metavar="DAYS")
-    for command in (build, cache, find, stats, prune):
+    for command in (build, cache, explore, find, stats, prune):
         common_options(command, subcommand=True, find=command is find)
     for name, description in ALIASES.items():
         commands.add_parser(name, add_help=False, help=description)
@@ -164,6 +231,18 @@ def run(args, forwarded):
                     print(f"Read {result['refs']} refs, indexed {result['indexed_trees']} trees...", file=sys.stderr)
 
             result = index_cache(index, args.refs_directory, progress)
+        elif args.command == "explore":
+            from .explore import explore
+
+            result = explore(
+                index,
+                args.refs_directory,
+                scope=args.scope,
+                sort=args.sort,
+                top=None if args.all else args.top,
+                pattern=args.pattern,
+                compare=args.compare,
+            )
         elif args.command == "index":
             result = {"tree_digest": args.digest, "entries": index.tree(args.digest), "stats": index.stats()}
         elif args.command == "find":
@@ -177,7 +256,7 @@ def run(args, forwarded):
             if args.format in ("auto", "json")
             else render(args.command, result)
         )
-        if args.command == "index-cache" and not result["complete"]:
+        if args.command in ("index-cache", "explore") and not result["complete"]:
             return 2
         return 1 if args.command == "find" and not result["entries"] else 0
 

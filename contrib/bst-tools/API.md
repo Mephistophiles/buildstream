@@ -233,7 +233,7 @@ an integer. Validate it explicitly when consuming untrusted input.
 
 ## Output modes and streams
 
-The [mode registry](src/bst_tools/tree/output-schemas.json) adds 14 contracts
+The [mode registry](src/bst_tools/tree/output-schemas.json) adds 15 contracts
 to the original document registry. Select by executable, mode, integer
 version and framing. For CAS, always pass the subcommand as `mode`.
 The two forms of `find` share a name and differ in framing.
@@ -243,7 +243,7 @@ The two forms of `find` share a name and differ in framing.
 | `bst-diff` | `artifacts` | json | Check `analyses[].status` for `unavailable`, `timeout` or `error` |
 | `bst-elf` or `bst-cas elf` | `elf-dependencies` or `elf` respectively | json | Check `coverage.complete` |
 | `bst-cas` | `index`, `stats`, `prune`, `find` without targets | json | Check for an error document and the process status |
-| `bst-cas` | `index-cache` | json | Check `complete` and `errors` |
+| `bst-cas` | `index-cache`, [`explore`](docs/cas.md#explore-retained-packages) | json | Check `complete` and `errors` |
 | `bst-grep` or `bst-cas` | `grep`, also `grep-sources` under CAS | jsonl | `match` and `context` records, then a summary with `complete` |
 | `bst-blame` or `bst-cas` | `blame`, also `find` with targets under CAS | jsonl | `path` records, then a summary with `coverage.complete` |
 

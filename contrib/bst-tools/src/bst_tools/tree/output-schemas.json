@@ -5,6 +5,7 @@
     {"command":"bst-elf","mode":"elf-dependencies","version":1,"framing":"json","schema":"elf","incomplete":"coverage.complete=false"},
     {"command":"bst-cas","mode":"elf","version":1,"framing":"json","schema":"elf","incomplete":"coverage.complete=false"},
     {"command":"bst-cas","mode":"index","version":1,"framing":"json","schema":"index"},
+    {"command":"bst-cas","mode":"explore","version":1,"framing":"json","schema":"explore","incomplete":"complete=false"},
     {"command":"bst-cas","mode":"index-cache","version":1,"framing":"json","schema":"index-cache","incomplete":"complete=false"},
     {"command":"bst-cas","mode":"find","version":1,"framing":"json","schema":"find"},
     {"command":"bst-cas","mode":"stats","version":1,"framing":"json","schema":"stats"},
@@ -86,6 +87,35 @@
       "type":"object","required":["format_version","query","tree_digest","entries","stats"],
       "properties":{"format_version":{"const":1},"query":{"const":"index"},"tree_digest":{"type":"string"},
         "entries":{"type":"array","items":{"$ref":"#/$defs/entry"}},"stats":{"$ref":"#/$defs/statistics"}}
+    },
+    "explore": {
+      "type":"object","required":["format_version","query","cas_directory","refs_directory","scope","sort","complete","refs","without_tree","packages",
+        "matched","unique_bytes","shared_bytes","rows","errors"],
+      "properties":{
+        "format_version":{"const":1},"query":{"const":"explore"},"complete":{"type":"boolean"},
+        "cas_directory":{"type":"string"},"refs_directory":{"type":"string"},
+        "comparison":{"type":["object","null"],"required":["count","changes","unique_bytes_delta"],"properties":{
+          "unique_bytes_delta":{"type":"integer"},"count":{"$ref":"#/$defs/count"},"changes":{"type":"array","items":{
+            "type":"object","required":["element","bytes_delta","state","added_keys","lost_keys"],
+            "properties":{"element":{"type":"string"},"bytes_delta":{"type":"integer"},
+              "state":{"enum":["appeared","retained","disappeared"]},
+              "added_keys":{"$ref":"#/$defs/count"},"lost_keys":{"$ref":"#/$defs/count"}}
+          }}
+        }},
+        "scope":{"enum":["files","buildtree","all"]},"sort":{"enum":["keys","refs","variants","extra","bytes","exclusive"]},
+        "refs":{"$ref":"#/$defs/count"},"without_tree":{"$ref":"#/$defs/count"},"packages":{"$ref":"#/$defs/count"},
+        "matched":{"$ref":"#/$defs/count"},"unique_bytes":{"$ref":"#/$defs/count"},"shared_bytes":{"$ref":"#/$defs/count"},
+        "errors":{"$ref":"#/$defs/objects"},
+        "rows":{"type":"array","items":{
+          "type":"object","required":["element","refs","keys","strong_keys","unkeyed_refs","variants","bytes","largest_bytes","extra_bytes","exclusive_bytes"],
+          "properties":{
+            "element":{"type":"string"},"refs":{"$ref":"#/$defs/count"},"keys":{"$ref":"#/$defs/count"},
+            "strong_keys":{"type":"array","uniqueItems":true,"items":{"type":"string","pattern":"^[a-f0-9]{64}$"}},
+            "unkeyed_refs":{"$ref":"#/$defs/count"},"variants":{"$ref":"#/$defs/count"},"bytes":{"$ref":"#/$defs/count"},
+            "largest_bytes":{"$ref":"#/$defs/count"},"extra_bytes":{"$ref":"#/$defs/count"},"exclusive_bytes":{"$ref":"#/$defs/count"}
+          }
+        }}
+      }
     },
     "index-cache": {
       "type":"object","required":["format_version","query","refs","indexed_trees","reused_refs","without_files","errors","complete","stats"],

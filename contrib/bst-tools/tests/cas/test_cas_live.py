@@ -126,6 +126,12 @@ def test_real_buildstream_cas_shared_between_tools(tmp_path, monkeypatch, capsys
     assert cas_cli(["--cas-index", str(scan_database), "find", "libdemo.so", "--json"]) == 0
     assert json.loads(capsys.readouterr().out)["entries"][0]["path"] == "/libdemo.so"
 
+    assert cas_cli(["--cas-index", str(scan_database), "explore", "--json"]) == 0
+    retained = json.loads(capsys.readouterr().out)
+    assert retained["complete"] and retained["packages"] == 2
+    assert retained["unique_bytes"] == retained["shared_bytes"] == expected
+    assert all(row["keys"] == row["variants"] == 1 and not row["exclusive_bytes"] for row in retained["rows"])
+
     from bst_tools.cas.benchmark import measure
     from bst_tools.core.project import Project
 

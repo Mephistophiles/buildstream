@@ -1453,6 +1453,20 @@ BuildStream compiled runtime on Python 3.10/3.14.
 
 ## Shared CAS index
 
+Use [bst-cas explore](docs/cas.md#explore-retained-packages) to find packages
+with many retained versions or large build trees, across all local projects.
+
+```sh
+bst-cas explore --sort keys --top 20
+bst-cas explore --all --json > before.json
+# After the build on this worker
+bst-cas explore --compare before.json
+```
+
+The default ranking measures extra distinct bytes across variants. The
+comparison shows which packages gained or lost keys. Check actual repeat
+builds with [bst-cache-audit](#auditing-cache-efficiency).
+
 Install the [CAS extra](docs/cas.md) and select the local BuildStream CAS.
 
 ```sh
@@ -1468,7 +1482,7 @@ current owners come from the live project. Missing or garbage-collected objects
 remain explicit errors/incomplete coverage. CAS mode does not pull artifacts,
 run integration or modify the BuildStream cache.
 
-CAS mode currently applies to `size`. It uses logical file sizes and SHA-256 CAS
+`bst-du` uses logical file sizes and SHA-256 CAS
 digests for content uniqueness; it does not measure compressed or reclaimable
 CAS disk space. `coverage.cas_index` includes reuse statistics. Offline archive
 inputs and artifact comparison continue to use their existing archive readers.
