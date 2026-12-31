@@ -105,21 +105,25 @@ def configure(parser):
         "--days", type=positive_int, help="Look back N days from the last YYYY-MM-DD-prefixed snapshot"
     )
     parser.add_argument("--explain", metavar="ELEMENT", help="Show key changes, local inputs and scheduler events")
+    parser.add_argument("--pattern", help="Filter the pressure ranking by project/element glob")
     size = parser.add_mutually_exclusive_group()
-    size.add_argument("--top", type=positive_int, default=10, help="Limit ranked keys (default: 10)")
-    size.add_argument("--all", action="store_true", help="Rank all repeated keys")
+    size.add_argument("--top", type=positive_int, default=10, help="Limit each ranking (default: 10)")
+    size.add_argument("--all", action="store_true", help="Show all repeated keys and matching pressure packages")
     cli.output_options(parser)
     cli.check_argument(parser, "repeats, conflicting cache evidence or incomplete results")
 
 
 def run(args):
-    pressure = Pressure(args.pressure) if args.pressure else None
+    if args.pattern is not None and not args.pressure:
+        raise ValueError("--pattern requires --pressure")
+    limit = None if args.all else args.top
+    pressure = Pressure(args.pressure, pattern=args.pattern or "*", top=limit) if args.pressure else None
     result = audit(
         pressure.pairs if pressure else args.runs,
         days=args.days,
         deps=args.deps,
         explain=args.explain,
-        limit=None if args.all else args.top,
+        limit=limit,
         pressure=pressure,
     )
     print(

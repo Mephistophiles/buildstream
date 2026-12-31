@@ -60,6 +60,8 @@ def test_offline_round_trip_with_gap_after_removing_the_cache(cas, capture, caps
     (row,) = report["rows"]
     assert row["present"] == 3 and row["distinct_keys"] == 2 and row["incoming_bytes"] == 6
     assert row["peak_exclusive_bytes"] == 3
+    assert row["new_bytes"] == row["new_sole_bytes"] == 6
+    assert row["already_present_bytes"] == row["new_shared_bytes"] == 0
     for i, d in enumerate(row["deltas"]):
         assert d == report["intervals"][i]["delta"]
         assert d["added_bytes"] == d["lost_bytes"] == 3 and d["retained_bytes"] == 0
@@ -69,6 +71,8 @@ def test_offline_round_trip_with_gap_after_removing_the_cache(cas, capture, caps
     gap = turnover(paths[::2])
     assert gap["missing_observations"] == 1 and gap["known_intervals"] == 0
     assert gap["intervals"][0]["delta"] is None
+    for field in ("new_bytes", "new_sole_bytes", "new_shared_bytes", "already_present_bytes", "lost_keys"):
+        assert gap["rows"][0][field] is None
     assert gap["rows"][0]["incoming_bytes"] is None and gap["rows"][0]["deltas"] == [None]
     assert cli.main(["turnover", *map(str, paths[::2])]) == 0
     text = capsys.readouterr().out
@@ -92,6 +96,7 @@ def test_alias_cleanup_shared_bytes_and_filtered_export(cas, capture):
     (row,) = report["rows"]
     assert row["present"] == 2 and row["peak_exclusive_bytes"] == 0
     one, two = row["deltas"]
+    assert one["new_bytes"] == one["already_present_bytes"] == 0
     assert one["lost_refs"] == 1 and one["lost_keys"] == one["lost_bytes"] == 0
     assert two["lost_keys"] == 1 and two["lost_bytes"] == 6
     for pair in report["intervals"]:
@@ -243,3 +248,41 @@ def test_limits_and_offline_error_document(cas, capture, monkeypatch, capsys):
             with Index(cas.directory, a.parent / "cap.db") as index:
                 explore(index, capture=a.parent / "bad", worker="ci", sequence=3)
     assert not (a.parent / "bad").exists() and not list(a.parent.glob(".bst-observation-*"))
+
+
+def test_new_arrivals_rank_before_larger_existing_transfers(cas, capture, capsys):
+    old = cas.put(b"already present")
+    common = cas.put(b"shared")
+    sole = cas.put(b"x")
+    previous = ref(cas, "p/source/key", "a", cas.tree([("original", old, False)]))
+    a = capture(1)
+    previous.unlink()
+    ref(cas, "p/a/key", "b", cas.tree([("moved", old, False)]))
+    ref(cas, "p/b/key", "a", cas.tree([("file", common, False)]))
+    both = cas.tree([("file", common, False), ("sole", sole, False), ("again", sole, True)])
+    ref(cas, "p/c/key", "c", both, both)
+    ref(cas, "p/c/alias", "c", both)
+    b = capture(2)
+
+    assert turnover([a, b], top=1)["rows"][0]["element"] == "p/a"
+    args = ["turnover", str(a), str(b), "--sort", "new"]
+    assert cli.main([*args, "--json"]) == 0
+    report = json.loads(capsys.readouterr().out)
+    Draft202012Validator(api.report_schema("bst-cas", mode="turnover")).validate(report)
+    c, shared, moved, removed = report["rows"]
+    assert [r["element"] for r in report["rows"]] == ["p/c", "p/b", "p/a", "p/source"]
+    assert c["new_bytes"] == 7 and c["new_sole_bytes"] == 1
+    assert c["new_shared_bytes"] == shared["new_shared_bytes"] == 6
+    assert moved["already_present_bytes"] == len(b"already present") and moved["new_bytes"] == 0
+    assert removed["lost_keys"] == 1
+    for row in report["rows"]:
+        assert row["incoming_bytes"] == row["new_bytes"] + row["already_present_bytes"]
+        assert row["new_bytes"] == row["new_sole_bytes"] + row["new_shared_bytes"]
+    delta = report["intervals"][0]["delta"]
+    assert delta["new_bytes"] == delta["added_bytes"] == 7
+    assert delta["new_shared_bytes"] == 6 and delta["new_sole_bytes"] == 1
+    assert turnover([a, b], sort="new", top=1)["rows"] == [c]
+    filtered = turnover([a, b], pattern="p/b", sort="new")
+    assert filtered["rows"] == [shared] and filtered["intervals"] == report["intervals"]
+    assert cli.main(args) == 0
+    assert "NEW SHARED" in capsys.readouterr().out

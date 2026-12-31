@@ -39,7 +39,9 @@ def _path(base, value):
 class Pressure:
     """One explicit, ordered series. Never infer membership from filenames or mtimes."""
 
-    def __init__(self, path):
+    def __init__(self, path, *, pattern="*", top=10):
+        self.pattern = pattern
+        self.top = top
         data = read_json(path)
         fields = {"format_version", "project", "worker", "observations", "runs", "artifacts"}
         if (
@@ -123,7 +125,7 @@ class Pressure:
             for job in run["jobs"]:
                 if job["element"] in self.mapping and job["evidence"] == "full":
                     wanted[binding].add((self.mapping[job["element"]], job["key"]))
-        data = pressure_evidence(self.paths, wanted)
+        data = pressure_evidence(self.paths, wanted, pattern=self.pattern, top=self.top)
         if data["worker"] != self.worker:
             raise ValueError("Pressure manifest worker differs from the observations")
         intervals = data["intervals"]
@@ -144,33 +146,59 @@ class Pressure:
                 tracker.gap()
                 continue
             tracker.observe(pair, report["runs"])
-        for pair in intervals:
-            if not pair["missing"]:
-                _growth_totals(pair)
         data.update(project=self.project, summary=tracker.totals(), context=context, causation="unknown")
-        report["pressure"] = data
         unresolved = any(
-            row["uncertainty"] for pair in intervals for field in ("growth", "losses") for row in pair.get(field, ())
+            row["uncertainty"] for pair in intervals for field in ("arrivals", "losses") for row in pair.get(field, ())
         )
+        _rank_arrivals(data)
+        report["pressure"] = data
         if tracker.counts["uncertain"] or context != "matching" or unresolved:
             report["issues"].append("uncertain_pressure")
         if any(i["missing"] for i in intervals):
             report["issues"].append("pressure_gap")
 
 
-def _growth_totals(pair):
-    # Every grower links to the same interval loss list, excluding its own
-    # package. Compute these overlapping subtotals without a Cartesian join.
-    losses = Counter()
-    seconds = Counter()
-    for loss in pair["losses"]:
-        losses[loss["package"]] += 1
-        seconds[loss["package"]] += loss["rebuild_seconds"] or 0
-    total = sum(seconds.values())
-    for item in pair["growth"]:
-        package = item["package"]
-        item["other_lost_keys"] = len(pair["losses"]) - losses[package]
-        item["other_rebuild_seconds"] = total - seconds[package]
+def _rank_arrivals(data):
+    """Keep the original net-growth correlation and a separate new-content cohort."""
+    summary = data["summary"]
+    rows = {row["element"]: row for row in data["ranking"]["rows"]}
+    for row in rows.values():
+        row.update(arrivals=[], other_lost_keys=0, other_rebuild_seconds=0)
+    fields = ("new_bytes", "new_sole_bytes", "new_shared_bytes")
+    summary.update(dict.fromkeys(fields, 0), rebuilds=0, rebuild_seconds=0, new_rebuilds=0, new_rebuild_seconds=0)
+    for pair in data["intervals"]:
+        if pair["missing"]:
+            continue
+        for field in fields:
+            summary[field] += pair["delta"][field]
+        arrivals = pair.pop("arrivals")
+        pair["growth"] = [item for item in arrivals if item["added_bytes"] > item["lost_bytes"]]
+        growing = {item["package"] for item in pair["growth"]}
+        new = {item["package"] for item in arrivals if item["new_bytes"]}
+        # Each loss closes at most once. Keep its event ID on the interval
+        # rather than duplicating every later job for every concurrent package.
+        losses = Counter()
+        seconds = Counter()
+        for loss in pair["losses"]:
+            package = loss["package"]
+            losses[package] += 1
+            seconds[package] += loss["rebuild_seconds"] or 0
+            if loss["rebuild_seconds"] is not None:
+                for prefix, candidates in (("", growing), ("new_", new)):
+                    if len(candidates) > int(package in candidates):
+                        summary[prefix + "rebuilds"] += 1
+                        summary[prefix + "rebuild_seconds"] += loss["rebuild_seconds"]
+        total = sum(seconds.values())
+        for item in arrivals:
+            package = item["package"]
+            item["other_lost_keys"] = len(pair["losses"]) - losses[package]
+            item["other_rebuild_seconds"] = total - seconds[package]
+            row = rows.get(package)
+            if row is not None:
+                row["arrivals"].append({"to_sequence": pair["to_sequence"], **item})
+                if item["new_bytes"]:
+                    row["other_lost_keys"] += item["other_lost_keys"]
+                    row["other_rebuild_seconds"] += item["other_rebuild_seconds"]
 
 
 class _Tracker:
@@ -248,7 +276,7 @@ class _Tracker:
             pending = self.pending.pop(token, None)
             if pending is None:
                 continue
-            loss, candidates, since = pending
+            loss, since = pending
             if self.unknown.get(token[0], 0) >= since:
                 loss["uncertainty"] = loss["uncertainty"] or "unkeyed_refs"
             job = matched.get(token)
@@ -261,15 +289,10 @@ class _Tracker:
             loss["return_kind"] = job["action"]
             if job["action"] == "build":
                 loss["rebuild_seconds"] = job["seconds"]
-                if candidates:
-                    self.counts["rebuilds"] += 1
-                    self.counts["rebuild_seconds"] += job["seconds"]
-        growth = pair["growth"]
         by_package = defaultdict(list)
         for (package, _), job in matched.items():
             by_package[package].append(job["pressure"]["id"])
-        growing = {g["package"] for g in growth}
-        for item in growth:
+        for item in pair["arrivals"]:
             package = item["package"]
             item.update(events=by_package[package], uncertainty=self.reason(package))
         # Store losses once per observation pair. All concurrent growers
@@ -288,18 +311,50 @@ class _Tracker:
                 "rebuild_seconds": None,
             }
             pair["losses"].append(loss)
-            self.pending[token] = loss, len(growing) > int(package in growing), pair["to_sequence"]
+            self.pending[token] = loss, pair["to_sequence"]
 
     def totals(self):
-        for kind in ("first_build", "different_key", "repeat", "pull", "rebuilds", "uncertain"):
+        for kind in ("first_build", "different_key", "repeat", "pull", "uncertain"):
             self.counts.setdefault(kind, 0)
             if kind != "uncertain":
-                self.counts.setdefault(("rebuild" if kind == "rebuilds" else kind) + "_seconds", 0)
+                self.counts.setdefault(kind + "_seconds", 0)
         self.counts["builds"] = sum(self.counts[k] for k in ("first_build", "different_key", "repeat"))
         self.counts["build_seconds"] = sum(
             self.counts[k + "_seconds"] for k in ("first_build", "different_key", "repeat")
         )
         return dict(self.counts)
+
+
+def _ranking_lines(data, run_number):
+    ranking = data["ranking"]
+    summary = data["summary"]
+    yield (
+        f"New file content · {summary['new_bytes']} B global ({summary['new_sole_bytes']} sole, "
+        f"{summary['new_shared_bytes']} shared) · {ranking['known_intervals']}/{len(data['intervals'])} known intervals"
+    )
+    yield (
+        f"Later builds after loss alongside new content · jobs {summary['new_rebuilds']} · "
+        f"{summary['new_rebuild_seconds']:g}s counted once"
+    )
+    yield f"Ranked by new bytes · {len(ranking['rows'])} of {ranking['matched']} matches · package totals can overlap"
+    pairs = {pair["to_sequence"]: pair for pair in data["intervals"]}
+    for row in ranking["rows"]:
+        yield (
+            f"  {row['element']} · present {row['present']}/{len(data['observations'])} · keys {row['distinct_keys']} "
+            f"· lost {row['lost_keys']} · new {row['new_bytes']} B ({row['new_sole_bytes']} sole, "
+            f"{row['new_shared_bytes']} shared) · already present {row['already_present_bytes']} B "
+            f"· other keys lost {row['other_lost_keys']} · later builds {row['other_rebuild_seconds']:g}s"
+        )
+        for item in row["arrivals"]:
+            pair = pairs[item["to_sequence"]]
+            if run_number is not None and run_number not in pair["runs"]:
+                continue
+            evidence = ", ".join(item["events"]) or item["uncertainty"] or "no matching job"
+            yield (
+                f"    #{pair['from_sequence']} → #{pair['to_sequence']} · +{item['added_bytes']} -{item['lost_bytes']} B "
+                f"· new {item['new_bytes']} B · jobs {evidence}"
+            )
+    yield "Check independent worker and quota logs for writes, cache hits, disk use and evictions."
 
 
 def pressure_lines(report, *, run_number=None, selected=None):
@@ -314,6 +369,7 @@ def pressure_lines(report, *, run_number=None, selected=None):
         f"uncertain {s['uncertain']}"
     )
     yield f"Later builds after loss alongside growth · jobs {s['rebuilds']} · {s['rebuild_seconds']:g}s counted once"
+    yield from _ranking_lines(data, run_number)
     for pair in data["intervals"]:
         if pair["missing"]:
             yield f"  #{pair['from_sequence']} → #{pair['to_sequence']} · gap, changes unknown"

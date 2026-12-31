@@ -9,16 +9,16 @@ worker with Yama `ptrace_scope=2`. It can be verified independently.
 
 ## Priorities after the P63 audit
 
-**Next is [P65](#p65).** Rank new content across CAS observations
-and follow specific variants into release outputs. [P64](#p64) added
-optional [bound size budgets](README.md#growth-budgets) and checks saved
-reports before applying thresholds. Interfaces for P65–P73 are proposed.
+**Next is [P66](#p66).** Follow variants from historical CAS observations
+into release outputs. [P65](#p65) added [new file content rankings](docs/cas.md#rank-cache-turnover-offline)
+and [later rebuild evidence](docs/cas.md#read-the-evidence). Interfaces
+for P66–P73 are proposed.
 
 | Phase | Deliverable | Builds on | Status |
 | --- | --- | --- | --- |
 | [P64](#p64) | Check size evidence before enforcing budgets | P63 | Complete |
-| [P65](#p65) | Rank newly observed CAS bytes and later rebuilds | P58, P59 | Next |
-| [P66](#p66) | Follow key and tree changes from one capture into releases | P56, P58, P60 | Planned |
+| [P65](#p65) | Rank newly observed CAS bytes and later rebuilds | P58, P59 | Complete |
+| [P66](#p66) | Follow key and tree changes from one capture into releases | P56, P58, P60 | Next |
 | [P67](#p67) | Keep live artifact listings and previews consistent | P22 | Planned |
 | [P68](#p68) | Validate saved forecasts independently of scheduler agreement | P50, P54 | Planned |
 | [P69](#p69) | Replay large traces in SBOM link analysis | P61 | Planned |
@@ -64,17 +64,17 @@ archives, CAS, a verified export and legacy v1 input.
 
 [Finding A41](ARCHITECTURE.md#a41) · [Turnover](src/bst_tools/cas/turnover.py) · [Pressure](src/bst_tools/tree/cache_pressure.py)
 
-- [ ] For each adjacent pair, split package arrivals into bytes already
+- [x] For each adjacent pair, split package arrivals into bytes already
   present elsewhere and bytes absent from the previous global union.
   Split the latter by sole or shared ownership at the new endpoint.
   Reconcile the global figure by digest before filtering or ranking.
   Include replacement churn even when a package has zero net growth.
-- [ ] Add an offline ranking with package presence, distinct strong
+- [x] Add an offline ranking with package presence, distinct strong
   keys, new bytes, bytes already present elsewhere, lost keys and later
   verified rebuild seconds for other packages. Show supporting intervals
   and job IDs in `bst-cache-audit` and `bst-review`. Keep the existing
   membership-based totals available. Count each job once in the summary.
-- [ ] Keep gaps unknown. Bound temporary SQLite work and output. Do not
+- [x] Keep gaps unknown. Bound temporary SQLite work and output. Do not
   infer hits, writes, disk usage, eviction or a responsible writer from
   sampled refs. Point users to independent worker or quota logs.
 

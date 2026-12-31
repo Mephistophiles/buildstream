@@ -103,6 +103,8 @@
       "properties":{"added_bytes":{"$ref":"#/$defs/count"},"lost_bytes":{"$ref":"#/$defs/count"},
         "retained_bytes":{"$ref":"#/$defs/count"},"added_keys":{"$ref":"#/$defs/count"},
         "lost_keys":{"$ref":"#/$defs/count"},"returned_keys":{"$ref":"#/$defs/count"},
+        "new_bytes":{"$ref":"#/$defs/count"},"new_sole_bytes":{"$ref":"#/$defs/count"},
+        "new_shared_bytes":{"$ref":"#/$defs/count"},"already_present_bytes":{"$ref":"#/$defs/count"},
         "added_refs":{"$ref":"#/$defs/count"},"lost_refs":{"$ref":"#/$defs/count"}}
     },
     "turnover": {
@@ -110,7 +112,7 @@
         "packages","matched","observations","intervals","missing_observations","known_intervals","rows"],
       "properties":{"format_version":{"const":1},"query":{"const":"turnover"},"worker":{"type":"string"},
         "cas_directory":{"type":"string"},"refs_directory":{"type":"string"},"scope":{"enum":["all","files","buildtree"]},
-        "sort":{"enum":["present","keys","incoming","exclusive"]},"packages":{"$ref":"#/$defs/count"},
+        "sort":{"enum":["present","keys","incoming","new","exclusive"]},"packages":{"$ref":"#/$defs/count"},
         "matched":{"$ref":"#/$defs/count"},"missing_observations":{"$ref":"#/$defs/count"},
         "known_intervals":{"$ref":"#/$defs/count"},
         "observations":{"type":"array","minItems":2,"items":{"$ref":"#/$defs/capture","required":["unique_bytes","unkeyed_refs"]}},
@@ -121,6 +123,9 @@
           "required":["element","present","distinct_keys","incoming_bytes","peak_exclusive_bytes","deltas"],
           "properties":{"element":{"type":"string"},"present":{"$ref":"#/$defs/count"},"distinct_keys":{"$ref":"#/$defs/count"},
             "incoming_bytes":{"type":["integer","null"],"minimum":0},"peak_exclusive_bytes":{"$ref":"#/$defs/count"},
+            "new_bytes":{"type":["integer","null"],"minimum":0},"new_sole_bytes":{"type":["integer","null"],"minimum":0},
+            "new_shared_bytes":{"type":["integer","null"],"minimum":0},"already_present_bytes":{"type":["integer","null"],"minimum":0},
+            "lost_keys":{"type":["integer","null"],"minimum":0},
             "deltas":{"type":"array","items":{"$ref":"#/$defs/turnover-delta"}}}}}
       }
     },

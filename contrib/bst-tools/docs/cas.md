@@ -183,6 +183,7 @@ tools installed. Replay takes files in the supplied order and needs no
 project, BuildStream, CAS or shared index.
 
 ```sh
+bst-cas turnover 01.jsonl 02.jsonl 03.jsonl --sort new --top 10
 bst-cas turnover 01.jsonl 02.jsonl 03.jsonl --sort incoming
 bst-cas turnover 01.jsonl 02.jsonl 03.jsonl --sort present --top 30
 bst-cas turnover 01.jsonl 02.jsonl 03.jsonl --pattern '*llvm*' --all --json
@@ -191,6 +192,7 @@ bst-cas turnover 01.jsonl 02.jsonl 03.jsonl --pattern '*llvm*' --all --json
 | Sort | What the row measures |
 | --- | --- |
 | `incoming` (default) | Sum of distinct file bytes gained by this package across known transitions. The first capture supplies the baseline. |
+| `new` | Incoming file bytes absent from the previous observation across all packages. Ties use the package name. |
 | `present` | Captures with a selected files or build tree divided by the number of supplied captures. |
 | `keys` | Distinct known strong keys seen for this package across all captures. Multiple aliases can share one key. |
 | `exclusive` | Largest number of file bytes owned only by this package in any one capture. |
@@ -202,6 +204,22 @@ transition. Global figures deduplicate across packages before display
 filters. A package gaining a blob already stored elsewhere adds zero
 global bytes. Avoid adding up package totals.
 
+For each package, `incoming_bytes` includes three categories. A file
+counts once per package even when paths, keys or aliases overlap.
+
+| Column | JSON | Meaning |
+| --- | --- | --- |
+| NEW SOLE | `new_sole_bytes` | Absent from the previous sample and now referenced by this package alone |
+| NEW SHARED | `new_shared_bytes` | Absent from the previous sample and now referenced by multiple packages |
+| ALREADY | `already_present_bytes` | Newly referenced by this package but visible somewhere in the previous sample, even if the previous owner disappeared |
+
+`new_bytes` adds the first two columns. For example, suppose LLVM and
+Clang both gain the same 10 MiB file and each also gains 20 MiB of
+already visible files. Each row shows 30 MiB incoming and 10 MiB new
+shared. The global increase from arrivals is 10 MiB. Filtering to LLVM
+leaves that file shared. A file that disappears and later returns can
+count as new again relative to the preceding sample.
+
 For each pair, `intervals[].delta` gives the global change. Each row's
 `deltas` follows the same order. Added, lost and retained bytes compare
 distinct file sets. Keys and alias names are counted within each package.
@@ -211,9 +229,9 @@ without a selected tree are excluded. A selected ref without a strong
 key contributes bytes and presence and increments `unkeyed_refs`.
 
 With only 01 and 03, the report shows one missed observation. Both
-deltas for that pair are null and incoming bytes are unknown. A gap
-resets key-return history. With some known intervals the incoming total
-covers those intervals alone. Do not renumber captures to close a gap.
+deltas for that pair are null and all arrival totals are unknown. A gap
+resets key-return history. With some known intervals the arrival totals
+cover those intervals alone. Do not renumber captures to close a gap.
 The tool cannot detect skipped sampling when numbers are consecutive.
 It rejects duplicate IDs, repeated or descending sequence numbers,
 overlapping capture windows and changes of worker, paths or scope.
@@ -306,9 +324,9 @@ runs can share a pair. Leave gaps unbound. The normal duplicate-log checks
 apply. Use a separate manifest for a shorter window.
 
 ```sh
-bst-cache-audit --pressure runs/pressure.json
+bst-cache-audit --pressure runs/pressure.json --top 10
 bst-cache-audit --pressure runs/pressure.json --json > runs/report.json
-bst-review --pressure runs/pressure.json
+bst-review --pressure runs/pressure.json --pattern '*llvm*' --top 5
 ```
 
 Review starts on the run list. Select the interval where you saw growth.
@@ -319,6 +337,33 @@ describe raw scheduler evidence. Use `pressure.summary` for confirmed
 costs, especially when keys are abbreviated.
 
 ### Read the evidence
+
+Start with `pressure.ranking.rows`. Packages are ordered by `new_bytes`
+over the known intervals. Check `present` against the observation count,
+`distinct_keys` for different strong keys, and `lost_keys` for losses of
+this package's own keys. An equal-size file replacement can rank highly
+even when the package has zero net growth.
+
+Both commands show ten packages by default. `--pattern` is a case-sensitive
+`project/element` glob for this ranking. `--top` limits each ranking in
+the audit, including its separate repeated-job list. `bst-cache-audit --all`
+requests all matching rows within the display limit. Neither option
+changes interval evidence, the summary, or how shared owners are counted.
+
+For a ranked package, follow `arrivals[].to_sequence` to the matching
+interval. The arrival's `events` give its verified job IDs. To inspect
+later work, look up `losses` for **other** packages in that interval.
+Each confirmed return links to a job through `event`. The row sums
+`other_lost_keys` and `other_rebuild_seconds` only for intervals where
+the ranked package gained new content. Arrival details include transfers
+of existing content for comparison.
+
+`pressure.summary.new_bytes` counts each new digest once per known
+interval. `new_rebuilds` and `new_rebuild_seconds` count each confirmed
+later build once if another package gained new content at the loss.
+The existing `rebuilds` and `rebuild_seconds` use positive net package
+growth. These two groups can overlap. A 17-second rebuild may appear in
+two package rows and contribute only 17 seconds to each applicable summary.
 
 - `pressure.intervals` identifies each pair by sequence numbers and full
   observation IDs. A job ID such as `3.1` means the first successful job
@@ -356,7 +401,7 @@ The report describes sampled presence and observed work. Cache hits and
 the cause of removal remain unknown. Check independent worker cleanup
 and quota logs before attributing an eviction to LLVM. The replay uses
 the [observation limits](#private-observation-format) and caps pressure
-evidence at 100,000 growth, key-change and unkeyed package records.
+evidence at 100,000 arrival, key-change and unkeyed package records.
 Split large series at a shared endpoint if needed.
 
 ## Index the local artifact cache

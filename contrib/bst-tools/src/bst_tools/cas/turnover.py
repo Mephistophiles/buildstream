@@ -24,9 +24,11 @@ from . import observation
 MAX_CAPTURES = 1024
 MAX_INPUT = 8 * 1024**3
 MAX_CELLS = 50_000
+MAX_CHANGES = 100_000
 MAX_MEMBERSHIPS = 20_000_000
 SORT = {
     "incoming": "incoming_bytes",
+    "new": "new_bytes",
     "present": "present",
     "keys": "distinct_keys",
     "exclusive": "peak_exclusive_bytes",
@@ -41,12 +43,13 @@ CREATE TABLE files(tree INTEGER, hash BLOB, size INTEGER, PRIMARY KEY(tree,hash)
 CREATE TABLE refs(element TEXT, alias TEXT, key TEXT, files TEXT REFERENCES trees(root),
                   buildtree TEXT REFERENCES trees(root), PRIMARY KEY(element,alias)) WITHOUT ROWID;
 CREATE TABLE sizes(hash BLOB PRIMARY KEY, size INTEGER) WITHOUT ROWID;
-CREATE TABLE facts(slot INTEGER, element TEXT, kind TEXT, value BLOB, size INTEGER,
+CREATE TABLE facts(slot INTEGER, element TEXT, kind TEXT, value BLOB, size INTEGER, sole TEXT,
                    PRIMARY KEY(slot,element,kind,value)) WITHOUT ROWID;
 CREATE TABLE history(element TEXT, key TEXT, segment INTEGER, PRIMARY KEY(element,key)) WITHOUT ROWID;
 CREATE TABLE packages(element TEXT PRIMARY KEY, present INTEGER, peak INTEGER) WITHOUT ROWID;
 CREATE TABLE deltas(element TEXT, seq INTEGER, added_bytes INTEGER, lost_bytes INTEGER, retained_bytes INTEGER,
                     added_keys INTEGER, lost_keys INTEGER, returned_keys INTEGER, added_refs INTEGER, lost_refs INTEGER,
+                    new_sole_bytes INTEGER, new_shared_bytes INTEGER, already_present_bytes INTEGER,
                     PRIMARY KEY(element,seq)) WITHOUT ROWID;
 CREATE INDEX by_sequence ON deltas(seq);
 """
@@ -59,6 +62,17 @@ WITH changes AS (
   SELECT element,kind,value,max(size) AS bytes,
          max(slot=:old) AS was, max(slot=:new) AS now
   FROM facts GROUP BY element,kind,value
+), classified AS (
+  SELECT c.*,
+    CASE WHEN c.kind='file' AND NOT c.was THEN
+      CASE WHEN old.value IS NOT NULL THEN 'present'
+           WHEN current.sole IS NOT NULL THEN 'sole' ELSE 'shared' END
+    END AS arrival
+  FROM changes c
+  LEFT JOIN facts old ON old.slot=:old AND old.element='' AND old.kind='file'
+                     AND old.value=c.value AND c.kind='file' AND NOT c.was
+  LEFT JOIN facts current ON current.slot=:new AND current.element='' AND current.kind='file'
+                         AND current.value=c.value AND c.kind='file' AND NOT c.was
 )
 SELECT element,:seq,
  sum(CASE WHEN kind='file' AND NOT was THEN bytes ELSE 0 END),
@@ -66,10 +80,13 @@ SELECT element,:seq,
  sum(CASE WHEN kind='file' AND was AND now THEN bytes ELSE 0 END),
  sum(kind='key' AND NOT was), sum(kind='key' AND NOT now),
  sum(CASE WHEN kind='key' AND NOT was THEN EXISTS (
-   SELECT 1 FROM history h WHERE h.element=changes.element AND h.key=changes.value AND h.segment=:segment
+   SELECT 1 FROM history h WHERE h.element=classified.element AND h.key=classified.value AND h.segment=:segment
  ) ELSE 0 END),
- sum(kind='ref' AND NOT was), sum(kind='ref' AND NOT now)
-FROM changes GROUP BY element
+ sum(kind='ref' AND NOT was), sum(kind='ref' AND NOT now),
+ sum(CASE WHEN arrival='sole' THEN bytes ELSE 0 END),
+ sum(CASE WHEN arrival='shared' THEN bytes ELSE 0 END),
+ sum(CASE WHEN arrival='present' THEN bytes ELSE 0 END)
+FROM classified GROUP BY element
 """
 
 
@@ -91,32 +108,34 @@ def _snapshot(db, slot, expected):
     if db.execute("SELECT 1 FROM files f JOIN sizes s USING(hash) WHERE f.size<>s.size LIMIT 1").fetchone():
         raise ValueError("Conflicting sizes for the same file hash")
     db.execute(
-        """INSERT OR IGNORE INTO facts
+        """INSERT OR IGNORE INTO facts(slot,element,kind,value,size)
            SELECT ?,element,'file',hash,size FROM roots JOIN trees USING(root) JOIN files ON tree=id""",
         (slot,),
     )
     db.execute("DROP TABLE roots")
-    db.execute("INSERT INTO facts SELECT ?,element,'ref',alias,0 FROM refs", (slot,))
-    db.execute("INSERT OR IGNORE INTO facts SELECT ?,element,'key',key,0 FROM refs WHERE key IS NOT NULL", (slot,))
+    db.execute("INSERT INTO facts(slot,element,kind,value,size) SELECT ?,element,'ref',alias,0 FROM refs", (slot,))
+    db.execute("INSERT OR IGNORE INTO facts(slot,element,kind,value,size) SELECT ?,element,'key',key,0 FROM refs WHERE key IS NOT NULL", (slot,))
+    # One row per digest. Its sole owner is known only after collapsing
+    # paths, trees and aliases within each package. Reuse this grouping for
+    # both peak exclusive size and the next interval's global lookup.
+    db.execute(
+        """INSERT INTO facts
+           SELECT ?,'','file',value,max(size),CASE WHEN count(*)=1 THEN min(element) END
+           FROM facts WHERE slot=? AND kind='file' GROUP BY value""",
+        (slot, slot),
+    )
     db.execute(
         """
         INSERT INTO packages
         WITH exclusive AS (
-            SELECT element,sum(size) AS total FROM (
-                SELECT min(element) AS element,max(size) AS size FROM facts
-                WHERE slot=? AND kind='file' GROUP BY value HAVING count(*)=1
-            ) GROUP BY element
+            SELECT sole AS element,sum(size) AS total FROM facts
+            WHERE slot=? AND element='' AND sole IS NOT NULL GROUP BY sole
         )
         SELECT element,1,coalesce(total,0) FROM (SELECT DISTINCT element FROM refs)
         LEFT JOIN exclusive USING(element) WHERE true
         ON CONFLICT(element) DO UPDATE SET present=present+1,peak=max(peak,excluded.peak)
     """,
         (slot,),
-    )
-    db.execute(
-        """INSERT OR IGNORE INTO facts
-                  SELECT ?,'','file',value,size FROM facts WHERE slot=? AND kind='file'""",
-        (slot, slot),
     )
     actual = db.execute("SELECT coalesce(sum(size),0) FROM facts WHERE slot=? AND element=''", (slot,)).fetchone()[0]
     if actual != expected:
@@ -139,6 +158,8 @@ def _interval(db, previous, current, slot, segment):
             SELECT coalesce(sum(CASE WHEN element='' THEN added_bytes END),0) AS added_bytes,
                    coalesce(sum(CASE WHEN element='' THEN lost_bytes END),0) AS lost_bytes,
                    coalesce(sum(CASE WHEN element='' THEN retained_bytes END),0) AS retained_bytes,
+                   coalesce(sum(CASE WHEN element='' THEN new_sole_bytes END),0) AS new_sole_bytes,
+                   coalesce(sum(CASE WHEN element='' THEN new_shared_bytes END),0) AS new_shared_bytes,
                    coalesce(sum(added_keys),0) AS added_keys, coalesce(sum(lost_keys),0) AS lost_keys,
                    coalesce(sum(returned_keys),0) AS returned_keys,
                    coalesce(sum(added_refs),0) AS added_refs, coalesce(sum(lost_refs),0) AS lost_refs
@@ -147,10 +168,14 @@ def _interval(db, previous, current, slot, segment):
                 (after,),
             ).fetchone()
         )
+        delta["new_bytes"] = delta["new_sole_bytes"] + delta["new_shared_bytes"]
+        delta["already_present_bytes"] = 0
+        if delta["new_bytes"] != delta["added_bytes"]:
+            raise ValueError("Inconsistent global file arrivals")
     return {"from_sequence": before, "to_sequence": after, "missing": gap, "delta": delta}
 
 
-def _ranking(db, intervals, pattern, sort, top):
+def _ranking(db, intervals, pattern, sort, top, *, details=True):
     known = sum(i["delta"] is not None for i in intervals)
     db.create_function("matches", 1, lambda name: fnmatch.fnmatchcase(name, pattern))
     matched = db.execute("SELECT count(*) FROM packages WHERE matches(element)").fetchone()[0]
@@ -159,27 +184,38 @@ def _ranking(db, intervals, pattern, sort, top):
     rows = []
     for package in db.execute(
         f"""
-        SELECT element,present,peak AS peak_exclusive_bytes,
+        SELECT p.element,p.present,p.peak AS peak_exclusive_bytes,
           (SELECT count(*) FROM history h WHERE h.element=p.element) AS distinct_keys,
-          (SELECT coalesce(sum(added_bytes),0) FROM deltas d WHERE d.element=p.element) AS incoming_bytes
-        FROM packages p WHERE matches(element) ORDER BY {SORT[sort]} DESC, element LIMIT ?
+          coalesce(sum(d.added_bytes),0) AS incoming_bytes,
+          coalesce(sum(d.new_sole_bytes+d.new_shared_bytes),0) AS new_bytes,
+          coalesce(sum(d.new_sole_bytes),0) AS new_sole_bytes,
+          coalesce(sum(d.new_shared_bytes),0) AS new_shared_bytes,
+          coalesce(sum(d.already_present_bytes),0) AS already_present_bytes,
+          coalesce(sum(d.lost_keys),0) AS lost_keys
+        FROM packages p LEFT JOIN deltas d USING(element)
+        WHERE matches(p.element) GROUP BY p.element ORDER BY {SORT[sort]} DESC,p.element LIMIT ?
     """,
         (min(top, matched) if top is not None else -1,),
     ):
         row = dict(package)
         if not known:
-            row["incoming_bytes"] = None
+            for field in ("incoming_bytes", "new_bytes", "new_sole_bytes", "new_shared_bytes",
+                          "already_present_bytes", "lost_keys"):
+                row[field] = None
+        rows.append(row)
+        if not details:
+            continue
         changes = {}
         for record in db.execute("SELECT * FROM deltas WHERE element=?", (row["element"],)):
             change = dict(record)
             del change["element"]
+            change["new_bytes"] = change["new_sole_bytes"] + change["new_shared_bytes"]
             changes[change.pop("seq")] = change
         # A package absent at both ends has no facts, hence a known zero delta.
         row["deltas"] = [
             None if i["delta"] is None else changes.get(i["to_sequence"], dict.fromkeys(i["delta"], 0))
             for i in intervals
         ]
-        rows.append(row)
     return {"matched": matched, "rows": rows, "known_intervals": known}
 
 
@@ -196,15 +232,17 @@ def _evidence(db, pair, slot, requested, remaining):
     if pair["missing"]:
         return remaining
     before, after = pair["from_sequence"], pair["to_sequence"]
-    pair["growth"] = []
+    pair["arrivals"] = []
     pair["lost"] = []
     pair["arrived"] = []
     pair["observed"] = set()
-    for package, added, lost in db.execute(
-        "SELECT element,added_bytes,lost_bytes FROM deltas WHERE seq=? AND element<>'' AND added_bytes>lost_bytes",
+    for row in db.execute(
+        """SELECT element AS package,added_bytes,lost_bytes,new_sole_bytes,new_shared_bytes,
+                  new_sole_bytes+new_shared_bytes AS new_bytes,already_present_bytes
+           FROM deltas WHERE seq=? AND element<>'' AND added_bytes>0 ORDER BY element""",
         (after,),
     ):
-        pair["growth"].append({"package": package, "added_bytes": added, "lost_bytes": lost})
+        pair["arrivals"].append(dict(row))
         remaining -= 1
         if remaining < 0:
             raise ValueError("Cache pressure change limit exceeded")
@@ -226,9 +264,9 @@ def _evidence(db, pair, slot, requested, remaining):
     return remaining
 
 
-def pressure_evidence(paths, requested):
-    """Replay for offline audit without applying ranking or display filters."""
-    return _replay(paths, requested=requested)
+def pressure_evidence(paths, requested, *, pattern="*", top=10):
+    """Resolve all events before selecting the displayed packages."""
+    return _replay(paths, pattern=pattern, sort="new", top=top, requested=requested)
 
 
 def turnover(paths, *, pattern="*", sort="incoming", top=20):
@@ -242,7 +280,7 @@ def _replay(paths, *, pattern=None, sort=None, top=None, requested=None):
     captures, intervals = [], []
     ids = set()
     segment = 0
-    remaining = 100_000
+    remaining = MAX_CHANGES
     try:
         with closing(sqlite3.connect("")) as db:
             db.row_factory = sqlite3.Row
@@ -262,7 +300,7 @@ def _replay(paths, *, pattern=None, sort=None, top=None, requested=None):
                 current["unkeyed_refs"] = db.execute("SELECT count(*) FROM refs WHERE key IS NULL").fetchone()[0]
                 if requested is not None and current["unkeyed_refs"]:
                     db.execute(
-                        "INSERT OR IGNORE INTO facts SELECT ?,element,'unkeyed','',0 FROM refs WHERE key IS NULL",
+                        "INSERT OR IGNORE INTO facts(slot,element,kind,value,size) SELECT ?,element,'unkeyed','',0 FROM refs WHERE key IS NULL",
                         (slot,),
                     )
                 _snapshot(db, slot, current["unique_bytes"])
@@ -285,7 +323,9 @@ def _replay(paths, *, pattern=None, sort=None, top=None, requested=None):
                     }
                 )
             if requested is not None:
-                return {**identity, "observations": captures, "intervals": intervals}
+                ranking = _ranking(db, intervals, pattern, sort, top, details=False)
+                ranking["sort"] = sort
+                return {**identity, "observations": captures, "intervals": intervals, "ranking": ranking}
             return {
                 **identity,
                 "sort": sort,

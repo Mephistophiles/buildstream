@@ -686,8 +686,9 @@ bst-review --run runs/2026-12-01.json runs/2026-12-01.log \
 ```
 
 Use [`bst-review --pressure runs/pressure.json`](docs/cas.md#relate-growth-to-later-build-time)
-to start on the run list with sampled package growth, key losses and
-later build times from saved CAS observations.
+to see the packages with the most new file content alongside key losses
+and later build times. Use `--top 5 --pattern '*llvm*'` to narrow the
+ranking while keeping the complete worker totals.
 
 With `--run`, the cache screen lists successful jobs with repeats first, longest first
 within each group. The top summary covers the whole audit regardless of
@@ -1558,14 +1559,16 @@ Check actual repeat builds with [bst-cache-audit](#auditing-cache-efficiency).
 
 For [offline turnover](docs/cas.md#rank-cache-turnover-offline), export
 complete observations with increasing capture numbers on one worker.
-Rank packages by incoming bytes, frequency of presence, distinct keys or
-peak exclusive storage.
+Use `--sort new` to find packages gaining file content that was absent
+from the previous sample across all packages. Use `--sort present` for
+frequency of presence. `--sort incoming` includes files that other
+packages already referenced.
 
 ```sh
 bst-cas explore --worker linux-01 --sequence 1 --observation 01.jsonl
 # After the build
 bst-cas explore --worker linux-01 --sequence 2 --observation 02.jsonl
-bst-cas turnover 01.jsonl 02.jsonl --sort incoming
+bst-cas turnover 01.jsonl 02.jsonl --sort new --top 10
 ```
 
 Install the [CAS extra](docs/cas.md) and select the local BuildStream CAS.
@@ -2670,8 +2673,10 @@ To relate package growth to work on other packages, bind each run to
 a pair of [saved CAS observations](docs/cas.md#relate-growth-to-later-build-time).
 Use `bst-cache-audit --pressure runs/pressure.json --json` or open the
 same manifest with `bst-review --pressure runs/pressure.json`. Two packages
-can grow during the same loss. Confirmed rebuild time counts each job
-once, even when both packages appear as candidates.
+can gain the same file while another package loses a key. The
+[ranking](docs/cas.md#read-the-evidence) shows both packages. Global
+totals count the file once per interval and a later verified rebuild
+once per job. Check worker and quota logs to investigate eviction.
 
 The optional `--days` window follows [the series date rules](#recurring-rebuild-costs).
 Only runs in the window count, including the first one. Use `--deps` to match

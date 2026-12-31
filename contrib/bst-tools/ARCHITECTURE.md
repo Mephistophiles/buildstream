@@ -99,19 +99,20 @@ exercise a swapped tar with the same archive length and a different digest.
 
 ### A41. Package growth can consist entirely of already present files
 
-**Reproduced · [P65](roadmap.md#p65).** In the [pressure fixture](tests/tree/test_cache_pressure.py),
+**Addressed · [P65](roadmap.md#p65).** In the [pressure fixture](tests/tree/test_cache_pressure.py),
 repeat `series` with a stable package owning the five ten-byte blobs
 `sabcx` in every capture. The LLVM and Clang rows each gained 20 bytes in
 the second interval. All four global `added_bytes` values were zero.
 The later 17-second library rebuild appeared alongside both growers and
 once in the summary. That is correct for the [documented correlation](docs/cas.md#relate-growth-to-later-build-time).
-It cannot rank which package brought previously unseen bytes into this sample.
+The original ranking could not separate these transfers from new content.
 
-[Turnover](src/bst_tools/cas/turnover.py) already retains adjacent file
-sets in SQLite. Join new package memberships to the previous global
-union before recycling it. Keep newly shared files distinct from files
-with one new owner. A blob visible through two new packages adds its
-size once to the global union. Unreferenced blobs, other cache scopes,
+P65 joins arrivals to the previous global digest union in
+[turnover](src/bst_tools/cas/turnover.py). The new endpoint supplies
+the owner count before display filters. [Audit and review](docs/cas.md#read-the-evidence)
+keep the original net-growth correlation and separately rank arrivals
+including equal-size replacements. A digest new to two packages appears
+in both shared columns and once globally. Unreferenced blobs, other cache scopes,
 compression, quota enforcement and events between samples remain unknown.
 
 <a id="a42"></a>

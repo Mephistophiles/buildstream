@@ -265,6 +265,20 @@ ID, worker, paths, scope, sequence and scan interval. The offline
 observations i and i+1, and `rows[].deltas[i]` covers that pair for
 one package. Missing samples yield null deltas. Use `known_intervals`
 to interpret cumulative incoming bytes. Returns are included in arrivals.
+`--sort new` orders by `new_bytes`. Both rows and deltas split arrivals
+into `new_sole_bytes`, `new_shared_bytes` and `already_present_bytes`.
+The first two sum to `new_bytes`. For the global union, `new_bytes`
+equals `added_bytes`. Shared package totals overlap. With no adjacent
+pair, cumulative arrival fields and `lost_keys` are null.
+
+`bst-cache-audit --pressure` adds an optional
+[`pressure.ranking`](docs/cas.md#read-the-evidence) with `matched`,
+`known_intervals`, `sort` and `rows`. Each row links its sparse
+`arrivals` to intervals by `to_sequence`. Use `pressure.summary.new_bytes`
+for globally deduplicated arrivals and `new_rebuild_seconds` for verified
+later work after concurrent key losses in other packages. These totals
+are independent of display filters. `pressure.intervals[].growth` and
+`pressure.summary.rebuild_seconds` retain their net-growth definition.
 
 A document error from ELF or CAS can carry `error` and `complete: false`.
 Usage failures and fatal diff errors may leave stdout empty. A stream can

@@ -44,6 +44,8 @@ def configure(parser):
         help="Review cache activity across strict pre-build snapshots and logs, oldest first (repeatable)",
     )
     parser.add_argument("--pressure", metavar="MANIFEST", help="Review offline CAS pressure and the exact bound jobs")
+    parser.add_argument("--top", type=positive_int, help="Limit the pressure ranking (default: 10)")
+    parser.add_argument("--pattern", help="Filter the pressure ranking by project/element glob")
     parser.add_argument("--days", type=positive_int, help="Look back N days from the last dated --run snapshot")
     parser.add_argument("--target", action="append", help="Inspect this exact root (repeatable, first opens initially)")
     planning_arguments(parser.add_argument_group("Build plans (p)"))
@@ -77,6 +79,8 @@ def configure(parser):
 
 def run(args):
     require_terminal(args)
+    if (args.pattern is not None or args.top is not None) and not args.pressure:
+        raise ValueError("--top and --pattern require --pressure")
     if args.compare_releases:
         allowed = release_args.COMPARISON | {"compare_releases", "scope", "group_by"}
         if (
@@ -98,7 +102,7 @@ def run(args):
     if args.pressure:
         if args.runs or args.days:
             raise ValueError("--pressure supplies the complete series. Omit --run and --days.")
-        pressure = Pressure(args.pressure)
+        pressure = Pressure(args.pressure, pattern=args.pattern or "*", top=args.top or 10)
         args.runs = pressure.pairs
     if args.runs:
         if args.old or args.new or args.actual or args.archives or args.artifact_report or args.cas_trees:
