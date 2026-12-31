@@ -9,17 +9,17 @@ worker with Yama `ptrace_scope=2`. It can be verified independently.
 
 ## Priorities after the P63 audit
 
-**Next is [P66](#p66).** Follow variants from historical CAS observations
-into release outputs. [P65](#p65) added [new file content rankings](docs/cas.md#rank-cache-turnover-offline)
-and [later rebuild evidence](docs/cas.md#read-the-evidence). Interfaces
-for P66–P73 are proposed.
+**Next is [P67](#p67).** Keep live artifact listings and previews
+consistent. [P66](#p66) connects [historical tree changes](docs/cas.md#investigate-a-changed-tree)
+to [release declarations](docs/release-scope.md#follow-a-cached-variant)
+using a single capture. Interfaces for P67–P73 are proposed.
 
 | Phase | Deliverable | Builds on | Status |
 | --- | --- | --- | --- |
 | [P64](#p64) | Check size evidence before enforcing budgets | P63 | Complete |
 | [P65](#p65) | Rank newly observed CAS bytes and later rebuilds | P58, P59 | Complete |
-| [P66](#p66) | Follow key and tree changes from one capture into releases | P56, P58, P60 | Next |
-| [P67](#p67) | Keep live artifact listings and previews consistent | P22 | Planned |
+| [P66](#p66) | Follow key and tree changes from one capture into releases | P56, P58, P60 | Complete |
+| [P67](#p67) | Keep live artifact listings and previews consistent | P22 | Next |
 | [P68](#p68) | Validate saved forecasts independently of scheduler agreement | P50, P54 | Planned |
 | [P69](#p69) | Replay large traces in SBOM link analysis | P61 | Planned |
 | [P70](#p70) | Bound provider work in trace summaries | P49, P51 | Planned |
@@ -90,15 +90,15 @@ loss, a pull, a missing sample and two concurrent growers sharing a
 
 [Finding A42](ARCHITECTURE.md#a42) · [Observations](src/bst_tools/cas/observation.py) · [Variant selection](src/bst_tools/tree/release_binding.py)
 
-- [ ] Compare selected root pairs by strong key between consecutive
+- [x] Compare selected root pairs by strong key between consecutive
   observations. Reuse P56 definitions for files, build trees, pairing
   changes, alias rebinding and identical outputs under different keys.
   Keep aggregate counters separate from known key associations.
-- [ ] Let `bst-sbom` and `bst-review` select a variant from the same
+- [x] Let `bst-sbom` and `bst-review` select a variant from the same
   sealed observation used for turnover. Validate the entire input,
   including the footer and scope, before returning candidates. Retain
   inventory v1 support and avoid opening the worker's live CAS.
-- [ ] Keep worker paths and private refs out of release bundles. Require
+- [x] Keep worker paths and private refs out of release bundles. Require
   explicit repository and element bindings. Separate a tree match from
   declared import, assembly evidence and actual delivery.
 

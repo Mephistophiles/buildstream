@@ -1569,7 +1569,14 @@ bst-cas explore --worker linux-01 --sequence 1 --observation 01.jsonl
 # After the build
 bst-cas explore --worker linux-01 --sequence 2 --observation 02.jsonl
 bst-cas turnover 01.jsonl 02.jsonl --sort new --top 10
+bst-cas turnover 01.jsonl 02.jsonl --sort changed --pattern '*llvm*'
 ```
+
+`--sort changed` ranks packages by changes to selected trees under
+retained strong keys. A rename or a mode change can show up even with
+zero new file bytes. Use the same `02.jsonl` and a reported key with
+[`bst-sbom --cas-variant` or `bst-review`](docs/release-scope.md#follow-a-cached-variant)
+to inspect matching release declarations offline.
 
 Install the [CAS extra](docs/cas.md) and select the local BuildStream CAS.
 

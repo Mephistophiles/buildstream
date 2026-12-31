@@ -238,7 +238,8 @@ def test_text_distinguishes_changed_keys_with_matching_prefixes(cas, tmp_path, d
     assert all(f"Changed key   {key}" in text for key in keys)
 
 
-def test_release_after_cache_deletion(tmp_path, cas, scan):
+@pytest.mark.parametrize("sealed", [False, True])
+def test_release_after_cache_deletion(tmp_path, cas, scan, sealed):
     import shutil
 
     from core.release_workflow import sbom, variant_exercise
@@ -253,15 +254,23 @@ def test_release_after_cache_deletion(tmp_path, cas, scan):
     ref(cas, "private/build-only/one", "a", build=tree)
     ref(cas, "private/missing/one", "a")
     inventory = tmp_path / "private-worker.jsonl"
-    scan("--inventory", str(inventory))
+    if sealed:
+        result = scan("--worker", "private-worker", "--sequence", "3", "--observation", str(inventory))
+    else:
+        scan("--inventory", str(inventory))
     shutil.rmtree(cas.directory)
     shutil.rmtree(tmp_path / "artifacts")
     digest, size = tree.split("/")
     args, report = variant_exercise(tmp_path, inventory, {"sha256": digest, "size": int(size)})
     assert report["before"]["cas_variant"]["files_roots"] == 1
 
+    if sealed:
+        assert report["before"]["cas_variant"]["observation"]["id"] == result["observation"]["id"]
+
     for package in ("private/build-only", "private/missing"):
         args[args.index("--cas-variant") + 2] = package
         after = json.loads(sbom(tmp_path, *args, status=2))["after"]
         assert not after["starts"] and not after["matches"]
-        assert "missing-cas-files" in {gap["reason"] for gap in after["coverage"]["gaps"]}
+        # Observations omit refs with neither selected tree. Inventory v1 retains them.
+        missing = "missing-cas-key" if sealed and package == "private/missing" else "missing-cas-files"
+        assert missing in {gap["reason"] for gap in after["coverage"]["gaps"]}

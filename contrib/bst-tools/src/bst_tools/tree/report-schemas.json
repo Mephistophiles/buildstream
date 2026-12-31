@@ -1676,6 +1676,13 @@
       "$ref": "#/$defs/releaseCasSelector", "unevaluatedProperties": false,
       "required": ["files_roots", "candidates", "ambiguous", "declarations"],
       "properties": {
+        "observation": {
+          "type": "object", "additionalProperties": false, "required": ["id", "sequence", "scope"],
+          "properties": {
+            "id": {"$ref": "#/$defs/sha256"}, "sequence": {"type": "integer", "minimum": 1},
+            "scope": {"enum": ["files", "buildtree", "all"]}
+          }
+        },
         "files_roots": {"type": "integer", "minimum": 0},
         "candidates": {"type": "array", "uniqueItems": true, "items": {"$ref": "#/$defs/scopeId"}},
         "ambiguous": {"type": "boolean"},

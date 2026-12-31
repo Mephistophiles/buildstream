@@ -163,10 +163,13 @@ and `(alias:input, journal_path)` pairs. File and directory paths accept
 strings or `pathlib.Path`. Each call revalidates the supplied evidence.
 
 Choose one of `output`, `from_release`, `element`, `digest` or
-[`cas_variant=(inventory_path, package, strong_key, repository, element)`](docs/release-scope.md#follow-a-cached-variant).
-The inventory is read once with its own timeout before opening the index.
+[`cas_variant=(capture_path, package, strong_key, repository, element)`](docs/release-scope.md#follow-a-cached-variant).
+The reader accepts `cas-inventory` v1 and `cas-observation` v1. It reads
+the capture once with its own timeout before opening the index.
 The report's `selector.cas_variant` contains only repository, element
-and key. Each search carries its own `cas_variant` evidence.
+and key. Each search carries its own `cas_variant` evidence. For an
+observation, `cas_variant.observation` includes `id`, `sequence` and
+`scope`. It omits worker paths, package and aliases.
 The
 optional `relation` must agree with the inputs, `contained` for intact
 archives or `assembled` for two plans. Assembly searches also accept
@@ -269,7 +272,13 @@ to interpret cumulative incoming bytes. Returns are included in arrivals.
 into `new_sole_bytes`, `new_shared_bytes` and `already_present_bytes`.
 The first two sum to `new_bytes`. For the global union, `new_bytes`
 equals `added_bytes`. Shared package totals overlap. With no adjacent
-pair, cumulative arrival fields and `lost_keys` are null.
+pair, cumulative arrival fields, `lost_keys` and `changed_keys` are null.
+`--sort changed` orders by `rows[].changed_keys`. Each non-null delta
+includes [binding counts](docs/cas.md#investigate-a-changed-tree) for
+both tree kinds, pairings, identical installed roots and alias rebinding.
+Package deltas with retained-key changes add `changed_key_examples`.
+Use the exact package, a full key and the endpoint observation with
+`cas_variant` to look up declared outputs.
 
 `bst-cache-audit --pressure` adds an optional
 [`pressure.ranking`](docs/cas.md#read-the-evidence) with `matched`,

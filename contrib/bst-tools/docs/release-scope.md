@@ -99,18 +99,25 @@ example above omits these fields. For a BuildStream output, record the
 SHA-256 and size of the serialized installed files-root Directory in
 `cas_tree`. Its size is the length of that Directory message in bytes.
 
-On the worker, capture the private inventory and read the package name
-and full strong keys from the summary. Choose the key you want to follow.
+Use the private `cas-observation` v1 from
+[offline turnover](cas.md#rank-cache-turnover-offline). An existing
+`cas-inventory` v1 from `bst-cas explore --inventory` also works.
+If you need to collect new evidence, capture the two observations on
+the same worker around the build.
 
 ```sh
-bst-cas explore --inventory after.jsonl --all --json > after.json
-jq '.rows[] | {element, strong_keys}' after.json
+bst-cas explore --worker linux-01 --sequence 1 --observation before.jsonl
+# Run the build.
+bst-cas explore --worker linux-01 --sequence 2 --observation after.jsonl
+bst-cas turnover before.jsonl after.jsonl --sort changed --pattern 'private/base' --json > changes.json
+jq '.rows[].deltas[] | .changed_key_examples // []' changes.json
 ```
 
 With the pinned bundles and the `search_releases` function above, set
-`KEY` to one of those 64-digit keys. Map the exact inventory package
-(`private/base` here) to the publishing repository and qualified element.
-The cache's normalized package name cannot identify a junction by itself.
+`KEY` to a full 64-digit strong key. You can also obtain it from the
+package's `strong_keys` in the original `explore --json` summary.
+Map the exact package (`private/base` here) to the publishing repository
+and qualified element. The cache's normalized package name cannot identify a junction by itself.
 
 ```sh
 follow_variant() {
@@ -123,11 +130,18 @@ follow_variant --assembly plan.json --source-path /usr/share/codec.dat --json
 ```
 
 The base wheel can replay this offline after the worker cache is gone.
-Keep the inventory private. The reader validates the complete v1 file
-once per invocation and never opens its recorded paths. Only the explicit
-repository, element, key and match evidence enter the search report.
-No inventory, private package, alias or cache path is added to the bundles
-or [SBOM index](sbom-index.md).
+Keep the capture private. The reader validates the entire stream before
+opening the release index. For an observation it checks the footer,
+ID, scope, tree references and byte totals. A damaged record after the
+selected ref invalidates the search. Use trusted captures since anyone
+able to rewrite a file can also recalculate its ID.
+
+For observations the private search report includes
+`cas_variant.observation` with `id`, `sequence` and `scope`. Inventory v1
+lacks that identity. The reader never follows the worker's recorded paths.
+Private package names, worker paths and ref aliases stay out of the report.
+The private capture and its ID stay out of release bundles and the
+[SBOM index](sbom-index.md).
 
 Read `cas_variant.candidates` for the scoped output IDs. For each matching
 repository and element, `cas_variant.declarations[id]` compares the key
@@ -142,7 +156,9 @@ separate. Use `--digest` to select by transport alone.
   leave a coverage gap, even if only one matched a release.
 - Missing observations, absent files trees and missing or conflicting
   same-key declarations leave gaps. A build tree never supplies evidence
-  for installed files.
+  for installed files. An observation omits refs with no selected tree.
+  In that case the key can be absent even when inventory v1 would have
+  retained an alias without an installed root.
 - `matches` and `result` still describe routes. A declaration can match
   with zero downstream consumers. Only verified inputs and the assembly
   replay can establish an assembled route. [Required destinations](release-review.md#required-destinations)

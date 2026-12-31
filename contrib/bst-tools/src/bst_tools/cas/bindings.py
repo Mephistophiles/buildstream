@@ -198,10 +198,14 @@ def load(stream, identity, check):
     return Observation(rows, unique, bindings)
 
 
+def validate_package(package):
+    if not isinstance(package, str) or package.count("/") != 1 or not all(_name(p) for p in package.split("/")):
+        raise ValueError("Expected PROJECT/NORMALIZED_NAME from the private capture")
+
+
 def variant_roots(stream, package, key, check):
     """Project only installed roots for one exact strong key after validating the whole capture."""
-    if not isinstance(package, str) or package.count("/") != 1 or not all(_name(p) for p in package.split("/")):
-        raise ValueError("Expected PROJECT/NORMALIZED_NAME from the inventory")
+    validate_package(package)
     aliases = load(stream, None, check).aliases.get(package, {})
     roots = set()
     for strong, files, _ in aliases.values():

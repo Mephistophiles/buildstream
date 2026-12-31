@@ -41,7 +41,7 @@ LAZY_SERVICES = {
     },
     "grep/cli.py": {"bst_tools.cas.cache.index_cache", "bst_tools.cas.cache.source_owners"},
     "tree/doctor.py": {"bst_tools.cas.config.cas_directory"},
-    "tree/release_binding.py": {"bst_tools.cas.bindings.variant_roots"},
+    "tree/release_binding.py": {"bst_tools.cas.observation.variant_roots"},
     "tree/cache_pressure.py": {"bst_tools.cas.turnover.pressure_evidence"},
     "tree/review_bindings.py": {"bst_tools.cas.index.digest_parts"},
 }

@@ -22,6 +22,7 @@ class CachedVariant:
     element: str
     key: str
     roots: frozenset[tuple[str, int] | None]
+    observation: dict | None = None
 
     def selector(self):
         return {"repository": self.repository, "element": self.element, "key": self.key}
@@ -62,6 +63,7 @@ class CachedVariant:
             scope.gap("missing-cas-element", self.element)
         return {
             **self.selector(),
+            **({"observation": self.observation} if self.observation else {}),
             "files_roots": len(roots),
             "candidates": candidates,
             "ambiguous": len(roots) > 1 or len(candidates) > 1,
@@ -72,6 +74,8 @@ class CachedVariant:
 def describe_variant(search):
     if variant := search.get("cas_variant"):
         yield f"CAS   {variant['repository']}   {variant['element']}   {variant['key']}"
+        if capture := variant.get("observation"):
+            yield f"Observation #{capture['sequence']}   {capture['scope']}   {capture['id']}"
         yield f"Observed files roots   {variant['files_roots']}   Declared candidates   {len(variant['candidates'])}"
         if variant["ambiguous"]:
             yield "Ambiguous CAS association. All matching output slots are retained."

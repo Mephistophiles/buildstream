@@ -53,6 +53,29 @@ def _delta(size):
     return ("+" if size > 0 else "-" if size < 0 else "") + _size(abs(size))
 
 
+def _binding_lines(change, *, full_keys=False):
+    for field, label in (
+        ("changed_keys", "Retained keys with changed trees"),
+        ("files_changed_keys", "Changed installed files"),
+        ("buildtree_changed_keys", "Changed build trees"),
+        ("buildtree_only_keys", "Build tree only"),
+        ("pairing_only_keys", "Changed files/build tree pairings only"),
+        ("same_output_keys", "New keys with identical installed output"),
+        ("added_refs", "Added refs"),
+        ("lost_refs", "Lost refs"),
+        ("rebound_refs", "Rebound refs"),
+    ):
+        if change[field]:
+            yield f"    {label}   {change[field]}"
+    examples = change.get("changed_key_examples", ())
+    prefixes = [key[:12] for key in examples]
+    if full_keys or len(set(prefixes)) < len(examples):
+        for key in examples:
+            yield f"    Changed key   {key}"
+    elif examples:
+        yield "    Changed key prefixes   " + ", ".join(prefixes)
+
+
 def _turnover(result):
     total = len(result["observations"])
     lines = [
@@ -72,13 +95,13 @@ def _turnover(result):
                 f"{label}   +{_size(d['added_bytes'])}   -{_size(d['lost_bytes'])}   "
                 f"retained {_size(d['retained_bytes'])}   keys +{d['added_keys']} -{d['lost_keys']} "
                 f"({d['returned_keys']} returns)   new sole {_size(d['new_sole_bytes'])} "
-                f"shared {_size(d['new_shared_bytes'])}"
+                f"shared {_size(d['new_shared_bytes'])}   changed keys {d['changed_keys']}"
             )
     lines += [
         f"Showing {len(result['rows'])} of {result['matched']} matches by {result['sort']}",
         (
             f"{'PRESENT':>10} {'KEYS':>7} {'INCOMING':>12} {'NEW':>12} {'NEW SOLE':>12} "
-            f"{'NEW SHARED':>12} {'ALREADY':>12} {'PEAK EXCL':>12} {'LOST KEYS':>10} {'RETURNS':>8}   PACKAGE"
+            f"{'NEW SHARED':>12} {'ALREADY':>12} {'PEAK EXCL':>12} {'LOST KEYS':>10} {'RETURNS':>8} {'CHANGED':>8}   PACKAGE"
         ),
     ]
     for row in result["rows"]:
@@ -87,11 +110,16 @@ def _turnover(result):
         amounts = " ".join(f"{_size(row[k]) if row[k] is not None else 'unknown':>12}" for k in fields)
         known = [d for d in row["deltas"] if d is not None]
         lost = row["lost_keys"] if known else "?"
+        changed = row["changed_keys"] if known else "?"
         returns = sum(d["returned_keys"] for d in known) if known else "?"
         lines.append(
             f"{present:>10} {row['distinct_keys']:>7} {amounts} {_size(row['peak_exclusive_bytes']):>12} "
-            f"{lost:>10} {returns:>8}   {safe(row['element'])}"
+            f"{lost:>10} {returns:>8} {changed:>8}   {safe(row['element'])}"
         )
+        for pair, change in zip(result["intervals"], row["deltas"]):
+            if change and (change["changed_keys"] or change["rebound_refs"] or change["same_output_keys"]):
+                lines.append(f"    #{pair['from_sequence']} -> #{pair['to_sequence']}")
+                lines.extend(_binding_lines(change, full_keys=True))
     if any(item["unkeyed_refs"] for item in result["observations"]):
         lines.append("Some refs have no strong key. Key counts include known strong keys only.")
     lines.append(
@@ -144,25 +172,7 @@ def render(query, result):
                     if change["exclusive_bytes_delta"]:
                         lines.append(f"    Exclusive bytes   {_delta(change['exclusive_bytes_delta'])}")
                     if comparison["bindings_available"]:
-                        for field, label in (
-                            ("changed_keys", "Retained keys with changed trees"),
-                            ("files_changed_keys", "Changed installed files"),
-                            ("buildtree_changed_keys", "Changed build trees"),
-                            ("buildtree_only_keys", "Build tree only"),
-                            ("pairing_only_keys", "Changed files/build tree pairings only"),
-                            ("same_output_keys", "New keys with identical installed output"),
-                            ("added_refs", "Added refs"),
-                            ("lost_refs", "Lost refs"),
-                            ("rebound_refs", "Rebound refs"),
-                        ):
-                            if change[field]:
-                                lines.append(f"    {label}   {change[field]}")
-                        examples = change["changed_key_examples"]
-                        prefixes = [key[:12] for key in examples]
-                        if len(set(prefixes)) < len(examples):
-                            lines.extend(f"    Changed key   {key}" for key in examples)
-                        elif examples:
-                            lines.append("    Changed key prefixes   " + ", ".join(prefixes))
+                        lines.extend(_binding_lines(change))
         if "observation" in result:
             capture = result["observation"]
             lines.append(f"Observation   {safe(capture['worker'])}   #{capture['sequence']}   {capture['id']}")
@@ -284,7 +294,7 @@ def parser():
     turnover = commands.add_parser("turnover", help="Rank packages offline from ordered --observation files")
     turnover.add_argument("observations", nargs="+", metavar="FILE", help="Complete observations, oldest first")
     turnover.add_argument("--pattern", default="*", help="Case-sensitive project/element glob")
-    turnover.add_argument("--sort", choices=("present", "keys", "incoming", "new", "exclusive"), default="incoming")
+    turnover.add_argument("--sort", choices=("present", "keys", "incoming", "new", "changed", "exclusive"), default="incoming")
     cli.output_options(turnover, default=argparse.SUPPRESS, help="Output format (default: text)")
     for command in (explore, turnover):
         count = command.add_mutually_exclusive_group()

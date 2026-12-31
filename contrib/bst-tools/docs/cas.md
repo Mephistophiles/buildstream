@@ -67,7 +67,7 @@ delta covers the entire scan.
 
 To find releases that declared one of those trees, use
 [`bst-sbom --cas-variant`](release-scope.md#follow-a-cached-variant)
-with the private inventory, the exact package and full strong key,
+with the private inventory or observation, the exact package and full strong key,
 and the publisher's repository and qualified element. Compare the
 same key against both captures to investigate a changed files root.
 
@@ -184,6 +184,7 @@ project, BuildStream, CAS or shared index.
 
 ```sh
 bst-cas turnover 01.jsonl 02.jsonl 03.jsonl --sort new --top 10
+bst-cas turnover 01.jsonl 02.jsonl 03.jsonl --sort changed --top 10
 bst-cas turnover 01.jsonl 02.jsonl 03.jsonl --sort incoming
 bst-cas turnover 01.jsonl 02.jsonl 03.jsonl --sort present --top 30
 bst-cas turnover 01.jsonl 02.jsonl 03.jsonl --pattern '*llvm*' --all --json
@@ -193,9 +194,32 @@ bst-cas turnover 01.jsonl 02.jsonl 03.jsonl --pattern '*llvm*' --all --json
 | --- | --- |
 | `incoming` (default) | Sum of distinct file bytes gained by this package across known transitions. The first capture supplies the baseline. |
 | `new` | Incoming file bytes absent from the previous observation across all packages. Ties use the package name. |
+| `changed` | Sum of retained strong keys with changed root pairs across adjacent observations. The same key can change more than once. |
 | `present` | Captures with a selected files or build tree divided by the number of supplied captures. |
 | `keys` | Distinct known strong keys seen for this package across all captures. Multiple aliases can share one key. |
 | `exclusive` | Largest number of file bytes owned only by this package in any one capture. |
+
+### Investigate a changed tree
+
+If `bin/tool` becomes executable while its bytes stay identical, the
+files-root Directory digest changes. For a retained key, `changed_keys`
+and `files_changed_keys` both increase by one even if `new_bytes` is zero.
+An alias reassigned to another key can raise `rebound_refs` alone.
+
+Read the [binding counters](#compare-before-and-after-a-build) in each
+package delta and in the whole interval. Global counts sum package
+changes before ranking or filtering. Only the package delta can contain
+`changed_key_examples`, up to three full retained keys. Unkeyed refs
+contribute to alias counts only for this comparison. Unselected tree
+kinds remain null. A gap has no delta.
+
+Pass either endpoint file and one of its full keys to the
+[release selector](release-scope.md#follow-a-cached-variant). Check
+`cas_variant.observation.id` against the matching `observations[].id`.
+This keeps a release query tied to the same scan even if the worker has
+since replaced a ref.
+
+### Interpret file arrivals
 
 For example, LLVM changing from a 3 GiB file A to a different 3 GiB
 file B and back to A has zero net growth and 6 GiB incoming. If another
@@ -258,7 +282,8 @@ accidental changes. Use observations from trusted workers.
 
 Replay streams 2–1,024 captures with limits of 16 KiB per record, 1 GiB
 per file and 8 GiB per series. Temporary SQLite space scales with the
-two adjacent file sets, distinct hashes, key history and package deltas.
+two adjacent file and ref sets, distinct hashes, key history and package deltas.
+The binding comparison groups at most 200,000 aliases per package per endpoint.
 One capture may expand to 20 million package/tree/file memberships before
 deduplication. Use `--top` or `--pattern` to keep displayed packages times
 intervals at or below 50,000. Invalid inputs fail with exit 2. A reported

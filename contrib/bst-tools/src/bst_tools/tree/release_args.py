@@ -49,8 +49,8 @@ def selectors(start):
     start.add_argument(
         "--cas-variant",
         nargs=5,
-        metavar=("INVENTORY", "PACKAGE", "KEY", "REPO", "ELEMENT"),
-        help="Match a private bst-cas inventory strong key and files roots to declared outputs",
+        metavar=("CAPTURE", "PACKAGE", "KEY", "REPO", "ELEMENT"),
+        help="Match a bst-cas observation or inventory by strong key and installed files root",
     )
     start.add_argument("--from-release", metavar="ID", help="Select all outputs in one bundle")
     start.add_argument("--output", metavar="ID:OUTPUT", help="Select a scoped output")

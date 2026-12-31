@@ -286,3 +286,73 @@ def test_new_arrivals_rank_before_larger_existing_transfers(cas, capture, capsys
     assert filtered["rows"] == [shared] and filtered["intervals"] == report["intervals"]
     assert cli.main(args) == 0
     assert "NEW SHARED" in capsys.readouterr().out
+
+
+def test_changed_key_without_file_turnover_and_filtered_ranking(cas, capture, capsys):
+    data = cas.put(b"identical")
+    before = cas.tree([("old", data, False)])
+    after = cas.tree([("new", data, True)])
+    for name in ("p/large", "p/small"):
+        ref(cas, name + "/stable", "a", before)
+    a = capture(1)
+    ref(cas, "p/small/stable", "a", after)
+    b = capture(2)
+    args = ["turnover", str(a), str(b), "--sort", "changed", "--top", "1"]
+    assert cli.main([*args, "--json"]) == 0
+    report = json.loads(capsys.readouterr().out)
+    Draft202012Validator(api.report_schema("bst-cas", mode="turnover")).validate(report)
+    (row,) = report["rows"]
+    assert row["element"] == "p/small" and row["changed_keys"] == 1
+    (delta,) = row["deltas"]
+    assert delta["changed_key_examples"] == ["a" * 64]
+    assert delta["files_changed_keys"] == delta["changed_keys"] == delta["rebound_refs"] == 1
+    assert delta["added_keys"] == delta["lost_keys"] == delta["new_bytes"] == delta["lost_bytes"] == 0
+    assert delta["retained_bytes"] == len(b"identical")
+    assert report["intervals"][0]["delta"]["changed_keys"] == 1
+    assert "changed_key_examples" not in report["intervals"][0]["delta"]
+    assert turnover([a, b], pattern="p/large")["intervals"] == report["intervals"]
+    assert cli.main(args) == 0
+    assert "Changed key   " + "a" * 64 in capsys.readouterr().out
+    gap = turnover([a, capture(3)], sort="changed")
+    assert all(r["changed_keys"] is None and r["deltas"] == [None] for r in gap["rows"])
+
+
+@pytest.mark.parametrize("scope", ["all", "files", "buildtree"])
+def test_observation_binding_counts_match_inventory(cas, scan, capture, tmp_path, scope):
+    a, b = [cas.tree([("bin", cas.put(blob), False)]) for blob in (b"aa", b"bb")]
+    ref(cas, "p/multi/one", "a", a, a)
+    ref(cas, "p/multi/two", "a", b, b)
+    ref(cas, "p/only/build", "b", a, a)
+    ref(cas, "p/twin/one", "c", a, a)
+    ref(cas, "p/anon/unknown", "", a, a)
+    opts = ["--scope", scope]
+    baseline = tmp_path / "inventory.jsonl"
+    scan(*opts, "--inventory", str(baseline))
+    first = capture(1, *opts)
+    ref(cas, "p/multi/one", "a", a, b)
+    ref(cas, "p/multi/two", "a", b, a)
+    ref(cas, "p/only/build", "b", a, b)
+    ref(cas, "p/twin/two", "d", a, a)
+    ref(cas, "p/anon/unknown", "", b, b)
+    second = capture(2, *opts)
+    result = turnover([first, second])
+    rows = {r["element"]: r["deltas"][0] for r in result["rows"]}
+    assert rows["p/anon"]["changed_keys"] == 0 and rows["p/anon"]["rebound_refs"] == 1
+    assert rows["p/only"]["buildtree_only_keys"] == (1 if scope == "all" else None)
+    assert rows["p/multi"]["pairing_only_keys"] == (1 if scope == "all" else None)
+    assert rows["p/twin"]["same_output_keys"] == (None if scope == "buildtree" else 1)
+    for expected in scan(*opts, "--compare", str(baseline))["comparison"]["changes"]:
+        delta = rows[expected["element"]]
+        for field in (
+            "changed_keys",
+            "files_changed_keys",
+            "buildtree_changed_keys",
+            "buildtree_only_keys",
+            "pairing_only_keys",
+            "same_output_keys",
+            "rebound_refs",
+            "added_keys",
+            "lost_keys",
+        ):
+            assert delta[field] == expected[field]
+        assert delta.get("changed_key_examples", []) == expected["changed_key_examples"]

@@ -119,20 +119,22 @@ compression, quota enforcement and events between samples remain unknown.
 
 ### A42. A recorded key-to-tree change disappears from turnover
 
-**Reproduced · [P66](roadmap.md#p66).** Two sealed observations from
+**Addressed · [P66](roadmap.md#p66).** Two sealed observations from
 `capture` in the same fixture used one alias, one strong key and two
 different files roots with identical file membership (`ab` then `ba`).
 Turnover showed 20 bytes retained, one distinct key and no file, ref
 or key arrivals or losses. The root change was invisible. Real examples
 can include renamed files or changed executable bits.
 
-[Observation v1](src/bst_tools/cas/observation.py) already records selected
-root pairs. The turnover projection discards those pairs after computing
-file facts. The [release selector](src/bst_tools/tree/release_binding.py)
-rejected the same capture because it accepts only [inventory v1](src/bst_tools/cas/bindings.py).
-`explore` makes those exports mutually exclusive. A second scan may observe
-a different cache. Derive both answers from one validated capture and
-retain its identity through the private review workflow.
+P66 keeps adjacent ref sets in temporary SQLite and reuses the
+[inventory comparison](src/bst_tools/cas/bindings.py) per package.
+[Turnover](docs/cas.md#investigate-a-changed-tree) now ranks these
+changes independently of file arrivals. The [release selector](src/bst_tools/tree/release_binding.py)
+reads either private format through one [CAS service](src/bst_tools/cas/observation.py).
+It validates the entire capture before opening the release index and
+retains the observation ID in private review evidence. The
+[three-repository test](tests/tree/test_release_variant.py) checks the
+same capture against direct, cold-index and warm-index results.
 
 <a id="a43"></a>
 

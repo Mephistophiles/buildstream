@@ -11,7 +11,7 @@
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
 #
-"""Read the private inventory once before opening a release index."""
+"""Read the private capture once before opening a release index."""
 
 from .nested_tar import Stop
 from .release import _open
@@ -23,10 +23,10 @@ from .release_variant import CachedVariant
 def bind_variant(args, timeout):
     if args is None:
         return None
-    from bst_tools.cas.bindings import variant_roots
+    from bst_tools.cas.observation import variant_roots
 
     if not isinstance(args, (list, tuple)) or len(args) != 5:
-        raise ValueError("Expected inventory, package, strong key, repository and qualified element")
+        raise ValueError("Expected capture, package, strong key, repository and qualified element")
     path, package, key, repository, element = args
     sha(key)
     relative(repository, "repository")
@@ -34,7 +34,7 @@ def bind_variant(args, timeout):
     limits = search_limits(timeout=timeout)
     try:
         with _open(path) as stream:
-            roots = variant_roots(stream, package, key, limits.check)
+            roots, identity = variant_roots(stream, package, key, limits.check)
     except Stop as exc:
-        raise ValueError("CAS inventory time limit exceeded") from exc
-    return CachedVariant(repository, element, key, roots)
+        raise ValueError("CAS capture time limit exceeded") from exc
+    return CachedVariant(repository, element, key, roots, identity)
