@@ -421,7 +421,27 @@ For commands with `--check`, omit the flag for an informational report.
   availability is a fraction from 0 to 1, or null without eligible entries.
   A prefix match and a full key match carry different evidence.
 - Sizes are bytes. `known_file_bytes` can be zero when `file_bytes` is
-  unknown. Require `coverage.complete` for a size budget.
+  unknown. `read_sizes` requires complete runtime coverage, matching
+  known counts, consistent totals and distinct elements. Its values
+  remain `(kind, key, file_bytes)`. Pass the original mappings to `lint`
+  to preserve the evidence. Plain mappings are treated as legacy data.
+- `bst-du` v1 adds `elements[].measurement`. The row key is the graph
+  claim. Sources `checkout`, `cas` and `export` carry the observed
+  `element` and `key`. CAS also records the files `tree` digest.
+  `archive` has a caller-supplied owner. `skipped` and `missing`
+  distinguish non-artifact kinds from incomplete measurements.
+  Reports without `measurement` are legacy v1.
+- The [offline manifest](README.md#offline-size-evidence) is a separate
+  JSON document with `format_version: 1`, `query: "size-export"` and
+  an `artifacts` array. Each entry has the qualified `element`, full
+  `key`, numeric sibling filename `archive` (e.g. `000000.tar`), lowercase
+  `sha256` and positive tar byte length `size`. A verified `export`
+  measurement retains those fields.
+- `bst-lint` size metrics add `size_evidence.required` and `before` and
+  `after` counts by source. Only `checkout`, `cas` and `export` with
+  matching full keys satisfy `require-bound`. `skipped` is exempt.
+  `legacy` and `unbound_*` are usable with the default policy.
+  Invalid reports raise `ValueError` independently of `fail_on`.
 - A null key cannot establish a key change. Simulation reports have no
   observed key evidence. A null YAML origin means the location is unknown.
   Missing paths use null for a singular path and an empty array for a list.

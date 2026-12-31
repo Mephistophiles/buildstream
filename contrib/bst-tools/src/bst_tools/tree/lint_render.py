@@ -58,6 +58,13 @@ def render(report, limit=None):
             f"{status} [{item['id']}] {item['target']}{subject} ({item['type']}) "
             f"{item['before']} -> {item['after']} {item['unit']} ({item['delta']:+}, allowed +{budget})"
         )
+        if "size_evidence" in item:
+            evidence = item["size_evidence"]
+            evidence_counts = [
+                ", ".join(f"{name}={n}" for name, n in sorted(evidence[side].items())) for side in ("before", "after")
+            ]
+            policy = "binding required" if evidence["required"] else "binding optional"
+            lines.append(f"  Size evidence ({policy})   {evidence_counts[0]} -> {evidence_counts[1]}")
         if item.get("added"):
             added = item["added"]
             more = f" (+{len(added) - limit} more)" if len(added) > limit else ""

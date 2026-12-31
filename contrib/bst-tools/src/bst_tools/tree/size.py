@@ -27,6 +27,8 @@ from bst_tools.core.runtime import resolve_bst
 from .adapter import capture
 from .cli_common import command, project_arguments
 from .model import Graph, read_snapshot
+from .size_evidence import SKIPPED
+from .size_export import exporting, read_export, verified_inputs
 from .traversal import reachable, steps
 
 
@@ -42,6 +44,8 @@ def configure_parser(p):
         metavar=("ELEMENT", "TAR"),
         help="Offline archive; repeatable, optionally mapped through --snapshot",
     )
+    p.add_argument("--export-dir", metavar="DIR", help="Save live checkout tars and manifest.json in a new directory")
+    p.add_argument("--export-manifest", metavar="FILE", help="Verify a trusted export and sibling tars against --snapshot")
     p.add_argument("--snapshot", help="Graph for offline archive inputs; no live project arguments allowed")
     p.add_argument(
         "--check-max",
@@ -162,7 +166,7 @@ def _chain_metrics(adjacency, states, starts, metrics):
 
 
 def size_report(graph, manifests, errors=()):
-    skipped = {n for n, v in graph.nodes.items() if v["kind"] in ("stack", "junction")}
+    skipped = {n for n, v in graph.nodes.items() if v["kind"] in SKIPPED}
 
     def metrics(names):
         values = _Metrics(manifests, skipped)
@@ -251,11 +255,13 @@ def render_size(report):
     return "\n".join(lines)
 
 
-def _run_size(args, cas):
+def _run_size(args, cas, destination):
+    if args.export_manifest is not None and (not args.export_manifest or not args.snapshot or args.archive):
+        raise ValueError("--export-manifest requires --snapshot without --archive")
     if args.archive and (args.targets or args.directory or args.option):
         raise ValueError("--archive cannot be combined with live project arguments")
-    if args.snapshot and (not args.archive or args.targets or args.directory or args.option):
-        raise ValueError("--snapshot requires offline --archive inputs only")
+    if args.snapshot and (not (args.archive or args.export_manifest) or args.targets or args.directory or args.option):
+        raise ValueError("--snapshot requires offline --archive or --export-manifest inputs only")
     archives = artifacts.archive_inputs(args.archive)
     runner = CliRunner(args.timeout, args.output_limit)
     cancelled = threading.Event()
@@ -284,19 +290,45 @@ def _run_size(args, cas):
         errors = []
         keys = {
             name: node["key"] for name, node in graph.nodes.items()
-            if node["kind"] not in ("stack", "junction") and (not archives or name in archives)
+            if node["kind"] not in SKIPPED and (not archives or name in archives)
         }
-        export = not archives and cas is None
-        for result in artifacts.read_many(
-            keys, project=project, index=cas, archives=archives or None, export=export,
-            runner=runner.runner if export else None, timeout=args.timeout, limit=args.output_limit, cancelled=cancelled,
-        ):
+        checkout = not args.snapshot and not archives and cas is None
+        if args.export_manifest:
+            measurements = read_export(args.export_manifest, keys)
+            results = verified_inputs(args.export_manifest, measurements, cancelled)
+        else:
+            measurements = {}
+            results = artifacts.read_many(
+                keys, project=project, index=cas, archives=archives or None, export=checkout,
+                runner=runner.runner if checkout else None, timeout=args.timeout, limit=args.output_limit, cancelled=cancelled,
+            )
+        for result in results:
+            name = result.name
             if result.error is not None:
-                errors.append({"element": result.name, "message": result.error})
-            else:
-                manifests[result.name] = result.artifact.entries
+                errors.append({"element": name, "message": result.error})
+                continue
+            artifact = result.artifact
+            if destination is not None:
+                destination.add(artifact, name, keys[name])
+            provider = artifact.provider
+            if provider.source != "archive":
+                record = {"source": provider.source, "element": provider.element, "key": provider.key}
+                if provider.tree:
+                    record["tree"] = provider.tree
+                measurements[name] = record
+            elif not args.export_manifest:
+                measurements[name] = {"source": "archive"}
+            manifests[name] = artifact.entries
         report = size_report(graph, manifests, errors)
-        report["coverage"]["may_fetch"] = export
+        for row in report["elements"]:
+            name = row["element"]
+            if name in manifests:
+                row["measurement"] = measurements[name]
+            else:
+                row["measurement"] = {"source": "skipped" if row["kind"] in SKIPPED else "missing"}
+        report["coverage"]["may_fetch"] = checkout
+        if destination is not None and report["coverage"]["complete"]:
+            destination.publish()
         if cas is not None:
             report["coverage"]["cas_index"] = cas.stats()
         print(
@@ -313,8 +345,11 @@ def _run_size(args, cas):
 
 
 def run_size(args):
-    with artifacts.cas_context(args, offline=bool(args.archive)) as cas:
-        return _run_size(args, cas)
+    offline = bool(args.archive or args.export_manifest is not None)
+    if args.export_dir is not None and (offline or args.snapshot or artifacts.cas_options(args)):
+        raise ValueError("--export-dir requires live checkout without CAS or offline inputs")
+    with artifacts.cas_context(args, offline=offline) as cas, exporting(args.export_dir) as destination:
+        return _run_size(args, cas, destination)
 
 
 def main(argv=None):

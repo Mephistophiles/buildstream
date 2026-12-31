@@ -9,15 +9,15 @@ worker with Yama `ptrace_scope=2`. It can be verified independently.
 
 ## Priorities after the P63 audit
 
-**Next is [P64](#p64).** Prevent a stale archive or contradictory size
-report from silently clearing a CI growth budget. Then use one series
-of private CAS observations to rank new content and follow specific
-variants into release outputs. All interfaces below are proposed.
+**Next is [P65](#p65).** Rank new content across CAS observations
+and follow specific variants into release outputs. [P64](#p64) added
+optional [bound size budgets](README.md#growth-budgets) and checks saved
+reports before applying thresholds. Interfaces for P65–P73 are proposed.
 
 | Phase | Deliverable | Builds on | Status |
 | --- | --- | --- | --- |
-| [P64](#p64) | Check size evidence before enforcing budgets | P63 | Next |
-| [P65](#p65) | Rank newly observed CAS bytes and later rebuilds | P58, P59 | Planned |
+| [P64](#p64) | Check size evidence before enforcing budgets | P63 | Complete |
+| [P65](#p65) | Rank newly observed CAS bytes and later rebuilds | P58, P59 | Next |
 | [P66](#p66) | Follow key and tree changes from one capture into releases | P56, P58, P60 | Planned |
 | [P67](#p67) | Keep live artifact listings and previews consistent | P22 | Planned |
 | [P68](#p68) | Validate saved forecasts independently of scheduler agreement | P50, P54 | Planned |
@@ -37,19 +37,19 @@ must pass its exit test without a production cache or network connection.
 
 ## P64 — Check size measurements at the CI boundary
 
-[Finding A40](ARCHITECTURE.md#a40) · [Size report](src/bst_tools/tree/size.py) · [Lint reader](src/bst_tools/tree/lint_metrics.py)
+[Finding A40](ARCHITECTURE.md#a40) · [Size report](src/bst_tools/tree/size.py) · [Lint reader](src/bst_tools/tree/size_evidence.py)
 
-- [ ] Preserve the measurement source for every selected element.
+- [x] Preserve the measurement source for every selected element.
   Distinguish keys asserted by the caller from keys observed during
   checkout or CAS resolution. For offline CI, support a trusted export
   record linking the qualified element, full key and archive digest.
   A digest computed only at import cannot establish the original key.
-- [ ] Make the evidence level visible in lint. Offer an explicit policy
+- [x] Make the evidence level visible in lint. Offer an explicit policy
   requiring bound measurements. Keep existing archive workflows usable
   and document the separate meaning of `--strict-context`. Reject
   contradictory coverage, missing counts and incompatible known totals
   before applying thresholds, even under `--fail-on never`.
-- [ ] Recompute runtime membership from the selected snapshot. Keep
+- [x] Recompute runtime membership from the selected snapshot. Keep
   per-path logical bytes, content deduplication and skipped kinds distinct.
 
 **Exit test.** Measure 5 and 20 bytes, then supply the old archive for

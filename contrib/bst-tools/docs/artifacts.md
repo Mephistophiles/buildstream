@@ -5,7 +5,7 @@ operation makes that result incomplete. No reader falls back to checkout.
 
 | Command | Current local CAS | Saved tar, no project | Live access that may fetch |
 | --- | --- | --- | --- |
-| `bst-du` | `--cas TARGET` | `--archive OWNER TAR` | `TARGET` |
+| `bst-du` | `--cas TARGET` | `--archive OWNER TAR` or [`--snapshot GRAPH --export-manifest FILE`](../README.md#offline-size-evidence) | `TARGET` or `TARGET --export-dir DIR` |
 | `bst-elf` | `--cas TARGET` | `--archive OWNER TAR` | `TARGET` for selected cached artifacts |
 | `bst-blame` | `--cas PATH TARGET` | `--archive OWNER TAR PATH` | `--compare-content` or `--diff` for overlapping files |
 | `bst-grep` | `--in artifacts PATTERN TARGET` | `--archive OWNER TAR PATTERN` | `--checkout PATTERN TARGET` |

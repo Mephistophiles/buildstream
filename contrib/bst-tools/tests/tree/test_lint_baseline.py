@@ -220,7 +220,10 @@ def test_new_runtime_member_even_at_constant_size_and_strict_zero_budget(tmp_pat
     assert not check(old, rules, baseline=old)["failed"]
 
 
-@pytest.mark.parametrize("damage", ["incomplete", "wrong-scope", "key", "missing", "duplicate", "size"])
+@pytest.mark.parametrize("damage", [
+    "incomplete", "wrong-scope", "key", "missing", "duplicate", "size", "zero", "errors", "missing-name",
+    "skipped", "count", "unique", "paths", "total", "exclusive", "root", "closure",
+])
 def test_incomplete_or_stale_size_reports_cannot_pass(tmp_path, capsys, damage):
     args = examples(tmp_path)
     path = tmp_path / "new.du"
@@ -235,6 +238,28 @@ def test_incomplete_or_stale_size_reports_cannot_pass(tmp_path, capsys, damage):
         data["elements"].pop()
     if damage == "duplicate":
         data["elements"].append(data["elements"][0])
+    if damage == "zero":
+        data["elements"][0]["own"]["file_bytes"] = 0
+    if damage == "errors":
+        data["coverage"]["errors"] = [{"message": "checkout failed"}]
+    if damage == "missing-name":
+        data["coverage"]["missing"] = ["lib"]
+    if damage == "skipped":
+        data["coverage"]["skipped"] = ["app"]
+    if damage == "count":
+        del data["elements"][0]["own"]["known_file_bytes"]
+    if damage == "unique":
+        data["total"]["known_content_unique_bytes"] = 0
+    if damage == "paths":
+        data["total"]["regular_file_paths"] += 1
+    if damage == "total":
+        data["total"].update(file_bytes=200, known_file_bytes=200)
+    if damage == "exclusive":
+        data["roots"][0]["exclusive"]["missing"] = ["lib"]
+    if damage == "root":
+        data["roots"].append(data["roots"][0])
+    if damage == "closure":
+        data["elements"][0]["closure"]["known_file_bytes"] = 0
     if damage == "size":
         data["elements"][0]["own"]["file_bytes"] = False
     path.write_text(json.dumps(data))

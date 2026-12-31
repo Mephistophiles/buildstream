@@ -31,6 +31,7 @@ rules:
   # - id: image-bytes
   #   type: size-growth
   #   max-percent: 5
+  #   require-bound: true
 
   # Enable with --build-history timings.json
   # - id: critical-path

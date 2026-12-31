@@ -14,26 +14,30 @@
 """Per-target growth budgets for pairs of BuildStream graphs."""
 
 import math
+from collections import Counter
 from decimal import Decimal
 from fnmatch import fnmatchcase
-
-from bst_tools.core.json_input import read_json
 
 from .context import key_evidence
 from .costs import Work, ordered_graph, rebuild_costs
 from .plan import plan
+from .size_evidence import BOUND, SKIPPED, read_sizes
 from .traversal import reachable
+
+__all__ = ["METRICS", "compare_metrics", "read_sizes", "validate_budget"]
 
 _LIMITS = {"max-increase", "max-percent"}
 METRICS = {
     "runtime-growth": _LIMITS,
-    "size-growth": _LIMITS,
+    "size-growth": _LIMITS | {"require-bound"},
     "critical-path-growth": _LIMITS,
     "rebuild-growth": _LIMITS | {"match", "exclude"},
 }
 
 
 def validate_budget(rule):
+    if type(rule.get("require-bound", False)) is not bool:
+        raise ValueError(f"{rule['id']}: require-bound must be a boolean")
     limits = rule.keys() & _LIMITS
     if len(limits) != 1:
         raise ValueError(f"{rule['id']}: specify exactly one of max-increase or max-percent")
@@ -46,54 +50,32 @@ def validate_budget(rule):
         raise ValueError(f"{rule['id']}: match is required")
 
 
-def read_sizes(path):
-    """Only accept complete runtime reports with per-artifact identities."""
-    data = read_json(path)
-    if (
-        not isinstance(data, dict)
-        or type(data.get("format_version")) is not int
-        or data["format_version"] != 1
-        or data.get("query") != "size"
-        or data.get("scope") != "run"
-        or not isinstance(data.get("coverage"), dict)
-        or data["coverage"].get("complete") is not True
-        or not isinstance(data.get("elements"), list)
-    ):
-        raise ValueError(f"{path}: expected a complete bst-du --scope run JSON report")
-    sizes = {}
-    for row in data["elements"]:
-        if not isinstance(row, dict) or not isinstance(row.get("own"), dict) or "file_bytes" not in row["own"]:
-            raise ValueError(f"{path}: invalid bst-du element")
-        name, size = row.get("element"), row["own"].get("file_bytes")
-        if (
-            not isinstance(name, str)
-            or not name
-            or name in sizes
-            or type(size) is not int
-            or size < 0
-            or "key" not in row
-            or not isinstance(row.get("kind"), str)
-        ):
-            raise ValueError(f"{path}: invalid or duplicate element, regenerate the bst-du report")
-        sizes[name] = (row["kind"], row["key"], size)
-    return sizes
-
-
-def _bytes(graph, names, report, strict_context):
-    # Recompute membership per selected root, counting shared artifacts once.
+def _bytes(graph, root, names, report, strict_context):
+    # Runtime membership always comes from this snapshot. Saved closures
+    # can expose inconsistencies, but never determine the budget.
+    sources = Counter()
+    unbound = None
     total = 0
     for name in sorted(names):
         node = graph.nodes[name]
         if name not in report or report[name][:2] != (node["kind"], node["key"]):
             raise ValueError(f"Missing or mismatched bst-du measurement for {name}")
-        if (
-            strict_context
-            and node["kind"] not in ("stack", "junction")
-            and key_evidence(node["key"], report[name][1]) != "full"
-        ):
+        if node["kind"] in SKIPPED:
+            sources["skipped"] += 1
+            continue
+        if strict_context and key_evidence(node["key"], report[name][1]) != "full":
             raise ValueError(f"Unknown artifact identity for {name}. A full key is required with --strict-context")
+        original, source = getattr(report, "sources", {}).get(name, (report[name], "legacy"))
+        if original != report[name]:
+            raise ValueError(f"Changed bst-du measurement for {name}")
+        sources[source] += 1
+        if source not in BOUND and unbound is None:
+            unbound = name
         total += report[name][2]
-    return total
+    closure = getattr(report, "closures", {}).get(root)
+    if closure is not None and closure.logical != total:
+        raise ValueError(f"Inconsistent bst-du runtime closure for {root}")
+    return total, dict(sources), unbound
 
 
 def _critical_path(graph, root, history):
@@ -171,9 +153,18 @@ def compare_metrics(old, new, rules, applied, history, sizes, *, strict_context=
                     raise ValueError("size-growth requires --baseline-size and --size")
                 if totals is None:
                     totals = [
-                        _bytes(g, names, report, strict_context) for g, names, report in zip(graphs, runtime, sizes)
+                        _bytes(g, root, names, report, strict_context)
+                        for g, names, report in zip(graphs, runtime, sizes)
                     ]
-                rows.append(_row(rule, root, *totals, "bytes"))
+                evidence = {"required": rule.get("require-bound", False)}
+                for side, (_, sources, unbound) in zip(("before", "after"), totals):
+                    if evidence["required"] and unbound is not None:
+                        raise ValueError(
+                            f"{rule['id']}: require-bound rejected {side} bst-du measurement for "
+                            f"{unbound}. Use live checkout, local CAS or a verified export"
+                        )
+                    evidence[side] = sources
+                rows.append(_row(rule, root, totals[0][0], totals[1][0], "bytes", size_evidence=evidence))
             elif kind == "critical-path-growth":
                 if critical is None:
                     critical = [_critical_path(g, root, history) for g in graphs]

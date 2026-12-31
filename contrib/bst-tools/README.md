@@ -940,6 +940,33 @@ the caller supplies the artifact-to-element association. Missing targets,
 incomplete reports, mismatched keys, blocked cold plans and missing timings
 exit **2**, even with `--fail-on never`.
 
+For a CI gate, add `require-bound: true` to the `size-growth` rule.
+
+```yaml
+version: 1
+rules:
+  - id: image-bytes
+    type: size-growth
+    max-increase: 0
+    require-bound: true
+```
+
+This requires a matching full key for each measured runtime element
+on both sides. Use live checkout, `bst-du --cas` or a
+[verified offline export](#offline-size-evidence). Lint prints counts by
+source for each side and includes them in `metrics[].size_evidence`.
+A stack or junction contributes zero own bytes. Its runtime dependencies
+still need evidence.
+
+`--strict-context` checks snapshot compatibility and requires full
+artifact keys for size comparisons. A plain `--archive` input inherits
+the snapshot key, so a stale tar can still pass that check. With the
+default `require-bound: false`, lint accepts these measurements
+(`unbound_archive`) and complete older v1 reports (`legacy`). With the
+rule enabled, either source exits **2** even with `--fail-on never`.
+For a zero-byte allowance and default error handling, 5 to 20 bytes
+exits **1** and 5 to 5 exits **0**.
+
 ## Interactive change analysis
 
 Capture resolved inputs **before and after** the change:
@@ -1344,6 +1371,38 @@ persistent index instead of exporting tar files (see below).
 scope. Offline archives can be independent roots, or associated with exact element
 names in a saved graph. Missing archives/failed exports are explicitly incomplete;
 unknown totals are null, with separate `known_file_bytes` partial counts.
+
+### Offline size evidence
+
+Run the first two commands on the trusted build worker for each revision.
+Choose a fresh directory each time. The last command can run on a machine
+with only the base wheel, the saved graph and the export directory.
+
+```sh
+bst-snapshot image.bst -o before.json
+bst-du image.bst --export-dir before-export --json > before.live.json
+
+bst-du --snapshot before.json --export-manifest before-export/manifest.json --json > before.du.json
+```
+
+Live checkout checks the key around each export. `--export-dir` saves
+numbered tar files and publishes `manifest.json` only after complete
+coverage. It requires live checkout. Unset `BST_CAS_DIRECTORY` first
+if it selects CAS by default. For direct CI comparisons, the live JSON
+already carries the checkout evidence.
+
+Offline import requires the same targets and scope. It checks the exact
+set of measured elements, their full keys and the size and SHA-256 of
+each tar. It scans one verified private copy at a time. Allow temporary
+space for the largest tar. Use `--archive` separately for archives
+without a trusted manifest.
+
+Keep the snapshot, manifest and reports in trusted CI storage. The digest
+detects a swapped archive against a trusted record. These files are
+unsigned and anyone who can rewrite the manifest or the lint inputs can
+fabricate matching evidence.
+
+### Reading the size totals
 
 Each element reports its own logical regular/hardlink file bytes and the closure
 inside the selected visible graph. Shared dependency elements are counted once

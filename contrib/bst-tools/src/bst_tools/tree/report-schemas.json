@@ -916,6 +916,11 @@
         "explanation": {"$ref": "#/$defs/bst-key-explain-v1"}
       }
     },
+    "sizeSources": {
+      "type": "object",
+      "propertyNames": {"enum": ["legacy", "skipped", "checkout", "cas", "export", "unbound_archive", "unbound_checkout", "unbound_cas"]},
+      "additionalProperties": {"type": "integer", "minimum": 1}
+    },
     "growthMetric": {
       "type": "object",
       "required": [
@@ -944,6 +949,15 @@
         "delta": {"type": "number"},
         "relative": {"type": "boolean"},
         "limit": {"type": "number"},
+        "size_evidence": {
+          "type": "object",
+          "required": ["required", "before", "after"],
+          "properties": {
+            "required": {"type": "boolean"},
+            "before": {"$ref": "#/$defs/sizeSources"},
+            "after": {"$ref": "#/$defs/sizeSources"}
+          }
+        },
         "exceeded": {"type": "boolean"}
       }
     },
@@ -2839,6 +2853,25 @@
       }
     },
     "bst-optimize-v1": {"oneOf": [{"$ref": "#/$defs/optimize"}, {"$ref": "#/$defs/optimizeSeries"}]},
+    "sizeMeasurement": {
+      "type": "object",
+      "required": ["source"],
+      "properties": {
+        "source": {"enum": ["archive", "checkout", "cas", "export", "skipped", "missing"]},
+        "element": {"$ref": "#/$defs/elementName"},
+        "key": {"type": ["string", "null"]},
+        "tree": {"type": "string"},
+        "archive": {"type": "string", "pattern": "^[0-9]+[.]tar$"},
+        "sha256": {"$ref": "#/$defs/sha256"},
+        "size": {"type": "integer", "minimum": 1}
+      },
+      "oneOf": [
+        {"properties": {"source": {"enum": ["archive", "skipped", "missing"]}}, "maxProperties": 1},
+        {"properties": {"source": {"const": "checkout"}}, "required": ["element", "key"]},
+        {"properties": {"source": {"const": "cas"}, "tree": {"pattern": "^[0-9a-f]{64}/(0|[1-9][0-9]*)$"}}, "required": ["element", "key", "tree"]},
+        {"properties": {"source": {"const": "export"}, "key": {"$ref": "#/$defs/sha256"}}, "required": ["element", "key", "archive", "sha256", "size"]}
+      ]
+    },
     "sizeMetrics": {
       "type": "object",
       "required": [
@@ -2887,6 +2920,7 @@
               "element": {"$ref": "#/$defs/elementName"},
               "kind": {"type": "string"},
               "key": {"type": ["string", "null"]},
+              "measurement": {"$ref": "#/$defs/sizeMeasurement"},
               "own": {"$ref": "#/$defs/sizeMetrics"},
               "closure": {"$ref": "#/$defs/sizeMetrics"}
             }

@@ -70,7 +70,7 @@ The Yama control was unavailable here. [P45](roadmap.md#p45) remains open.
 
 ### A40. A snapshot key can accompany the wrong size measurement
 
-**Reproduced · [P64](roadmap.md#p64).** Two strict snapshots of `app.bst`
+**Addressed · [P64](roadmap.md#p64).** Two strict snapshots of `app.bst`
 shared project, options, engine and plugin context. Full keys differed.
 With a five-byte file before and a twenty-byte file after, a zero-growth
 `bst-lint --strict-context` rule exited 1. Reusing the first tar by mistake
@@ -80,13 +80,20 @@ was needed. [Archive ownership is supplied by the caller](README.md#artifact-and
 [Size rows](src/bst_tools/tree/size.py) take the graph key. An archive
 scan alone cannot establish which build produced the measured files.
 
-There is also a separate validation gap. In the [baseline fixture](tests/tree/test_lint_baseline.py)
+The audit also found a separate validation gap. In the [baseline fixture](tests/tree/test_lint_baseline.py)
 `examples`, the total grew from 100 to 112 bytes. Changing just the first
 row's `own.file_bytes` from 50 to zero made the same one-byte growth
 budget pass at 62 bytes. The known count and total still contradicted it.
 [read_sizes](src/bst_tools/tree/lint_metrics.py) also accepted nonempty
 coverage errors and missing names alongside `complete=true`. Internal
 consistency checks and independent evidence of origin solve different problems.
+
+P64 adds [measurement validation](src/bst_tools/tree/size_evidence.py)
+and [offline exports](src/bst_tools/tree/size_export.py). Consistency
+checks apply to every imported runtime report. To reject unbound archives
+enable [`require-bound`](README.md#growth-budgets). Trust the producer of
+the manifest and reports. The [regression tests](tests/tree/test_size_evidence.py)
+exercise a swapped tar with the same archive length and a different digest.
 
 <a id="a41"></a>
 

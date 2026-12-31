@@ -133,13 +133,13 @@ def test_elf_analysis_reuses_digest_cache_without_checkout(cas, database, projec
     assert second["coverage"]["cas_index"]["analysis_hits"] == 1
 
 
-def test_size_uses_digests_and_shared_tree_once(cas, database, project, monkeypatch, capsys, stub_bst):
-    from bst_tools.tree import size
+def test_size_uses_digests_and_shared_tree_once(tmp_path, cas, database, project, monkeypatch, capsys, stub_bst):
+    from bst_tools.tree import api, size
     from bst_tools.tree.model import Graph
 
     graph = Graph(
         ["one.bst", "two.bst"],
-        {n: {"kind": "import", "key": "key-" + n, "source_info": None, "workspace": False} for n in project.roots},
+        {n: {"kind": "import", "key": "a" * 64, "source_info": None, "workspace": False} for n in project.roots},
         {},
         {},
     )
@@ -156,6 +156,7 @@ def test_size_uses_digests_and_shared_tree_once(cas, database, project, monkeypa
             records = project().report(names, ("name", "full-key", "artifact-cas-digest"))
             output = ""
             for record in records:
+                record["full-key"] = graph.nodes[record["name"]]["key"]
                 row = template
                 for field, value in record.items():
                     row = row.replace("%{" + field + "}", value)
@@ -183,6 +184,14 @@ def test_size_uses_digests_and_shared_tree_once(cas, database, project, monkeypa
     assert report["coverage"]["cas_index"]["trees"] == 1
     assert report["coverage"]["cas_index"]["shared_tree_reuses"] == 1
     assert [r["exclusive"]["file_bytes"] for r in report["roots"]] == [20, 20]
+
+    path = tmp_path / "cas.du"
+    path.write_text(json.dumps(report))
+    sizes = api.read_sizes(path)
+    rules = [{"type": "size-growth", "id": "bytes", "severity": "error", "max-increase": 0, "require-bound": True}]
+    result = api.lint(graph, rules, baseline=graph, sizes=(sizes, sizes))
+    assert result["metrics"][0]["size_evidence"]["after"] == {"cas": 1}
+    assert report["elements"][0]["measurement"]["tree"] == project.roots["one.bst"]
 
     # The same CAS tree backs three logical elements. Only the dependency
     # shared in the graph is excluded from both roots' exclusive sizes.
